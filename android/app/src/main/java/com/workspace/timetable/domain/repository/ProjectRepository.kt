@@ -69,4 +69,43 @@ interface ProjectRepository {
 
     /** 取某工程全部交付物。（03 §6.5） */
     suspend fun getDeliverables(projectId: Long): List<DeliverableEntity>
+
+    /**
+     * 删除工程（**硬删除 + 显式清理交付物**）。
+     *
+     * ### 规格依据（逐条贴原文，不靠直觉）
+     * - **03 §3.1 L468**：`project_item.projectId` → 「**级联删除** | 删工程 → 该工程全部关联行删除；
+     *   撤销删工程必须凭快照重建这些行」
+     * - **03 §3.1 L467**：`todo.projectId` → 「**置空（不删子行）** | 删工程 → 待办保留，
+     *   `projectId` 变 null，即「脱钩」而不是被删」
+     * - **03 §10 第 23 条 L1103**：「删工程**不得**删待办，必须删该工程的交付物｜待办外键是置空所以
+     *   自动脱钩；交付物没有外键，不显式删会留下孤儿行仍被导出与统计」
+     * - **03 §3.1 L471**：`deliverable` 「无外键 | 删归属行**不会**自动删交付物，**必须由仓库按归属类型
+     *   显式清理**，否则留下孤儿行仍被导出与统计」
+     * - **23 §9 第 3 条 L574**：「交付物必须显式删除，不能指望外键……删工程时若不显式按归属清空交付物，
+     *   会留下孤儿行——它们会被交付物导出与「自开始使用」起点统计算进去」
+     *
+     * ### 因此三步都要做（顺序不可反）
+     * 1. **显式删该工程的交付物**（`ownerType = "project"` + `ownerId = id`）—— 无外键，不删就是孤儿；
+     * 2. **删工程行** —— `project_item` 关联行由外键级联自动清空，`todo.projectId` 由外键自动置空；
+     * 3. 关联表的「反向」引用（`project_item` 里 `itemType = "project"` 的行指向被删项）由 DAO 侧清理。
+     *
+     * 全部在同一事务内完成：中途失败不能留下「工程没了但交付物还在」的半截状态。
+     *
+     * @return 显式删掉的交付物件数（便于调用方做撤销快照的核对）
+     */
+    suspend fun deleteProject(projectId: Long): Int
+
+    /**
+     * 新增或更新一件工程交付物（03 §6.5 upsert 语义）。
+     *
+     * 交付物表的归属类型与归属 id 只是普通列、**没有外键**（03 §3.1 L471），
+     * 因此写入前必须保证归属行存在，否则会写出孤儿行。
+     *
+     * @return 交付物主键（新插入时是自增 id）
+     */
+    suspend fun upsertDeliverable(deliverable: DeliverableEntity): Long
+
+    /** 删除一件工程交付物（按主键）。（03 §6.5、23 §5「交付物可删除」） */
+    suspend fun deleteDeliverable(deliverableId: Long)
 }
