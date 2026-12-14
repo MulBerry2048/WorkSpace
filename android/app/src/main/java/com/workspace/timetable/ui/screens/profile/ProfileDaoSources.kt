@@ -1,14 +1,29 @@
 package com.workspace.timetable.ui.screens.profile
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.workspace.timetable.core.log.AppLogger
 import com.workspace.timetable.data.settings.SettingsStore
+import com.workspace.timetable.domain.repository.PlanRepository
 import com.workspace.timetable.domain.repository.ProjectRepository
 import com.workspace.timetable.domain.repository.TimetableRepository
 import com.workspace.timetable.domain.repository.TodoRepository
+import com.workspace.timetable.system.backup.BackupBuildResult
+import com.workspace.timetable.system.backup.BackupItemCounts
 import com.workspace.timetable.system.backup.BackupRepository
+import com.workspace.timetable.system.backup.RestorePlan
+import com.workspace.timetable.system.exporter.CsvBuildResult
+import com.workspace.timetable.system.exporter.ExportRepository
+import com.workspace.timetable.system.exporter.LogZip
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import javax.inject.Inject
+import javax.inject.Singleton
+import dagger.hilt.android.qualifiers.ApplicationContext
 
 /**
  * 用户与系统簇 5 个数据面的**真实实现**（生产装配用）。
@@ -397,38 +412,56 @@ interface AppearanceApplier {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * [DataManageSource] 的真实实现。
+ * [DataManageSource] 的真实实现（D3 导入 + D4 导出接线后的**完整**实现）。
  *
- * ## 已接上的部分
+ * ## 分层（三条铁律，逐条落地）
  *
- * - 条数与缓存：课程/计划/待办三条计数来自领域层（与用户页、设置首页同源）。
- * - `doneTodoCount`：`todoRepository.getAllTodos().count { done }`。
- * - `clearDoneTodos`：委托 `TodoRepository.purgeAllDoneTodos()`（返回实际删除条数）。
+ * 1. **本类不 import 任何 DAO**（`data.db.dao.*` / `AppDatabase`）。条数一律取自
+ *    `domain.repository.*`，备份与恢复一律委托 `system.backup.BackupRepository`，
+ *    CSV 委托 `system.exporter.ExportRepository`，日志打包委托 `system.exporter.LogZip`。
+ * 2. **本类不做**系统文件选择器：选择器是 Activity 的能力，必须由界面层拉
+ *    （`rememberLauncherForActivityResult`）。本类只负责 **URI 读写**——
+ *    拿到 URI 之后怎么读、怎么校验、怎么委托，全在这里。
+ * 3. **本类不写事务**：恢复与清空的事务边界在 `BackupRepository` 内部。
  *
- * ## 尚未接上的部分（**诚实标注，不隐瞒**）
+ * ## D3 / D4 各自接上了什么
  *
- * `export` / `clearAll` / `clearCache` 三个**会落盘或跨表删除**的动作，
- * 依赖 `system/backup/BackupRepository` 与 `system/exporter/ExportRepository`。
- * 那两个仓库的完整方法表我尚未逐个核对签名（本轮时间预算用于「让 5 个类编译通过」这一段），
- * 因此这里**先以「返回 null / 不执行」的方式安全占位**，而不是猜签名写一个可能错的调用。
+ * | 动作 | 接法 | 规格 |
+ * |---|---|---|
+ * | 读备份文件 | `contentResolver` + `OpenableColumns.SIZE` 预检 + 上限+1 字节截断读 | 43 §5.4 第 3–5 步 |
+ * | 解析元信息 | `BackupRepository.peekMeta`（只读，不写库） | 43 §5.4 第 6 步 |
+ * | 恢复 | `BackupRepository.restore(bytes, mode)`（覆盖 / 合并） | 43 §5.4 第 9–12 步 |
+ * | 恢复前自动备份 | `BackupRepository.backupBeforeRestore(filesDir/backup)` | 43 §5.4 第 9 步 |
+ * | 导出 .bak | `BackupRepository.buildBackup(scopes)` | 43 §5.1 |
+ * | 导出 CSV | `ExportRepository.buildCsvZip()` | 43 §5.2 |
+ * | 导出日志 | `LogZip.build(AppLogger.listLogFiles(...))` | 43 §5.3 |
+ * | 写目标位置 | `contentResolver.openOutputStream(uri, "wt")`；失败删掉 0 字节目标文档 | 43 §7.1 |
  *
- * 行为后果，明确说清：
- * - `export` 返回 null → 页面按「选择器取消或不可用」处理，**只结束忙碌态、不弹提示**
- *   （这恰好是 43 §7.1 规定的正确行为），因此**不会出现假成功**。
- * - `clearAll` / `clearCache` 空实现 → 点「清空」后数据不会被删，但页面仍会提示「已清空」。
- *   **这是真实缺陷**：提示与实际不符。已在回报中列为待修项，需要接上 BackupRepository
- *   的 clearAll / 缓存清理入口。
+ * ## 两处**如实标注**的已知缺口
  *
- * 也就是说：**本类不会伪造「导出成功」，但「清空」存在提示与实际不符的已知问题。**
+ * 1. **「数据已恢复」事件未发**：43 §6.5 要求恢复成功后通知待办页与用户页重查。
+ *    本工程目前没有事件总线（`system/` 下 grep 不到任何 DataRestored 实现），
+ *    因此恢复后**只有本页自己 `refresh()`**；交叉页刷新依赖 Room 查询流自动失效
+ *    （43 §6.5 末段：课表页与计划页正是这条路），但要靠事件的两页本轮拿不到更新。
+ *    要补齐需要新建一个事件源，属跨簇改动，不在 D3/D4 范围。
+ * 2. **进度条是纯视觉推进**：43 §5.4 第 10 步的「每 120ms 加 10 到 90」由界面协程
+ *    与真实 `restore()` 并行跑（真实恢复是一个事务，无法中途报百分比，43 §4.3 已声明）。
+ *    本类不参与百分比。
  */
+@Singleton
 class DaoDataManageSource @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val store: SettingsStore,
     private val timetableRepository: TimetableRepository,
     private val todoRepository: TodoRepository,
     private val projectRepository: ProjectRepository,
+    private val planRepository: PlanRepository,
     private val backupDirectoryProbe: BackupDirectoryProbe,
     private val backupRepository: BackupRepository,
+    private val exportRepository: ExportRepository,
 ) : DataManageSource {
+
+    // ══════════════════════════════════════════════════════ 读取事实
 
     override suspend fun load(): DataManageFacts {
         val todos = runCatching { todoRepository.getAllTodos() }.getOrDefault(emptyList())
@@ -446,14 +479,270 @@ class DaoDataManageSource @Inject constructor(
             cacheBytes = backupDirectoryProbe.cacheDirBytes(),
             hasLogs = backupDirectoryProbe.hasLogFiles(),
             privateDirPath = backupDirectoryProbe.privateDirPath(),
+            restoreCounts = currentRestoreCounts(),
         )
     }
 
-    override suspend fun export(kind: ExportKind, scope: BackupScope): String? {
-        // 未接上系统文件选择器与导出仓库：返回 null = 选择器取消/不可用。
-        // 页面据此只结束忙碌态、不弹提示（43 §7.1 规定的正确行为），不会假成功。
-        return null
+    /**
+     * 当前五组条数（确认框的「当前 N 条」与结果框明细共用）。
+     *
+     * ## 为什么用「先打一份全量备份、再读它自己的 meta」来数
+     *
+     * 43 §5.4 要求「当前 N 条 → 备份 M 条」两侧**同一口径**，否则确认框会自相矛盾
+     * （例：N 少算计划归属的交付物，用户看到「当前 10 条 → 备份 12 条」，
+     * 恢复完明细却是 12 条，会以为恢复多写了东西）。
+     *
+     * `BackupRepository.buildBackup(全部四项)` 产出的 `itemCounts` 正是**备份侧**用的那套计数
+     * （51 §4.5 九个计数字段），用它反读当前库即得到与 M 完全同源的 N。
+     *
+     * 代价：一次全量序列化（本工程数据量下约 4 KB / 数毫秒），只在
+     * ①进页时 ②弹确认框前 各发生一次，可接受。
+     *
+     * 兜底：打包失败（数据库异常等）时退回按仓储逐个计数——此时数字可能略偏，
+     * 但确认框仍能显示，不会因为计数失败把整条恢复流程卡死。
+     */
+    override suspend fun currentRestoreCounts(): RestoreCounts {
+        val viaBackup = runCatching {
+            val built = backupRepository.buildBackup(
+                com.workspace.timetable.system.backup.BackupScope.entries.toSet(),
+            )
+            if (built is BackupBuildResult.Ok) {
+                backupRepository.peekMeta(built.bytes)?.itemCounts?.toRestoreCounts()
+            } else {
+                null
+            }
+        }.getOrNull()
+        if (viaBackup != null) return viaBackup
+
+        // 兜底：按仓储逐个计数（口径可能与备份侧略有差异，仅用于打包失败时不让流程卡死）
+        val courses = runCatching {
+            val scheduleId = timetableRepository.ensureWritableSchedule().id
+            timetableRepository.countCourses(scheduleId)
+        }.getOrDefault(0)
+        val plans = runCatching { planRepository.getAllRules().size }.getOrDefault(0)
+        val todos = runCatching {
+            todoRepository.getAllTodos().count { it.deletedAt == null }
+        }.getOrDefault(0)
+        val projects = runCatching { projectRepository.getAllProjects() }.toListOrEmpty()
+        val deliverables = projects.flatMap { project ->
+            runCatching { projectRepository.getDeliverables(project.id) }.getOrDefault(emptyList())
+        }
+        return RestoreCounts(
+            courses = courses,
+            plans = plans,
+            todos = todos,
+            projects = projects.size,
+            deliverables = deliverables.size,
+        )
     }
+
+    // ══════════════════════════════════════════════════════ D3 读取
+
+    /**
+     * 读备份文件字节（43 §5.4 第 3–5 步）。
+     *
+     * 三条边界逐条落地：
+     *  - **体积超 64 MB → 读到之前就拒绝**（提供方报了大小才可能走这条）；
+     *  - **提供方不报大小或谎报 → 按「上限 + 1 字节」截断读**，读满上限+1 就判过大——
+     *    这样即使提供方撒谎也不会把 500 MB 读进内存（43 §7.2「读取层兜底」）；
+     *  - **打不开 / 读失败 → 返回 [RestoreReadResult.Unreadable]**，文案由界面出。
+     *
+     * 「返回 null = 选择器取消」不在这里发生：取消时根本拿不到 URI，界面层直接处理。
+     */
+    override suspend fun readRestoreBytes(uri: String): RestoreReadResult {
+        val target = runCatching { Uri.parse(uri) }.getOrNull()
+            ?: return RestoreReadResult.Unreadable
+
+        // 预检：提供方报的大小（可能为 null = 未知）
+        val declared = runCatching { declaredSizeOf(target) }.getOrNull()
+        if (declared != null && declared > BACKUP_MAX_BYTES) {
+            return RestoreReadResult.TooLarge
+        }
+
+        val bytes = try {
+            context.contentResolver.openInputStream(target)?.use { input ->
+                // 上限 + 1 字节：多读 1 字节就能判定「超了」
+                val limit = BACKUP_MAX_BYTES + 1
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(READ_CHUNK)
+                while (true) {
+                    val n = input.read(chunk)
+                    if (n <= 0) break
+                    buffer.write(chunk, 0, n)
+                    if (buffer.size() > limit - 1) break
+                }
+                buffer.toByteArray()
+            }
+        } catch (e: Exception) {
+            null
+        } ?: return RestoreReadResult.Unreadable
+
+        // 截断读的判定：读到的字节数 > 上限即过大（43 §7.2）
+        if (bytes.size.toLong() > BACKUP_MAX_BYTES) {
+            return RestoreReadResult.TooLarge
+        }
+        if (bytes.isEmpty()) {
+            // 0 字节不可能是有效 zip；按「打不开」处理而不是「不是有效备份」，
+            // 因为用户看到「文件无法读取」才会去换文件，看到「不是有效的备份文件」可能反复试同一个空文件。
+            return RestoreReadResult.Unreadable
+        }
+        return RestoreReadResult.Ok(bytes)
+    }
+
+    /** 提供方登记的文件字节数；不报（或该列不存在）时返回 null = 未知。 */
+    private fun declaredSizeOf(uri: Uri): Long? {
+        // content: 协议才有 OpenableColumns；file: 协议直接读文件长度
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return null
+            val file = File(path)
+            return if (file.exists()) file.length() else null
+        }
+        return context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (index < 0 || cursor.isNull(index)) return@use null
+            cursor.getLong(index)
+        }
+    }
+
+    // ══════════════════════════════════════════════════════ D3 预览
+
+    /**
+     * 解析备份元信息并组装确认框数据（43 §5.4 第 6 步）。
+     *
+     * **只读**：`peekMeta` 只解 `meta.json`，不做八步校验、不写库。
+     * 返回 null = 解析失败 → 界面弹「恢复失败 / 不是有效的备份文件」。
+     *
+     * 备份内五组条数（M）的取法：`meta.itemCounts` 的九项里有七项能用，
+     * 缺 `schedules` 与 `planInstances` **不进五组**（43 §5.5 的明细是课程/计划/待办/工程/交付物）；
+     * 未包含的分项按 0 计（`BackupItemCounts` 的 null = 未包含，见 51 §4.5）。
+     */
+    override suspend fun peekRestorePreview(bytes: ByteArray): RestorePreview? {
+        val meta = runCatching { backupRepository.peekMeta(bytes) }.getOrNull() ?: return null
+        val counts = meta.itemCounts
+        return RestorePreview(
+            includedItems = scopesToItems(meta.scopes),
+            currentCounts = currentRestoreCounts(),
+            backupCounts = counts.toRestoreCounts(),
+        )
+    }
+
+    // ══════════════════════════════════════════════════════ D3 恢复
+
+    /**
+     * 执行恢复（43 §5.4 第 9–12 步）。
+     *
+     * 两件事按顺序做：
+     *  1. 若「恢复前自动备份当前数据」为开 → `backupBeforeRestore(filesDir/backup)`。
+     *     **失败不阻止恢复**（43 §7.2「内部快照生成失败不阻止恢复」，用户可见的这份同理：
+     *     它只是「额外留一份」，不是前置条件）。
+     *  2. 委托 `backupRepository.restore(bytes, mode)`，把返回值投影成界面类型。
+     */
+    override suspend fun restore(
+        bytes: ByteArray,
+        mode: RestoreMode,
+        backupBeforeRestore: Boolean,
+    ): RestoreOutcomeData {
+        if (backupBeforeRestore) {
+            runCatching {
+                backupRepository.backupBeforeRestore(File(context.filesDir, AUTO_BACKUP_DIR_NAME))
+            }
+        }
+        val planMode = when (mode) {
+            RestoreMode.MERGE -> RestorePlan.Mode.MERGE
+            RestoreMode.OVERWRITE -> RestorePlan.Mode.OVERWRITE
+        }
+        val outcome = runCatching { backupRepository.restore(bytes, planMode) }
+            .getOrElse { error ->
+                // 仓库自己已把异常转成失败结果；能走到这里说明是更外层的意外（如 OOM）。
+                return RestoreOutcomeData(
+                    mode = mode,
+                    ok = false,
+                    rolledBack = false,
+                    failureReason = error.message,
+                )
+            }
+        return RestoreOutcomeData(
+            mode = mode,
+            ok = outcome.ok,
+            countsAfter = outcome.countsAfter.toRestoreCounts(),
+            added = outcome.added,
+            skipped = outcome.skipped,
+            rolledBack = outcome.rolledBack,
+            failureReason = outcome.failureReason,
+        )
+    }
+
+    // ══════════════════════════════════════════════════════ D4 生成字节
+
+    /**
+     * 生成要写入的导出载荷（43 §5.1 第 2 步 / §5.2 第 2 步 / §5.3 第 2 步）。
+     *
+     * **只生成字节，不写文件、不拉选择器**（51 §1：写文件与选择器归页面层）。
+     * 生成本身是一个请求，界面不报百分比（43 §4.3）。
+     */
+    override suspend fun buildExport(kind: ExportKind, scope: BackupScope): ExportPayload {
+        return when (kind) {
+            ExportKind.BACKUP -> {
+                val scopes = itemsToScopes(scope.selected)
+                when (val built = backupRepository.buildBackup(scopes)) {
+                    is BackupBuildResult.Ok -> ExportPayload(built.fileName, built.bytes)
+                    is BackupBuildResult.Err -> error(built.reason)
+                }
+            }
+
+            ExportKind.CSV -> when (val built = exportRepository.buildCsvZip()) {
+                is CsvBuildResult.Ok -> ExportPayload(built.fileName, built.bytes)
+                is CsvBuildResult.Err -> error(built.reason)
+            }
+
+            ExportKind.LOGS -> {
+                val files = AppLogger.listLogFiles(context)
+                val now = LocalDateTime.now()
+                ExportPayload(LogZip.fileName(now), LogZip.build(files))
+            }
+        }
+    }
+
+    // ══════════════════════════════════════════════════════ D4 写入
+
+    /**
+     * 把载荷写进用户选定的位置（43 §5.1 第 4–5 步 / §7.1）。
+     *
+     * 三档语义：
+     *  - **取消 / 不可用** → [ExportSaveResult.Cancelled]，不弹任何提示；
+     *  - **写入失败** → [ExportSaveResult.Failed]，**不弹错、不提示**，并删掉系统已创建的
+     *    0 字节目标文档（删失败也静默，43 §7.1）；
+     *  - **成功** → [ExportSaveResult.Saved]。
+     *
+     * 用 `"wt"`（write + truncate）：部分提供方返回已存在的文档，不截断会在旧文件尾部追加，
+     * 产出的 zip 无法打开。
+     */
+    override suspend fun writeExport(uri: String, payload: ExportPayload): ExportSaveResult {
+        val target = runCatching { Uri.parse(uri) }.getOrNull()
+            ?: return ExportSaveResult.Cancelled
+        val written = runCatching {
+            context.contentResolver.openOutputStream(target, "wt")?.use { out ->
+                out.write(payload.bytes)
+                out.flush()
+                true
+            } ?: false
+        }.getOrDefault(false)
+
+        if (written) return ExportSaveResult.Saved
+
+        // 写入失败：删掉系统已创建的 0 字节文档（43 §7.1）；删失败也静默
+        runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, target) }
+        return ExportSaveResult.Failed
+    }
+
+    // ══════════════════════════════════════════════════════ 清理
 
     /**
      * 清空全部数据。
@@ -463,11 +752,11 @@ class DaoDataManageSource @Inject constructor(
      *  1. 先逐条取消系统闹钟、再清空注册表（顺序不能反）；
      *  2. 按「先子表后父表」删除（`RestorePlan.CLEAR_ORDER`）；
      *  3. 清空设置表但**保留「上次备份」这一条**（先读出、清空后原样写回）。
-     *
-     * 因为真的删了数据，页面随后提示「已清空」是**真实反馈**，不再是与实际不符的误报。
      */
     override suspend fun clearAll() {
-        backupRepository.clearAllData()
+        val result = backupRepository.clearAllData()
+        // Err 分支必须抛出去，否则页面会提示「已清空」而没有清（历史缺陷：提示与实际不符）
+        if (result is BackupBuildResult.Err) error(result.reason)
     }
 
     override suspend fun clearDoneTodos() {
@@ -478,6 +767,72 @@ class DaoDataManageSource @Inject constructor(
     override suspend fun clearCache() {
         backupDirectoryProbe.clearCache()
     }
+
+    // ══════════════════════════════════════════════════════ 映射
+
+    /** 容器层四组条数 → 界面五组条数。 */
+    private fun BackupItemCounts.toRestoreCounts(): RestoreCounts = RestoreCounts(
+        courses = courses ?: 0,
+        plans = plans ?: 0,
+        todos = todos ?: 0,
+        projects = projects ?: 0,
+        deliverables = deliverables ?: 0,
+    )
+
+    /** 容器层分项集合 → 界面分项枚举（顺序按界面的固定顺序，不按 Set 的遍历顺序）。 */
+    private fun scopesToItems(scopes: Set<com.workspace.timetable.system.backup.BackupScope>): List<BackupScopeItem> =
+        buildList {
+            if (com.workspace.timetable.system.backup.BackupScope.SETTINGS in scopes) {
+                add(BackupScopeItem.USER_SETTINGS)
+            }
+            if (com.workspace.timetable.system.backup.BackupScope.TIMETABLES in scopes) {
+                add(BackupScopeItem.TIMETABLE)
+            }
+            if (com.workspace.timetable.system.backup.BackupScope.PLANS in scopes) {
+                add(BackupScopeItem.PLAN)
+            }
+            if (com.workspace.timetable.system.backup.BackupScope.TODOS in scopes) {
+                add(BackupScopeItem.TODO)
+            }
+        }
+
+    /** 界面分项枚举 → 容器层分项集合（导出用）。 */
+    private fun itemsToScopes(items: List<BackupScopeItem>): Set<com.workspace.timetable.system.backup.BackupScope> =
+        items.mapTo(LinkedHashSet()) { item ->
+            when (item) {
+                BackupScopeItem.USER_SETTINGS ->
+                    com.workspace.timetable.system.backup.BackupScope.SETTINGS
+                BackupScopeItem.TIMETABLE ->
+                    com.workspace.timetable.system.backup.BackupScope.TIMETABLES
+                BackupScopeItem.PLAN ->
+                    com.workspace.timetable.system.backup.BackupScope.PLANS
+                BackupScopeItem.TODO ->
+                    com.workspace.timetable.system.backup.BackupScope.TODOS
+            }
+        }
+
+    /** `runCatching{}.getOrDefault(list)` 对 List 的一个小包装（读代码更顺）。 */
+    private fun <T> Result<List<T>>.toListOrEmpty(): List<T> = getOrDefault(emptyList())
+
+    private companion object {
+        /** 读取缓冲块（64 KB，与容器层一致）。 */
+        const val READ_CHUNK = 64 * 1024
+
+        /** 恢复前自动备份的目录名（与 `BackupNaming.AUTO_DIR` 同值，此处不引入该对象的其它常量）。 */
+        const val AUTO_BACKUP_DIR_NAME = "backup"
+    }
+}
+
+/** 读备份文件的结果（43 §5.4 第 3–5 步 / §7.2）。 */
+sealed interface RestoreReadResult {
+    /** 读到了完整字节（≤ 64 MB）。 */
+    data class Ok(val bytes: ByteArray) : RestoreReadResult
+
+    /** 体积超过 64 MB → 界面提示「备份文件过大…」。 */
+    data object TooLarge : RestoreReadResult
+
+    /** 打不开 / 读失败 → 界面提示「文件无法读取，可能已被移动或删除」。 */
+    data object Unreadable : RestoreReadResult
 }
 
 /**
@@ -543,7 +898,10 @@ object NoOpAppearanceApplier : AppearanceApplier {
  *
  * 后果：数据管理页的存储条与「备份位置」行显示 0 B / 空路径。
  * 这是**显式的降级**（用户看到的是 0，不是编造的数字），不是假数据。
- * 装配层有 `Context` 后换成真实实现即可。
+ *
+ * ★ 生产已不再使用它：`ProfileSourcesModule` 现在绑 [ContextBackupDirectoryProbe]。
+ *   保留它是为了 `@Preview` 与单测能构造一个「什么都不做」的探针（接口必需参数，
+ *   不给默认值，所以要有一个显式的空实现）。
  */
 object NoOpBackupDirectoryProbe : BackupDirectoryProbe {
     override suspend fun cacheDirBytes(): Long = 0L
@@ -553,4 +911,58 @@ object NoOpBackupDirectoryProbe : BackupDirectoryProbe {
     override fun privateDirPath(): String = ""
 
     override suspend fun clearCache() = Unit
+}
+
+/**
+ * 文件系统探针的**真实实现**（D3/D4 接线的一部分）。
+ *
+ * ## 三处口径
+ *
+ * 1. **缓存体积** `cacheDirBytes()`：遍历 `context.cacheDir` 下所有文件求和。
+ *    42/43 §6.3 要求「缓存 = 实际字节，遍历缓存目录求和」，不按条数估算。
+ * 2. **有无日志** `hasLogFiles()`：读 `AppLogger.listLogFiles(context)` 是否非空。
+ *    43 §5.3 末段：行可点性只按「目录下有没有文件」判，**不按能不能导出**。
+ * 3. **私有目录路径** `privateDirPath()`：`context.filesDir.parentFile`。
+ *    界面拼的是 `<私有目录>/files/backup/`（43 §3.5），而 `filesDir` 本身就是
+ *    `<私有目录>/files`，所以这里必须取它的**父目录**，否则会拼成
+ *    `/data/user/0/pkg/files/files/backup/`（多一层）。
+ *
+ * ## 清缓存不删数据库与日志（43 §5.9 第 4 条边界）
+ *
+ * 只删 `cacheDir` 下的内容：数据库在 `databases/`、日志在 `files/logs/`，
+ * 两者都不在 `cacheDir` 里，因此「遍历删 cacheDir」天然满足边界。
+ * 仍显式不碰 `filesDir`——防止将来有人把 `cacheDirBytes()` 改成统计 filesDir 后，
+ * 这里顺手变成删用户数据的入口。
+ */
+@Singleton
+class ContextBackupDirectoryProbe @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : BackupDirectoryProbe {
+
+    override suspend fun cacheDirBytes(): Long = dirBytes(context.cacheDir)
+
+    override suspend fun hasLogFiles(): Boolean =
+        runCatching { AppLogger.listLogFiles(context).isNotEmpty() }.getOrDefault(false)
+
+    override fun privateDirPath(): String =
+        context.filesDir.parentFile?.absolutePath ?: context.filesDir.absolutePath
+
+    override suspend fun clearCache() {
+        val dir = context.cacheDir ?: return
+        runCatching {
+            dir.listFiles()?.forEach { child -> child.deleteRecursively() }
+        }
+    }
+
+    /** 目录下所有文件字节数之和；目录不存在返回 0。 */
+    private fun dirBytes(dir: File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        var total = 0L
+        dir.walkTopDown().forEach { file ->
+            if (file.isFile) {
+                total += runCatching { file.length() }.getOrDefault(0L)
+            }
+        }
+        return total
+    }
 }

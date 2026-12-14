@@ -1,5 +1,8 @@
 package com.workspace.timetable.ui.screens.profile
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,9 +41,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.workspace.timetable.core.AppInfo
+import com.workspace.timetable.ui.common.DialogButton
 import com.workspace.timetable.ui.common.DialogButtonStyle
 import com.workspace.timetable.ui.common.DialogButtons
 import com.workspace.timetable.ui.tokens.Tokens
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -105,6 +111,23 @@ fun DataManageScreen(
     var snackbar by remember { mutableStateOf<String?>(null) }
     var freqDialogOpen by remember { mutableStateOf(false) }
 
+    // ── D3 导入（43 §5.4）的状态 ──────────────────────────────────────
+    /** 已读好的备份字节；弹确认框期间拎着，选「取消」时丢弃。 */
+    var pendingRestoreBytes by remember { mutableStateOf<ByteArray?>(null) }
+    /** 确认框数据；非 null 即确认框打开。 */
+    var restorePreview by remember { mutableStateOf<RestorePreview?>(null) }
+    /** 恢复进度推进协程；真实写入完成后必须取消它再跳 100。 */
+    var progressJob by remember { mutableStateOf<Job?>(null) }
+
+    // ── D4 导出的状态 ────────────────────────────────────────────────
+    /**
+     * 待写入的载荷。**必须在拉起选择器前生成**（43 §5.1 第 2 步先于第 3 步），
+     * 保存对话框的异步回调回来时从这里取字节。
+     */
+    var pendingExport by remember { mutableStateOf<ExportPayload?>(null) }
+    /** 正在导出的档位；决定写入成功后弹哪条提示、要不要更新「上次备份」。 */
+    var pendingExportKind by remember { mutableStateOf<ExportKind?>(null) }
+
     suspend fun refresh() {
         runCatching {
             lastBackupAt = settings.getString(ProfileKeys.LAST_BACKUP_AT)?.toLongOrNull() ?: 0L
@@ -126,10 +149,15 @@ fun DataManageScreen(
         loading = false
     }
 
+    /** 只重读五组条数（恢复成功后用；整页 refresh 也会重读，这里给确认框兜底）。 */
+    suspend fun refreshRestoreCounts() {
+        runCatching { dataSource.currentRestoreCounts() }
+    }
+
     LaunchedEffect(Unit) { refresh() }
     LaunchedEffect(snackbar) {
         if (snackbar != null) {
-            kotlinx.coroutines.delay(2_500)
+            delay(2_500)
             snackbar = null
         }
     }
@@ -141,43 +169,222 @@ fun DataManageScreen(
         if (busy) snackbar = BUSY_BLOCKED_TOAST else onBack()
     }
 
+    // ══════════════════════════════════════════════════════════════════
+    // D4 导出接线（43 §5.1 / §5.2 / §5.3 / §7.1）
+    // ══════════════════════════════════════════════════════════════════
+
+    /** 选择器回调收口：写字节 → 结束忙碌态 → 按结果决定提示（43 §5.1 第 4–6 步）。 */
+    fun handleExportPicked(uri: Uri?) {
+        val payload = pendingExport
+        val kind = pendingExportKind
+        // 选择器取消或不可用：无提示、无报错，只结束忙碌态（43 §5.1 第 4 步 / §7.1）
+        if (uri == null || payload == null || kind == null) {
+            pendingExport = null
+            pendingExportKind = null
+            busyLabel = null
+            busyPercent = null
+            return
+        }
+        scope.launch {
+            val saved = runCatching { dataSource.writeExport(uri.toString(), payload) }
+                .getOrDefault(ExportSaveResult.Failed)
+            pendingExport = null
+            pendingExportKind = null
+            busyLabel = null
+            busyPercent = null
+            when (saved) {
+                ExportSaveResult.Saved -> {
+                    // 只有 .bak 更新「上次备份」（43 §9 第 8 条）
+                    if (kind.updatesLastBackup) {
+                        lastBackupAt = System.currentTimeMillis()
+                        runCatching {
+                            settings.putStringVerified(
+                                ProfileKeys.LAST_BACKUP_AT,
+                                lastBackupAt.toString(),
+                            )
+                        }.onFailure { snackbar = SAVE_FAILED_TOAST }
+                    }
+                    snackbar = when (kind) {
+                        ExportKind.BACKUP -> "已导出 ${payload.fileName}"
+                        else -> kind.successToast
+                    }
+                }
+                // 写入失败与取消一律**不弹错、不提示**（43 §7.1）
+                ExportSaveResult.Failed, ExportSaveResult.Cancelled -> Unit
+            }
+        }
+    }
+
     /**
-     * 跑一次导出。**系统选择器不可用时只结束忙碌态**，不弹任何额外提示
-     * ——源码里没有那条文案的依据（43 §7.4），自造文案属违规。
+     * 系统「创建文档」选择器（43 §5.1 第 3 步）。
+     *
+     * 默认文件名由 `ActivityResultContracts.CreateDocument(mimeType)` 的 input 给出；
+     * mimeType 在构造时固定，因此**不能按次构造**——launcher 必须声明在组合层。
+     *
+     * 这里的做法：两个 launcher（二进制 / zip），按档位选一个拉起。
+     * 名字与字节都从 [pendingExport] 取，回调里不再生成（生成只做一次）。
+     */
+    val createDocumentBinary = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(MIME_BINARY),
+    ) { uri: Uri? -> handleExportPicked(uri) }
+
+    val createDocumentZip = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(MIME_ZIP),
+    ) { uri: Uri? -> handleExportPicked(uri) }
+
+    /**
+     * 跑一次导出（43 §5.1 第 1–3 步）。
+     *
+     * 顺序是硬的：**先生成字节（后台）→ 再拉起选择器**。
+     * 生成失败弹「导出失败」结果框并结束忙碌态、流程终止（43 §5.1 第 2 步）。
      */
     fun runExport(kind: ExportKind) {
         if (scopeSel.isEmpty && kind == ExportKind.BACKUP) return
         busyLabel = kind.busyLabel
         busyPercent = null
         scope.launch {
-            runCatching {
-                val result = dataSource.export(kind, scopeSel)
-                if (result == null) {
-                    // 选择器取消或不可用：静默结束（43 §7.1「无提示、无报错」）。
+            val payload = runCatching { dataSource.buildExport(kind, scopeSel) }
+                .getOrElse { error ->
+                    busyLabel = null
+                    busyPercent = null
+                    resultDialog = ResultDialogData(
+                        title = EXPORT_FAILED_TITLE,
+                        body = error.message ?: EXPORT_FAILED_FALLBACK,
+                        isFailure = true,
+                    )
                     return@launch
                 }
-                // 只有 .bak 更新「上次备份」（43 §9 第 8 条）。
-                if (kind.updatesLastBackup) {
-                    lastBackupAt = System.currentTimeMillis()
-                    settings.putStringVerified(
-                        ProfileKeys.LAST_BACKUP_AT,
-                        lastBackupAt.toString(),
-                    )
-                }
-                snackbar = when (kind) {
-                    ExportKind.BACKUP -> "已导出 ${result}"
-                    else -> kind.successToast
-                }
-            }.onFailure { error ->
-                resultDialog = ResultDialogData(
-                    title = EXPORT_FAILED_TITLE,
-                    body = error.message ?: EXPORT_FAILED_FALLBACK,
-                    isFailure = true,
-                )
+            pendingExport = payload
+            pendingExportKind = kind
+            // 生成完成、选择器拉起：忙碌态**保持**（43 §5.1 第 1 步起步，第 6 步才结束）
+            when (kind) {
+                ExportKind.BACKUP -> createDocumentBinary.launch(payload.fileName)
+                // CSV 与日志都是 zip，共用同一个选择器
+                ExportKind.CSV, ExportKind.LOGS -> createDocumentZip.launch(payload.fileName)
             }
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    // D3 导入接线（43 §5.4 十二步）
+    // ══════════════════════════════════════════════════════════════════
+
+    /**
+     * 选择器回调收口（43 §5.4 第 2–6 步）。
+     *
+     * 逐步对应：
+     *  - 第 2 步 `uri == null`：未选文件直接返回 → **无任何提示，页面不变**；
+     *  - 第 3–5 步：进度条「正在读取备份」，后台读 → 过大 / 读失败的底部提示；
+     *  - 第 6 步：`peekMeta` 解析 → 失败弹「恢复失败 / 不是有效的备份文件」；成功弹确认框。
+     */
+    fun handleRestorePicked(uri: Uri?) {
+        if (uri == null) {
+            // 第 2 步：无任何提示，页面不变
             busyLabel = null
             busyPercent = null
+            return
         }
+        busyLabel = BusyLabel.READING_RESTORE
+        busyPercent = null
+        scope.launch {
+            when (val read = dataSource.readRestoreBytes(uri.toString())) {
+                RestoreReadResult.TooLarge -> {
+                    // 第 3–4 步：过大 → 底部提示，忙碌态结束
+                    busyLabel = null
+                    busyPercent = null
+                    snackbar = BACKUP_TOO_LARGE_TOAST
+                }
+                RestoreReadResult.Unreadable -> {
+                    // 第 5 步：读失败 → 底部提示，忙碌态结束
+                    busyLabel = null
+                    busyPercent = null
+                    snackbar = BACKUP_UNREADABLE_TOAST
+                }
+                is RestoreReadResult.Ok -> {
+                    // 第 6 步：只读 meta，不写库
+                    val preview = dataSource.peekRestorePreview(read.bytes)
+                    busyLabel = null
+                    busyPercent = null
+                    if (preview == null) {
+                        resultDialog = ResultDialogData(
+                            title = RESTORE_FAILED_TITLE,
+                            body = BACKUP_INVALID_BODY,
+                            isFailure = true,
+                        )
+                    } else {
+                        pendingRestoreBytes = read.bytes
+                        restorePreview = preview
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 系统「打开文档」选择器（43 §5.4 第 1 步）。
+     *
+     * **传通配 MIME（星号斜杠星号），不按扩展名过滤**——43 §5.4 第 1 步的理由是
+     * 「不同类型提供方给出的类型不可靠」，按 zip 过滤会把网盘、
+     * 下载管理器里的合法 `.bak` 挡在门外。
+     */
+    val openDocument = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? -> handleRestorePicked(uri) }
+
+    /**
+     * 执行恢复（43 §5.4 第 9–12 步）。
+     *
+     * 第 10 步的「每 120ms 加 10，到 90 停」由 [progressJob] 表达：真实恢复是一个事务，
+     * 无法中途报百分比（43 §4.3 已声明），所以这是**纯视觉推进**；
+     * 真实写入返回后取消它、跳 100、停留 120ms，再弹结果框。
+     *
+     * 第 8 步「取消」由调用点直接 `return`：关框、不写库、不提示。
+     */
+    fun runRestore(mode: RestoreMode) {
+        val bytes = pendingRestoreBytes ?: return
+        restorePreview = null
+        pendingRestoreBytes = null
+
+        busyLabel = BusyLabel.RESTORING
+        busyPercent = 0
+
+        // 第 10 步：0 → 10 → … → 90，每 120ms 加 10，到 90 停
+        progressJob?.cancel()
+        progressJob = scope.launch {
+            var percent = 0
+            while (percent < PROGRESS_STOP) {
+                delay(PROGRESS_TICK_MS)
+                percent += PROGRESS_STEP
+                if (percent > PROGRESS_STOP) percent = PROGRESS_STOP
+                busyPercent = percent
+            }
+        }
+
+        scope.launch {
+            val outcome = dataSource.restore(bytes, mode, backupBeforeRestore)
+            // 第 10 步后半：真实写入完成 → 取消视觉推进 → 跳 100 → 停留 120ms
+            progressJob?.cancel()
+            progressJob = null
+            busyPercent = 100
+            delay(PROGRESS_DONE_HOLD_MS)
+            busyLabel = null
+            busyPercent = null
+            // 第 11–12 步：成功 / 失败都弹结果框（§5.5 四档）
+            resultDialog = restoreResultDialog(outcome)
+            if (outcome.ok) {
+                // 第 11 步：随后整页刷新（占用空间与上次备份行重读，43 §6.5）
+                refresh()
+            }
+        }
+    }
+
+    /** 点「从备份恢复」：清掉上一次的残留（提示与待写入字节），再拉选择器（43 §5.4 第 1 步）。 */
+    fun startRestore() {
+        snackbar = null
+        pendingRestoreBytes = null
+        restorePreview = null
+        // 不按扩展名过滤：arrayOf("*/*")（43 §5.4 第 1 步）
+        openDocument.launch(arrayOf("*/*"))
     }
 
     Box(
@@ -350,11 +557,8 @@ fun DataManageScreen(
                                 title = "从备份恢复",
                                 summary = "选择",
                                 enabled = !busy,
-                                // 拉起系统「打开文档」选择器；不按扩展名过滤（43 §5.4）。
-                                onClick = {
-                                    snackbar = null
-                                    // 选择器与解析归 Repository；本页只负责界面流程。
-                                },
+                                // 拉起系统「打开文档」选择器；**不按扩展名过滤**（43 §5.4 第 1 步）。
+                                onClick = { startRestore() },
                             )
                             WkRowDivider(inset = Tokens.Dim.space5)
                             Row(
@@ -689,6 +893,55 @@ fun DataManageScreen(
             }
         }
 
+        // ── 恢复确认框（43 §5.4 第 6–8 步 / §5.5 三枚按钮）───────────────
+        //
+        // 按钮位置严格按 43 §5.4：**取消在最左、合并在中（常规色）、覆盖全部数据在最右（危险红）**。
+        // `DialogButtons` 的形参顺序正是「dismissText（最左）/ thirdText（中）/ confirmText（最右）」，
+        // 但它把 thirdText 固定画成危险色、confirmText 的样式由 confirmStyle 给。
+        // 本框需要「中间常规色、最右危险红」，与那个固定样式相反，因此这里**手写一行三颗**
+        // （复用 `DialogButton` 原件，不新造按钮），而不是改 `DialogButtons` —— 那个组件
+        // 被四张编辑页共用，改它会影响「放弃修改」在中间为危险色的既有约定。
+        val preview = restorePreview
+        if (preview != null) {
+            DataDialog(title = RESTORE_DIALOG_TITLE, onDismiss = {
+                // 第 8 步：取消 → 关框、不写库、不提示
+                restorePreview = null
+                pendingRestoreBytes = null
+            }) {
+                Text(
+                    text = restoreDialogBodyOf(preview, backupBeforeRestore),
+                    style = Tokens.Type.body,
+                    color = Tokens.Color.textSecondary,
+                )
+                Spacer(modifier = Modifier.height(Tokens.Dim.space6))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space2, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DialogButton(
+                        label = RestoreAction.CANCEL.label,
+                        onClick = {
+                            restorePreview = null
+                            pendingRestoreBytes = null
+                        },
+                        style = DialogButtonStyle.Secondary,
+                    )
+                    DialogButton(
+                        label = RestoreAction.MERGE.label,
+                        onClick = { runRestore(RestoreMode.MERGE) },
+                        // 合并**不是**危险动作（43 §5.4「合并用常规色」）
+                        style = DialogButtonStyle.Primary,
+                    )
+                    DialogButton(
+                        label = RestoreAction.OVERWRITE.label,
+                        onClick = { runRestore(RestoreMode.OVERWRITE) },
+                        style = DialogButtonStyle.Danger,
+                    )
+                }
+            }
+        }
+
         // ── 结果框（43 §3.6：单按钮「知道了」+ 可选明细区）────────────────
         val result = resultDialog
         if (result != null) {
@@ -734,6 +987,31 @@ data class ResultDialogData(
     val details: List<String> = emptyList(),
     val isFailure: Boolean = false,
 )
+
+// ═══════════════════════════════════════════════════════════════════════════
+// D3 / D4 接线用的界面常量（43 §4.3 进度节奏 / §5.1 选择器 MIME）
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * 恢复进度条的三个节奏参数（43 §5.4 第 10 步逐字）：
+ * 「每 120 毫秒加 10，到 90 停；真实写入完成后跳到 100 并停留 120 毫秒」。
+ *
+ * 声明成常量而不是散在协程里，是为了让「120 / 10 / 90 / 120」四个数字可被一眼核对。
+ */
+private const val PROGRESS_TICK_MS: Long = 120L
+private const val PROGRESS_STEP: Int = 10
+private const val PROGRESS_STOP: Int = 90
+private const val PROGRESS_DONE_HOLD_MS: Long = 120L
+
+/**
+ * 系统「创建文档」选择器的 MIME 类型。
+ *
+ * `.bak` 是我们自定义的容器（实际是 zip），但没有注册过公开 MIME，
+ * 用 `application/octet-stream` 让各提供方都按「二进制文件」处理、允许用户改扩展名；
+ * CSV 包与日志包是真 zip，用 `application/zip` 让文件管理器能按压缩包识别。
+ */
+private const val MIME_BINARY: String = "application/octet-stream"
+private const val MIME_ZIP: String = "application/zip"
 
 /** 存储分项行：名称 + 右侧体积文本 + 左侧竖条（43 §3.5）。 */
 @Composable
@@ -889,22 +1167,87 @@ data class DataManageFacts(
     val cacheBytes: Long,
     val hasLogs: Boolean,
     val privateDirPath: String,
+    /**
+     * 五组分项条数（课程/计划/待办/工程/交付物）。
+     *
+     * 与上面的 `courseCount` / `planCount` / `todoCount` **口径不完全相同**：
+     * 前者服务「占用空间」估算（课程取当前课表、计划取工程数），
+     * 后者服务恢复确认框的「当前 N 条」与结果框明细（计划取计划规则数）。
+     * 43 §6.1 与 §5.5 用的是两套口径，故分两处给，**不合并成一个数字**。
+     */
+    val restoreCounts: RestoreCounts,
 )
 
 /**
- * 数据管理页的执行面。
+ * 数据管理页的执行面（D3 导入 + D4 导出接线后的版本）。
  *
- * 真实实现转发给 eng-b-domain 的 `system/backup/` 与 `system/io/` 入口
- * （契约见 `临时\契约\system-api.md`，交付时**该契约文件尚未落地**，已在回报中登记）。
+ * ## 为什么 `export()` 从「返回 String?」拆成三个方法
+ *
+ * 43 §5.1 的三步顺序是硬的：**先在后端生成字节 → 再拉起系统选择器 → 用户选定后写入**。
+ * 系统「创建文档」选择器是异步的（`rememberLauncherForActivityResult` 的回调在
+ * 下一次组合后才回来），所以「生成」与「写入」之间必须跨过一次挂起，
+ * 一个同步返回 `String?` 的方法装不下这三步：
+ *
+ * - 旧签名 `export(kind, scope): String?` 只能在**方法内部**完成全部三步，
+ *   但那要求实现层持有 Activity 与 launcher —— 分层违法，且组件销毁后会泄漏。
+ * - 新签名把三步拆开：[buildExport] 生成载荷 → 界面拉选择器 → [writeExport] 写入。
+ *   `export()` 返回 `String?` 的**返回 null 语义**被完整保留为
+ *   [ExportSaveResult.Cancelled]（选择器取消或不可用 → 只结束忙碌态、不弹提示，43 §7.1/§7.4）。
+ *
+ * 分层铁律不变：**本接口不出现 Activity / Launcher / Intent**，
+ * 界面只传 URI 字符串，URI 的读写全在实现层。
  */
 interface DataManageSource {
     suspend fun load(): DataManageFacts
 
+    // ── D3 导入 ────────────────────────────────────────────────────────
+
     /**
-     * 跑一次导出，返回实际写入的文件名；**返回 null 表示系统选择器取消或不可用**
-     * ——调用方据此只结束忙碌态、不弹任何提示（43 §7.1 / §7.4）。
+     * 读备份文件字节，带 64 MB 上限判定（43 §5.4 第 3–5 步 / §7.2）。
+     *
+     * @param uri 系统「打开文档」选择器返回的 URI（`Uri.toString()`）
      */
-    suspend fun export(kind: ExportKind, scope: BackupScope): String?
+    suspend fun readRestoreBytes(uri: String): RestoreReadResult
+
+    /**
+     * 解析元信息并组装确认框数据（43 §5.4 第 6 步）。**只读，不写库。**
+     *
+     * @return null = 解析失败 → 界面弹「恢复失败 / 不是有效的备份文件」
+     */
+    suspend fun peekRestorePreview(bytes: ByteArray): RestorePreview?
+
+    /**
+     * 执行恢复（43 §5.4 第 9–12 步）。
+     *
+     * @param backupBeforeRestore 为开时先额外留一份当前数据的 `.bak`（失败不阻止恢复）
+     */
+    suspend fun restore(
+        bytes: ByteArray,
+        mode: RestoreMode,
+        backupBeforeRestore: Boolean,
+    ): RestoreOutcomeData
+
+    /** 重读五组条数（恢复成功后刷新本页用，43 §6.5）。 */
+    suspend fun currentRestoreCounts(): RestoreCounts
+
+    // ── D4 导出 ────────────────────────────────────────────────────────
+
+    /**
+     * 生成导出载荷（43 §5.1 第 2 步 / §5.2 / §5.3）。**只生成字节，不写文件、不拉选择器。**
+     *
+     * @throws IllegalStateException 生成失败，消息为仓库给出的错误文案
+     */
+    suspend fun buildExport(kind: ExportKind, scope: BackupScope): ExportPayload
+
+    /**
+     * 把载荷写进用户选定的位置（43 §5.1 第 4–5 步 / §7.1）。
+     *
+     * **返回 [ExportSaveResult.Cancelled] 的语义 = 旧 `export()` 返回 null**：
+     * 选择器取消或不可用 → 调用方只结束忙碌态、不弹任何提示。
+     */
+    suspend fun writeExport(uri: String, payload: ExportPayload): ExportSaveResult
+
+    // ── 清理 ──────────────────────────────────────────────────────────
 
     suspend fun clearAll()
 
@@ -914,11 +1257,15 @@ interface DataManageSource {
 }
 
 /**
- * **假数据**：数据管理执行面的临时实现。
+ * **假数据**：数据管理执行面的临时实现（只服务 `@Preview` 与单测）。
  *
  * 位置：`ui/screens/profile/DataManageScreen.kt` 末尾的 [FakeDataManageSource]。
- * 替换条件：eng-b-domain 交付 `system/backup/` 与 `临时\契约\system-api.md` 之后，
- * 换成一个直接转发给 BackupRepository 的实现；本页逻辑不需要改。
+ * 生产装配点（`ui/nav/ProfileSourcesEntry.kt` → `ProfileSourcesModule`）绑的是
+ * `DaoDataManageSource`，**本类不参与生产**。
+ *
+ * 它的 D3/D4 方法一律返回「什么都不发生」的结果，不伪造成功：
+ * `readRestoreBytes` 返回 [RestoreReadResult.Unreadable]、`buildExport` 抛「未接仓库」。
+ * 这样若有人把预览实现误装到生产，用户看到的是「文件无法读取」而不是假成功。
  */
 class FakeDataManageSource(
     private var doneTodos: Int = 3,
@@ -932,14 +1279,32 @@ class FakeDataManageSource(
         cacheBytes = cacheBytes,
         hasLogs = true,
         privateDirPath = "/data/user/0/com.workspace.timetable",
+        restoreCounts = RestoreCounts(courses = 6, plans = 4, todos = 5, projects = 2, deliverables = 9),
     )
 
-    /** 模拟「选择器可用并写入成功」，返回文件名。 */
-    override suspend fun export(kind: ExportKind, scope: BackupScope): String? = when (kind) {
-        ExportKind.BACKUP -> backupFileName(java.time.LocalDate.now(), AppInfo.VERSION_NAME)
-        ExportKind.CSV -> csvFileName(java.time.LocalDateTime.now())
-        ExportKind.LOGS -> logsFileName(java.time.LocalDateTime.now())
-    }
+    override suspend fun readRestoreBytes(uri: String): RestoreReadResult =
+        RestoreReadResult.Unreadable
+
+    override suspend fun peekRestorePreview(bytes: ByteArray): RestorePreview? = null
+
+    override suspend fun restore(
+        bytes: ByteArray,
+        mode: RestoreMode,
+        backupBeforeRestore: Boolean,
+    ): RestoreOutcomeData = RestoreOutcomeData(
+        mode = mode,
+        ok = false,
+        failureReason = "预览实现不执行真实恢复",
+    )
+
+    override suspend fun currentRestoreCounts(): RestoreCounts =
+        RestoreCounts(courses = 6, plans = 4, todos = 5, projects = 2, deliverables = 9)
+
+    override suspend fun buildExport(kind: ExportKind, scope: BackupScope): ExportPayload =
+        error("预览实现未接仓库")
+
+    override suspend fun writeExport(uri: String, payload: ExportPayload): ExportSaveResult =
+        ExportSaveResult.Failed
 
     override suspend fun clearAll() {
         doneTodos = 0

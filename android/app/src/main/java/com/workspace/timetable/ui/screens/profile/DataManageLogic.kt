@@ -290,6 +290,166 @@ fun restoreFailedUnrecovered(reason: String?): String =
 /** 备份内含分项名为空时的兜底（不应出现，防御性）。 */
 const val RESTORE_NO_ITEMS = "备份内含：（无分项）"
 
+/**
+ * 结果框与确认框口径用的**五组分项条数**（43 §5.5 明细区逐行列出）。
+ *
+ * 为什么单列这个结构而不是直接传 `BackupItemCounts`：`BackupItemCounts` 属
+ * `system/backup` 的容器层类型，界面只该看到「这一页要显示几个数」。
+ * 两边的转换在 `DaoDataManageSource` 一处完成，界面与容器层互不认识。
+ */
+data class RestoreCounts(
+    val courses: Int = 0,
+    val plans: Int = 0,
+    val todos: Int = 0,
+    val projects: Int = 0,
+    val deliverables: Int = 0,
+) {
+    /** 五组分项之和：确认框「当前 N 条」与覆盖结果框「恢复 N 条」都用它。 */
+    val total: Int get() = courses + plans + todos + projects + deliverables
+}
+
+/**
+ * 结果框明细区（43 §5.5：逐行列出恢复后各分项条数，形如「课程 12」）。
+ *
+ * **五行恒在**，含 0 值行——「这一项恢复后是 0 条」本身是用户要看到的信息，
+ * 与占用空间分项条的处理口径一致（43 §6.4）。
+ */
+fun restoreDetailLines(counts: RestoreCounts): List<String> = listOf(
+    "课程 ${counts.courses}",
+    "计划 ${counts.plans}",
+    "待办 ${counts.todos}",
+    "工程 ${counts.projects}",
+    "交付物 ${counts.deliverables}",
+)
+
+/**
+ * 恢复结果框的标题 / 正文 / 明细（43 §5.5 四档，**两种成功文案不得互换**）。
+ *
+ * | 场景 | 标题 | 正文 |
+ * |---|---|---|
+ * | 覆盖成功 | 「恢复 N 条」 | 「数据已从备份恢复」 |
+ * | 合并成功 | 「新增 X 项，跳过 Y 项（已存在）」 | 合并成功正文 |
+ * | 失败且回滚成功 | 「恢复失败」 | 「恢复失败，已还原到恢复前状态」 |
+ * | 失败且回滚未成功 | 「恢复失败」 | 「<原因>（未能自动还原，请从快照或备份恢复）」 |
+ *
+ * 失败两档**只按 `rolledBack` 分**：回滚没真的成功就不许写「已还原」——
+ * 那会让用户以为数据没事了（43 §9 第 9 条）。失败时明细区不显示。
+ */
+fun restoreResultDialog(outcome: RestoreOutcomeData): ResultDialogData = when {
+    !outcome.ok && outcome.rolledBack -> ResultDialogData(
+        title = RESTORE_FAILED_TITLE,
+        body = RESTORE_FAILED_ROLLED_BACK,
+        isFailure = true,
+    )
+
+    !outcome.ok -> ResultDialogData(
+        title = RESTORE_FAILED_TITLE,
+        body = restoreFailedUnrecovered(outcome.failureReason),
+        isFailure = true,
+    )
+
+    outcome.mode == RestoreMode.MERGE -> ResultDialogData(
+        title = restoreMergedTitle(outcome.added, outcome.skipped),
+        body = RESTORE_MERGED_BODY,
+        details = restoreDetailLines(outcome.countsAfter),
+    )
+
+    else -> ResultDialogData(
+        title = restoreOverwrittenTitle(outcome.countsAfter.total),
+        body = RESTORE_OVERWRITTEN_BODY,
+        details = restoreDetailLines(outcome.countsAfter),
+    )
+}
+
+/**
+ * 恢复确认框的数据面（43 §5.4 第 6 步：解析元信息后弹框要说的三件事）。
+ *
+ * @param includedItems 备份实际含有的分项（按固定顺序），用于第 1 段「备份内含：」
+ * @param currentCounts 当前库内五组条数，用于第 2 段的 N 与结果框
+ * @param backupCounts 备份内计数的五组条数，用于第 2 段的 M
+ */
+data class RestorePreview(
+    val includedItems: List<BackupScopeItem>,
+    val currentCounts: RestoreCounts,
+    val backupCounts: RestoreCounts,
+)
+
+/**
+ * 恢复确认框正文，从 [RestorePreview] 拼装（43 §5.4 逐字）。
+ *
+ * 这里只做「把两份条数取出来喂给 [restoreDialogBody]」这一件事，
+ * 拼装规则本身仍由那个函数唯一表达——不允许两处各写一遍文案。
+ */
+fun restoreDialogBodyOf(preview: RestorePreview, backupBeforeRestore: Boolean): String =
+    if (preview.includedItems.isEmpty()) {
+        // 元信息里一个分项都没登记：这是「不是有效的备份文件」的写法层面兜底，
+        // 正常流程走不到（`peekMeta` 成功但 files 为空属异常样本）。
+        RESTORE_NO_ITEMS
+    } else {
+        restoreDialogBody(
+            includedItems = preview.includedItems,
+            currentCount = preview.currentCounts.total,
+            backupCount = preview.backupCounts.total,
+            backupBeforeRestore = backupBeforeRestore,
+        )
+    }
+
+/**
+ * 一次恢复的结果（界面只看这个，不需要认识 `RestorePlan.RestoreOutcome`）。
+ *
+ * 与容器层类型分开的原因：`RestoreOutcome` 带 `BackupItemCounts`（九个计数字段、
+ * 含 null 语义），界面只需要五组数字；转换在 `DaoDataManageSource` 一处完成。
+ */
+data class RestoreOutcomeData(
+    val mode: RestoreMode,
+    val ok: Boolean,
+    val countsAfter: RestoreCounts = RestoreCounts(),
+    val added: Int = 0,
+    val skipped: Int = 0,
+    val rolledBack: Boolean = false,
+    val failureReason: String? = null,
+)
+
+/**
+ * 待写入的导出载荷（43 §5.1 第 2–3 步之间）。
+ *
+ * 存在的原因：系统「创建文档」选择器是**异步**的（结果走 ActivityResult 回调），
+ * 而字节必须在拉起选择器**之前**生成（43 §5.1：第 2 步生成字节、第 3 步拉起选择器）。
+ * 所以这两步之间必须有个东西把「文件名 + 字节」拎着——就是它。
+ */
+data class ExportPayload(
+    val fileName: String,
+    val bytes: ByteArray,
+) {
+    // ByteArray 是引用类型，data class 的自动 equals/hashCode 会按引用比较；
+    // 覆盖成按内容比较，避免将来放进 Compose 状态时因引用不等而反复触发重组。
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ExportPayload) return false
+        return fileName == other.fileName && bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int = 31 * fileName.hashCode() + bytes.contentHashCode()
+}
+
+/**
+ * 写入用户选定位置的结果（43 §5.1 第 4–5 步 / §7.1）。
+ *
+ * **三档都不弹提示**，区别只在接下来做什么：
+ *  - [Saved] 成功 → 提示「已导出 <文件名>」（只有 .bak 还更新「上次备份」）
+ *  - [Cancelled] 选择器取消或不可用 → 只结束忙碌态
+ *  - [Failed] 写入失败 → 只结束忙碌态（系统已创建的 0 字节目标文档由实现负责删除，删失败也静默）
+ */
+enum class ExportSaveResult {
+    Saved,
+
+    /** 选择器取消 / 不可用（等价于旧契约里 `export()` 返回 null 的那一档）。 */
+    Cancelled,
+
+    /** 目标位置写入失败。 */
+    Failed,
+}
+
 /** 备份文件体积上限 64 MB（43 §7.2）。 */
 const val BACKUP_MAX_BYTES: Long = 64L * 1024L * 1024L
 
