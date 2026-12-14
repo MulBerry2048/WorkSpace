@@ -51,7 +51,7 @@ class ReminderScheduler @Inject constructor(
         // 50 §2.6「触发时刻已过 → 直接跳过，不注册、不报错」
         if (row.fireAt <= now) return RegisterResult.SKIPPED
 
-        val pending = buildPendingIntent(row, SnoozeAction.FIRE)
+        val pending = buildPendingIntent(row, ACTION_FIRE)
         return if (canScheduleExact()) {
             try {
                 manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, row.fireAt, pending)

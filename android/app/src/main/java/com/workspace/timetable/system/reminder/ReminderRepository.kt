@@ -74,17 +74,17 @@ class ReminderRepository @Inject constructor(
      */
     suspend fun rescheduleAll(reason: String): Int {
         Log.i(TAG, "全量重排开始，原因=$reason")
-        // 总开关为关时仍需「取消闹钟 + 清表」，因此不能提前 return，交给写侧判断
-        if (!writer.isMasterEnabled()) {
-            val cleared = writer.replaceAll(emptyList())
-            Log.i(TAG, "提醒总开关为关，注册表已清空，原因=$reason")
-            return cleared
-        }
-        val ctx = sources.context()
-        val drafts = buildList {
-            addAll(sources.allCourseDrafts(ctx))
-            addAll(sources.allPlanDrafts(ctx))
-            addAll(sources.allTodoDrafts(ctx))
+        // 总开关为关时**仍必须**执行「取消系统闹钟 + 清空注册表」，
+        // 因此照样调 replaceAll，只是不造行；开关判断在写侧统一做一次。
+        val drafts = if (!writer.isMasterEnabled()) {
+            emptyList()
+        } else {
+            val ctx = sources.context()
+            buildList {
+                addAll(sources.allCourseDrafts(ctx))
+                addAll(sources.allPlanDrafts(ctx))
+                addAll(sources.allTodoDrafts(ctx))
+            }
         }
         val registered = writer.replaceAll(drafts)
         Log.i(TAG, "全量重排完成，原因=$reason，候选 ${drafts.size} 条，注册 $registered 条")

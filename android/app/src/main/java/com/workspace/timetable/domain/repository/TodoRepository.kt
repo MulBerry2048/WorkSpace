@@ -2,6 +2,7 @@ package com.workspace.timetable.domain.repository
 
 import com.workspace.timetable.data.db.entity.DeliverableEntity
 import com.workspace.timetable.data.db.entity.TodoEntity
+import kotlinx.coroutines.flow.Flow
 
 /**
  * 待办数据仓库抽象。
@@ -16,6 +17,16 @@ interface TodoRepository {
 
     /** 取某天未完成的待办（软删为空）。（03 §6.4） */
     suspend fun getDayUndoneTodos(date: String): List<TodoEntity>
+
+    /**
+     * 订阅**逾期未完成**待办条数（底部导航待办角标用，02 §2.6 / G4）。
+     *
+     * 口径（03 §6.4）：`done = 0` 且 `deletedAt IS NULL` 且 `ownerDate <= today`。
+     *
+     * @param today 今天的文本日期 `yyyy-MM-dd`；**保持与 DAO 一致的 String 类型**
+     *   （库里 `ownerDate` 是文本日期，传 `LocalDate` 会引入一层不必要的转换与格式风险）
+     */
+    fun observeOverdueCount(today: String): Flow<Int>
 
     /** 取单条待办整行。（03 §6.4 第 7 行） */
     suspend fun getTodo(id: Long): TodoEntity?

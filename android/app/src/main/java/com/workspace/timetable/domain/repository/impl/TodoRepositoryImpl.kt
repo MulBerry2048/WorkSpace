@@ -10,6 +10,7 @@ import com.workspace.timetable.data.db.entity.ProjectItemType
 import com.workspace.timetable.data.db.entity.TodoEntity
 import com.workspace.timetable.domain.repository.TodoRepository
 import com.workspace.timetable.domain.repository.TransactionRunner
+import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -32,6 +33,14 @@ class TodoRepositoryImpl @Inject constructor(
     /** 依据 03 §6.4「取某天未完成待办」。 */
     override suspend fun getDayUndoneTodos(date: String): List<TodoEntity> =
         todoDao.getDayUndoneTodos(date)
+
+    /**
+     * 依据 03 §6.4 / 02 §2.6：逾期未完成条数（底部导航角标）。
+     *
+     * 直接复用 DAO 的同名 Flow，**不在仓储层再包一层 map**：
+     * 多一层 map 会让 Room 的失效通知变成两次派发，角标会闪一下。
+     */
+    override fun observeOverdueCount(today: String): Flow<Int> = todoDao.observeOverdueCount(today)
 
     /** 依据 03 §6.4 第 7 行。 */
     override suspend fun getTodo(id: Long): TodoEntity? = todoDao.getTodo(id)
