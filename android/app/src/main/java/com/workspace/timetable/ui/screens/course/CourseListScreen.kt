@@ -547,7 +547,7 @@ private fun UndoBar(onUndo: () -> Unit, onTimeout: () -> Unit) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun Modifier.combinedClickableCompat(onClick: () -> Unit, onLongClick: () -> Unit): Modifier =
-    this.then(androidx.compose.foundation.combinedClickable(onClick = onClick, onLongClick = onLongClick))
+    this.combinedClickable(onClick = onClick, onLongClick = onLongClick)
 
 private val GROUP_HEADER_HEIGHT = 40.dp
 private val FOOTER_HEIGHT = 44.dp

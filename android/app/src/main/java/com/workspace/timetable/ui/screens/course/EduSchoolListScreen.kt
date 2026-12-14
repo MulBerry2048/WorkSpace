@@ -160,6 +160,8 @@ fun EduSchoolListScreen(
                                     if (state.isImportMode) {
                                         // 选校模式：启用行点行即选中并回导入页；已移除行只提示、不选中
                                         if (row.enabled) {
+                                            // 回写两个值（学校 id 与校名），由 onSchoolPicked 交给导入页；
+                                            // 未注入回调时置空，但仍必须返回导入页，不能静默留在本页。
                                             onSchoolPicked(row.key, row.name)
                                             onClose()
                                         } else {
