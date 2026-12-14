@@ -1,5 +1,6 @@
 package com.workspace.timetable.ui.nav
 
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,11 +49,25 @@ object DeepLinkBus {
     /**
      * 消费并清空。返回解析结果：解析失败时为 `null`，且**同样会清空**
      * ——否则一条畸形地址会一直挂在通道上反复尝试。
+     *
+     * ## 为什么在这里打 `DEEPLINK_RECEIVED`
+     *
+     * 深链接收是**无界面反馈**的链路：用户点通知进 App，若深链没生效，App 会正常打开
+     * 但停在首页，用户会以为「点错了」，实际是深链丢了。装机验证时靠这一行日志区分
+     * 「深链收到了但目标页不对」和「深链根本没进来」。
+     *
+     * 打点位置选 [consume] 而不是 [offerInput]，因为只有这里同时拿得到
+     * **原始串**与**解析结果**：解析失败也会留下一行 `unparsed`，等于把「收到了但认不出」
+     * 单独标出来，与「没收到」可区分（02 §6、§9 第 16 条）。
      */
     fun consume(): DeepLinkTarget? {
         val raw = _pending.value ?: return null
         _pending.value = null
-        return DeepLinks.parse(raw)
+        val target = DeepLinks.parse(raw)
+        // tag 用字面量 "WorkSpace"，与 eng-a-core 的 5 条启动日志保持同一个 tag，
+        // 装机验证时一条 logcat 过滤就能捞全 6 条。
+        Log.i("WorkSpace", "DEEPLINK_RECEIVED ${target?.label ?: "unparsed"}")
+        return target
     }
 
     /** 只清空不解析。跳转完成后无条件调一次，防止重组再跳。 */

@@ -1,9 +1,9 @@
 package com.workspace.timetable.ui.nav
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -34,8 +34,13 @@ enum class NavTab(
     /** 课表页：默认起始页。 */
     CourseTable("课程表", Icons.Filled.DateRange, locked = false),
 
-    /** 计划页。 */
-    Plan("计划", Icons.Filled.List, locked = false),
+    /**
+     * 计划页。
+     *
+     * 用 `AutoMirrored` 版：`Icons.Filled.List` 已 deprecated，且在 RTL 语言下
+     * 列表图标应随文字方向镜像（`Icons.AutoMirrored.Filled.List`）。
+     */
+    Plan("计划", Icons.AutoMirrored.Filled.List, locked = false),
 
     /** 待办页：唯一带角标的页签。 */
     Todo("待办", Icons.Filled.CheckCircle, locked = false),

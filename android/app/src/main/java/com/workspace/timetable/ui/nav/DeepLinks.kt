@@ -10,6 +10,19 @@ package com.workspace.timetable.ui.nav
 sealed interface DeepLinkTarget {
 
     /**
+     * 目标路由的类名，用于日志与排障（`DEEPLINK_RECEIVED <label>`）。
+     *
+     * 取 `simpleName` 而不是手写字符串：将来新增回流目标时不会出现「日志里写的名字
+     * 与实际路由不一致」的漂移。
+     */
+    val label: String
+        get() = when (this) {
+            is ToCourseTable -> "CourseTableRoute"
+            is ToTodo -> "TodoRoute"
+            is ToTodoEdit -> "TodoEditRoute"
+        }
+
+    /**
      * `workspace://course?courseId=<正整数>&date=<yyyy-MM-dd>` → 课表页带 `courseId`。
      *
      * `date` 读出但**不参与跳转**：课表页按当前周渲染后定位该课。
