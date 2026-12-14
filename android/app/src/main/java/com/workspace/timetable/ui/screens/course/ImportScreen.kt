@@ -1,0 +1,696 @@
+package com.workspace.timetable.ui.screens.course
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.workspace.timetable.ui.screens.course.logic.CourseSecDefaults
+import com.workspace.timetable.ui.screens.course.state.EduStep
+import com.workspace.timetable.ui.screens.course.state.ImportFailure
+import com.workspace.timetable.ui.screens.course.state.ImportFilePhase
+import com.workspace.timetable.ui.screens.course.state.ImportSource
+import com.workspace.timetable.ui.screens.course.state.ImportState
+import com.workspace.timetable.ui.screens.course.uikit.SecCard
+import com.workspace.timetable.ui.screens.course.uikit.SecDialog
+import com.workspace.timetable.ui.screens.course.uikit.SecDivider
+import com.workspace.timetable.ui.screens.course.uikit.SecGroupLabel
+import com.workspace.timetable.ui.screens.course.uikit.SecOutlineButton
+import com.workspace.timetable.ui.screens.course.uikit.SecPrimaryButton
+import com.workspace.timetable.ui.screens.course.uikit.SecScaffold
+import com.workspace.timetable.ui.screens.course.uikit.SecTextField
+import com.workspace.timetable.ui.screens.course.uikit.SecToast
+import com.workspace.timetable.ui.screens.course.uikit.SecTopBar
+import com.workspace.timetable.ui.tokens.Tokens
+import kotlinx.coroutines.launch
+
+/**
+ * 17 导入页（ImportRoute）。
+ *
+ * 四个来源行同屏可见、同一样式，点开哪一行就在该行下方就地展开该来源的参数区；
+ * 同一时刻只允许一行展开。手动添加与教务两行**不就地展开**（分别跳课程编辑页、学校列表页）。
+ *
+ * 参数：`defaultSource` / `returnTo` **声明保留但不消费** —— 页面侧无读取点，
+ * 初始态恒为「四行全部收起」。
+ *
+ * 进度与部分失败二选一：解析后「有成功行且失败清单非空」时进待决策态，**此时一行都没写库**，
+ * 由「仅导入成功项」或「全部放弃」决定，绝不静默只写一半。
+ */
+@Composable
+fun ImportScreen(
+    defaultSource: String = "FILE",
+    returnTo: String = "course",
+    onNavigate: (Any) -> Unit = {},
+    onClose: () -> Unit = {},
+    data: ImportData = rememberImportData(),
+) {
+    // 两个路由参数**不读取**（00 §8 硬指令：声明保留但不消费，不得自造按参数展开的行为）。
+    @Suppress("UNUSED_VARIABLE")
+    val unusedParams = defaultSource to returnTo
+
+    var state by remember { mutableStateOf(ImportState()) }
+    var pickedSchoolKey by remember { mutableStateOf<String?>(null) }
+    var pickedSchoolName by remember { mutableStateOf<String?>(null) }
+    var eduUser by remember { mutableStateOf("") }
+    var eduPass by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    SecScaffold {
+        SecTopBar(
+            title = "导入课程",
+            onBack = {
+                // 解析中/写库中按返回先弹离开确认；其余直接返回（17 §5.2）
+                if (state.busy) {
+                    state = state.copy(leaveConfirm = true)
+                } else {
+                    onClose()
+                }
+            },
+            showDivider = true,
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Tokens.Dim.pagePadding, vertical = Tokens.Dim.space4),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space4),
+        ) {
+            // 结果卡 / 部分失败卡（有条件，顶部）
+            state.result?.let { result ->
+                ResultCard(
+                    title = result.title,
+                    body = if (result.hasFailure) null else null,
+                    failures = state.visibleFailures(),
+                    totalFailures = state.failureCount(),
+                    expanded = state.failListExpanded,
+                    onToggleExpand = { state = state.copy(failListExpanded = !state.failListExpanded) },
+                    primaryText = "查看",
+                    onPrimary = {
+                        state = ImportState()
+                        onNavigate(CourseSecRoutes.courseList())
+                    },
+                    secondaryText = "继续导入",
+                    onSecondary = { state = ImportState() },
+                )
+            }
+
+            state.partial?.let { partial ->
+                ResultCard(
+                    title = partial.title,
+                    body = "失败的行不会被写入，其余 ${partial.importableCount} 门可以导入",
+                    failures = state.visibleFailures(),
+                    totalFailures = state.failureCount(),
+                    expanded = state.failListExpanded,
+                    onToggleExpand = { state = state.copy(failListExpanded = !state.failListExpanded) },
+                    primaryText = "仅导入成功项",
+                    onPrimary = {
+                        scope.launch {
+                            state = state.copy(progressText = "正在写入…")
+                            val outcome = data.importPartial()
+                            state = applyOutcome(state, outcome)
+                        }
+                    },
+                    secondaryText = "全部放弃",
+                    onSecondary = {
+                        state = ImportState().copy(toast = "已放弃本次导入，课表没有变化")
+                    },
+                )
+            }
+
+            SecGroupLabel("导入方式")
+
+            // 来源组卡：四行，行高 72，行间分割线，展开区在所属行下方
+            SecCard(padding = Tokens.Dim.space0) {
+                ImportSource.entries.forEachIndexed { index, source ->
+                    if (index > 0) SecDivider(inset = Tokens.Dim.space0)
+                    ImportSourceRow(
+                        source = source,
+                        expanded = state.expanded == source.key,
+                        enabled = !state.busy,
+                        onClick = {
+                            when (source) {
+                                // 手动添加不展开，直接跳课程编辑页新建态
+                                ImportSource.MANUAL -> onNavigate(CourseSecRoutes.courseEdit(mode = "create"))
+                                // 教务先跳学校列表页选校
+                                ImportSource.EDU -> onNavigate(CourseSecRoutes.eduSchoolList("import"))
+                                else -> {
+                                    // 就地展开；展开时先收起另一行
+                                    state = state.copy(
+                                        expanded = if (state.expanded == source.key) null else source.key,
+                                    )
+                                }
+                            }
+                        },
+                    )
+
+                    // 展开区（互斥，只渲染当前展开那一行）
+                    if (state.expanded == source.key) {
+                        when (source) {
+                            ImportSource.FILE -> CsvExpandArea(
+                                onPickFile = {
+                                    scope.launch {
+                                        state = state.copy(
+                                            expanded = ImportSource.FILE.key,
+                                            filePhase = ImportFilePhase.Parsing,
+                                            progressText = "正在解析第 1 行…",
+                                            progressSubText = "请勿关闭页面",
+                                        )
+                                        val outcome = data.importCsv(SAMPLE_CSV)
+                                        state = applyOutcome(state, outcome)
+                                    }
+                                },
+                                onDownloadTemplate = {
+                                    state = state.copy(toast = "已保存到所选位置")
+                                },
+                            )
+
+                            ImportSource.BACKUP -> BackupExpandArea(
+                                onPickFile = {
+                                    scope.launch {
+                                        state = state.copy(progressText = "正在写入…")
+                                        state = applyOutcome(state, data.restoreBackup(true))
+                                    }
+                                },
+                            )
+
+                            ImportSource.EDU -> EduExpandArea(
+                                state = state,
+                                schoolName = pickedSchoolName ?: state.eduSchoolName,
+                                user = eduUser,
+                                pass = eduPass,
+                                onUser = { eduUser = it },
+                                onPass = { eduPass = it },
+                                onSwitchSchool = { onNavigate(CourseSecRoutes.eduSchoolList("import")) },
+                                onLogin = {
+                                    scope.launch {
+                                        state = state.copy(
+                                            eduStep = EduStep.Loading,
+                                            progressText = "正在连接教务系统…",
+                                        )
+                                        val outcome = data.eduPreview(pickedSchoolKey ?: "", pickedSchoolName ?: "")
+                                        state = when (outcome) {
+                                            is EduPreviewOutcome.Ready -> state.copy(
+                                                eduStep = EduStep.Preview,
+                                                progressText = null,
+                                            )
+                                            is EduPreviewOutcome.Failed -> state.copy(
+                                                eduStep = EduStep.Credentials,
+                                                progressText = null,
+                                                toast = outcome.reason,
+                                            )
+                                        }
+                                    }
+                                },
+                                onCommit = {
+                                    scope.launch {
+                                        state = state.copy(progressText = "正在写入…")
+                                        state = applyOutcome(
+                                            state.copy(eduStep = EduStep.Done),
+                                            data.eduCommit(),
+                                        )
+                                    }
+                                },
+                            )
+
+                            ImportSource.MANUAL -> Unit
+                        }
+                    }
+                }
+            }
+
+            // 说明卡
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
+                    .background(Tokens.Color.bgSubtle)
+                    .padding(Tokens.Dim.space5),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = "i", style = Tokens.Type.caption, color = Tokens.Color.textSecondary)
+                Spacer(Modifier.width(Tokens.Dim.space3))
+                Text(
+                    text = "其他高校暂不适配",
+                    style = Tokens.Type.caption.copy(fontWeight = FontWeight.Medium),
+                    color = Tokens.Color.textSecondary,
+                )
+            }
+
+            Spacer(Modifier.height(Tokens.Dim.space8))
+        }
+
+        // 进度遮罩
+        if (state.showProgress) {
+            ProgressOverlay(
+                main = state.progressText.orEmpty(),
+                sub = state.progressSubText ?: "请勿关闭页面",
+            )
+        }
+
+        SecToast(
+            text = state.toast,
+            durationMs = 3000L,
+            onDismiss = { state = state.copy(toast = null) },
+        )
+    }
+
+    // 离开确认（仅解析中/写库中）
+    if (state.leaveConfirm) {
+        SecDialog(
+            title = "导入尚未完成，确定离开？",
+            body = "已写入的课程会保留，未完成的部分会被丢弃。",
+            leftText = "继续导入",
+            onLeft = { state = state.copy(leaveConfirm = false) },
+            rightText = "离开",
+            onRight = {
+                state = state.copy(leaveConfirm = false)
+                onClose()
+            },
+            onDismiss = { state = state.copy(leaveConfirm = false) },
+            danger = true,
+        )
+    }
+}
+
+/** 把数据层结果写进页面状态。 */
+private fun applyOutcome(state: ImportState, outcome: ImportOutcome): ImportState = when (outcome) {
+    is ImportOutcome.PartialReady -> state.copy(
+        filePhase = ImportFilePhase.Partial,
+        partial = outcome.partial,
+        result = null,
+        progressText = null,
+    )
+    is ImportOutcome.Done -> state.copy(
+        filePhase = ImportFilePhase.Done,
+        result = outcome.result,
+        partial = null,
+        progressText = null,
+    )
+    is ImportOutcome.Failed -> state.copy(
+        filePhase = ImportFilePhase.Idle,
+        progressText = null,
+        toast = outcome.reason,
+    )
+}
+
+// ── 来源行 ──────────────────────────────────────────────────────────────────
+
+@Composable
+private fun ImportSourceRow(
+    source: ImportSource,
+    expanded: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.Dim.listrowHeight2line)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space3),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 图标底座 40dp 圆角 8
+        Box(
+            modifier = Modifier
+                .size(ICON_BASE)
+                .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                .background(Tokens.Color.bgSubtle),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text = "≡", style = Tokens.Type.caption, color = Tokens.Color.iconSecondary)
+        }
+        Spacer(Modifier.width(Tokens.Dim.space4))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = source.title,
+                style = Tokens.Type.bodyMedium,
+                color = Tokens.Color.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(Tokens.Dim.space1))
+            Text(
+                text = source.subtitle,
+                style = Tokens.Type.caption,
+                color = Tokens.Color.textTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (source.tag != null) {
+            Box(
+                modifier = Modifier
+                    .heightIn(min = TAG_HEIGHT)
+                    .clip(RoundedCornerShape(Tokens.Dim.radiusXs))
+                    .border(Tokens.Dim.borderWidth, Tokens.Color.primary, RoundedCornerShape(Tokens.Dim.radiusXs))
+                    .padding(horizontal = Tokens.Dim.space2),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = source.tag, style = Tokens.Type.captionXs, color = Tokens.Color.primary)
+            }
+            Spacer(Modifier.width(Tokens.Dim.space2))
+        }
+        Text(
+            text = if (expanded) "⌄" else "›",
+            style = Tokens.Type.caption,
+            color = Tokens.Color.iconSecondary,
+        )
+    }
+}
+
+// ── CSV 展开区 ──────────────────────────────────────────────────────────────
+
+@Composable
+private fun CsvExpandArea(onPickFile: () -> Unit, onDownloadTemplate: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Tokens.Color.bgSubtle)
+            .padding(Tokens.Dim.space5),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space3),
+    ) {
+        Text(
+            text = "第 1 行必须是表头，7 列逗号分隔，依次为：",
+            style = Tokens.Type.caption,
+            color = Tokens.Color.textSecondary,
+        )
+        // 7 行列说明表
+        CSV_COLUMN_HINTS.forEach { (no, name, sample) ->
+            Row(modifier = Modifier.heightIn(min = COLUMN_ROW_HEIGHT)) {
+                Text(
+                    text = "$no",
+                    style = Tokens.Type.captionXs,
+                    color = Tokens.Color.textTertiary,
+                    modifier = Modifier.width(COLUMN_NO_WIDTH),
+                )
+                Text(
+                    text = name,
+                    style = Tokens.Type.captionXs,
+                    color = Tokens.Color.textSecondary,
+                    modifier = Modifier.width(COLUMN_NAME_WIDTH),
+                )
+                Text(
+                    text = sample,
+                    style = Tokens.Type.captionXs,
+                    color = Tokens.Color.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Text(
+            text = "前 5 列必填。周次可写 1-16 / 1,3,5 / 1-8,10；单双周另起一列写「单周」「双周」或「全周」。",
+            style = Tokens.Type.captionXs,
+            color = Tokens.Color.textTertiary,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space4)) {
+            SecPrimaryButton(text = "下载模板", onClick = onDownloadTemplate)
+            SecOutlineButton(text = "选择 CSV 文件", onClick = onPickFile)
+        }
+        Text(
+            text = "仅支持 .csv；保存模板后按表头填，再用左侧按钮导入。",
+            style = Tokens.Type.captionXs,
+            color = Tokens.Color.textTertiary,
+        )
+    }
+}
+
+// ── 备份展开区 ──────────────────────────────────────────────────────────────
+
+@Composable
+private fun BackupExpandArea(onPickFile: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Tokens.Color.bgSubtle)
+            .padding(Tokens.Dim.space5),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space3),
+    ) {
+        Text(
+            text = "只从 .bak 备份恢复。注意：会覆盖当前的课表、计划与待办。",
+            style = Tokens.Type.caption,
+            color = Tokens.Color.textSecondary,
+        )
+        SecPrimaryButton(text = "选择备份文件", onClick = onPickFile)
+    }
+}
+
+// ── 教务展开区（四步共用）──────────────────────────────────────────────────
+
+@Composable
+private fun EduExpandArea(
+    state: ImportState,
+    schoolName: String?,
+    user: String,
+    pass: String,
+    onUser: (String) -> Unit,
+    onPass: (String) -> Unit,
+    onSwitchSchool: () -> Unit,
+    onLogin: () -> Unit,
+    onCommit: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Tokens.Color.bgSubtle)
+            .padding(Tokens.Dim.space5),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space3),
+    ) {
+        // 已选学校行
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = schoolName ?: "未选择学校",
+                style = Tokens.Type.bodyMedium,
+                color = Tokens.Color.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "换一所",
+                style = Tokens.Type.caption.copy(fontWeight = FontWeight.Medium),
+                color = Tokens.Color.primary,
+                modifier = Modifier
+                    .clickable(onClick = onSwitchSchool)
+                    .padding(horizontal = Tokens.Dim.space2, vertical = Tokens.Dim.space1),
+            )
+        }
+
+        // 状态说明条
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                .background(Tokens.Color.bgSurface)
+                .padding(Tokens.Dim.space4),
+        ) {
+            Text(
+                text = when (state.eduStep) {
+                    EduStep.Credentials -> "用教务系统的学号和密码登录，登录后先预览、确认无误再写入课表。"
+                    EduStep.Loading -> "正在连接教务系统…"
+                    EduStep.Preview -> "以下是从教务拉到的课程，确认后才会写进课表。"
+                    EduStep.Done -> "已导入 0 门课程。"
+                    EduStep.None -> "用教务系统的学号和密码登录，登录后先预览、确认无误再写入课表。"
+                },
+                style = Tokens.Type.caption,
+                color = Tokens.Color.textSecondary,
+            )
+        }
+
+        // 凭据态输入框
+        if (state.eduStep == EduStep.Credentials || state.eduStep == EduStep.None) {
+            SecTextField(
+                label = "学号",
+                value = user,
+                onValueChange = onUser,
+                placeholder = "教务系统的学号",
+            )
+            SecTextField(
+                label = "密码",
+                value = pass,
+                onValueChange = onPass,
+                placeholder = "登录密码",
+            )
+            SecPrimaryButton(
+                text = if (state.eduStep == EduStep.Loading) "正在登录…" else "登录并预览",
+                onClick = onLogin,
+                enabled = state.eduStep != EduStep.Loading,
+            )
+        }
+
+        if (state.eduStep == EduStep.Preview) {
+            Text(
+                text = "0 门课程 · 共 0 周",
+                style = Tokens.Type.body,
+                color = Tokens.Color.textPrimary,
+            )
+            Text(
+                text = "这个学期没有课，换个学期看看",
+                style = Tokens.Type.caption,
+                color = Tokens.Color.textTertiary,
+            )
+            SecPrimaryButton(text = "确认导入 0 门", onClick = onCommit, enabled = false)
+        }
+    }
+}
+
+// ── 结果卡 / 部分失败卡 ────────────────────────────────────────────────────
+
+@Composable
+private fun ResultCard(
+    title: String,
+    body: String?,
+    failures: List<ImportFailure>,
+    totalFailures: Int,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    primaryText: String,
+    onPrimary: () -> Unit,
+    secondaryText: String,
+    onSecondary: () -> Unit,
+) {
+    SecCard(padding = Tokens.Dim.space6) {
+        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = title,
+                style = Tokens.Type.title.copy(fontWeight = FontWeight.SemiBold),
+                color = Tokens.Color.textPrimary,
+            )
+            if (body != null) {
+                Spacer(Modifier.height(Tokens.Dim.space2))
+                Text(
+                    text = body,
+                    style = Tokens.Type.caption,
+                    color = Tokens.Color.textTertiary,
+                )
+            }
+
+            // 失败行明细
+            if (failures.isNotEmpty()) {
+                Spacer(Modifier.height(Tokens.Dim.space5))
+                Text(
+                    text = "失败行明细",
+                    style = Tokens.Type.caption.copy(fontWeight = FontWeight.Medium),
+                    color = Tokens.Color.textTertiary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(Tokens.Dim.space2))
+                failures.forEach { failure ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = FAIL_ROW_HEIGHT),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = failure.lineNo?.toString() ?: "—",
+                            style = Tokens.Type.caption.copy(fontWeight = FontWeight.Medium),
+                            color = Tokens.Color.danger,
+                            modifier = Modifier.width(FAIL_LINE_WIDTH),
+                        )
+                        Text(
+                            text = failure.reason,
+                            style = Tokens.Type.caption,
+                            color = Tokens.Color.textTertiary,
+                        )
+                    }
+                }
+                // 超过 5 条时出现展开/收起
+                if (totalFailures > CourseSecDefaults.FAIL_LIST_PREVIEW) {
+                    Text(
+                        text = if (expanded) "收起" else "展开全部 $totalFailures 条",
+                        style = Tokens.Type.caption,
+                        color = Tokens.Color.primary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = Tokens.Dim.touchMin)
+                            .clickable(onClick = onToggleExpand)
+                            .padding(vertical = Tokens.Dim.space3),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(Tokens.Dim.space4))
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space3)) {
+                SecPrimaryButton(text = primaryText, onClick = onPrimary)
+                SecOutlineButton(text = secondaryText, onClick = onSecondary)
+            }
+        }
+    }
+}
+
+// ── 进度遮罩 ────────────────────────────────────────────────────────────────
+
+@Composable
+private fun ProgressOverlay(main: String, sub: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Tokens.Color.bgScrim),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(PROGRESS_CARD_WIDTH)
+                .clip(RoundedCornerShape(Tokens.Dim.radiusLg))
+                .background(Tokens.Color.bgSurface)
+                .padding(Tokens.Dim.space6),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // 环形进度位（不显示百分比，17 §4.3）
+            Box(
+                modifier = Modifier
+                    .size(Tokens.Dim.ringSize)
+                    .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
+                    .border(Tokens.Dim.ringStroke, Tokens.Color.primary, RoundedCornerShape(Tokens.Dim.radiusFull)),
+            )
+            Spacer(Modifier.height(Tokens.Dim.space4))
+            Text(text = main, style = Tokens.Type.body, color = Tokens.Color.textPrimary)
+            Spacer(Modifier.height(Tokens.Dim.space1))
+            Text(text = sub, style = Tokens.Type.caption, color = Tokens.Color.textTertiary)
+        }
+    }
+}
+
+/** 演示用最小 CSV（表头 + 3 行，其中 1 行故意失败以便看到部分失败卡）。 */
+private const val SAMPLE_CSV = """课程名,星期,开始节次,结束节次,周次,地点,教师
+高等数学,一,1,2,1-16,教三401,李明
+,二,3,4,1-16,,
+大学英语,三,5,6,1-8,外语楼201,王芳"""
+
+private val ICON_BASE = 40.dp
+private val TAG_HEIGHT = 20.dp
+private val COLUMN_ROW_HEIGHT = 24.dp
+private val COLUMN_NO_WIDTH = 24.dp
+private val COLUMN_NAME_WIDTH = 72.dp
+private val FAIL_ROW_HEIGHT = 32.dp
+private val FAIL_LINE_WIDTH = 72.dp
+private val PROGRESS_CARD_WIDTH = 280.dp
