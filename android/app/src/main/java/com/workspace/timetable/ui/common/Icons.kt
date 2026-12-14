@@ -326,6 +326,7 @@ fun LockFontScale(content: @Composable () -> Unit) {
  * （05 §10.1：图标按钮的内容描述写动作结果，不写图标形状）。
  */
 @Composable
+@ReadOnlyComposable
 internal fun TopBarGlyphIcon(glyph: TopBarGlyph) {
     val target = when (glyph) {
         TopBarGlyph.Back -> Glyph.Back

@@ -15,6 +15,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -148,9 +152,10 @@ internal fun PlanDatePickerDialog(
     onPick: (LocalDate) -> Unit,
 ) {
     // 年月托管成 remember 状态：托成普通局部变量会让翻月不重画（21 §9-22）
-    var month by androidx.compose.runtime.remember {
-        androidx.compose.runtime.mutableStateOf(YearMonth.from(initial))
+    val monthState: androidx.compose.runtime.MutableState<YearMonth> = remember {
+        mutableStateOf(YearMonth.from(initial))
     }
+    val month: YearMonth = monthState.value
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier
@@ -166,7 +171,7 @@ internal fun PlanDatePickerDialog(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PlanRoundIcon(glyph = "‹", onClick = { month = month.minusMonths(1) })
+                PlanRoundIcon(glyph = "‹", onClick = { monthState.value = month.minusMonths(1) })
                 Text(
                     text = "${month.year}年${month.monthValue}月",
                     style = Tokens.Type.title,
@@ -174,7 +179,7 @@ internal fun PlanDatePickerDialog(
                     modifier = Modifier.weight(1f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
-                PlanRoundIcon(glyph = "›", onClick = { month = month.plusMonths(1) })
+                PlanRoundIcon(glyph = "›", onClick = { monthState.value = month.plusMonths(1) })
             }
             // 星期表头
             Row(Modifier.fillMaxWidth()) {
@@ -189,19 +194,19 @@ internal fun PlanDatePickerDialog(
                 }
             }
             // 日期格：从当月 1 号所在周起排，7 列
-            val first = month.atDay(1)
-            val leading = first.dayOfWeek.value - 1
-            val days = month.lengthOfMonth()
-            val cells = leading + days
-            val rows = (cells + 6) / 7
+            val first: LocalDate = month.atDay(1)
+            val leading: Int = first.dayOfWeek.value - 1
+            val days: Int = month.lengthOfMonth()
+            val cells: Int = leading + days
+            val rows: Int = (cells + 6) / 7
             Column {
                 for (r in 0 until rows) {
                     Row(Modifier.fillMaxWidth()) {
                         for (c in 0 until 7) {
-                            val index = r * 7 + c
-                            val dayNumber = index - leading + 1
+                            val index: Int = r * 7 + c
+                            val dayNumber: Int = index - leading + 1
                             if (dayNumber in 1..days) {
-                                val date = month.atDay(dayNumber)
+                                val date: LocalDate = month.atDay(dayNumber)
                                 val isSelected = date == initial
                                 Box(
                                     Modifier
