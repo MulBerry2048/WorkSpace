@@ -14,6 +14,7 @@ import com.workspace.timetable.domain.repository.TimetableRepository
 import com.workspace.timetable.domain.repository.TodoRepository
 import com.workspace.timetable.ui.screens.todo.data.DaoTodoDataPort
 import com.workspace.timetable.ui.screens.todo.data.TodoDataPort
+import com.workspace.timetable.ui.screens.todo.data.TodoSystemHintProbe
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -108,6 +109,8 @@ private object TodoPortHolder {
             projectRepository = entry.projectRepository(),
             settingsStore = entry.settingsStore(),
             timetableRepository = entry.timetableRepository(),
+            // 系统事实探针：设置页权限行下方那行提示要靠它（50 §4.6）
+            hintProbe = TodoSystemHintProbe(context.applicationContext),
         )
     }
 }

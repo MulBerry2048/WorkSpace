@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.workspace.timetable.ui.screens.todo.data.TodoDataPort
 import com.workspace.timetable.ui.screens.todo.logic.TodoSettingKeys
+import com.workspace.timetable.ui.screens.todo.logic.TodoSettingsLogic
 import com.workspace.timetable.ui.screens.todo.logic.TodoSortMode
 import com.workspace.timetable.ui.screens.todo.logic.TodoSettingsLogic.PermissionStatus
 import com.workspace.timetable.ui.screens.todo.state.TodoSettingsMapper
@@ -46,12 +47,41 @@ class TodoSettingsViewModel(
             try {
                 val map = port.settingsSnapshot()
                 val doneCount = runCatching { port.countDoneTodos() }.getOrDefault(0)
-                _state.value = TodoSettingsMapper.fromMap(map).copy(doneCount = doneCount)
+                _state.value = TodoSettingsMapper.fromMap(map).copy(
+                    doneCount = doneCount,
+                    systemHint = readSystemHint(),
+                )
             } catch (e: Exception) {
-                // 读设置失败：全部项回落出厂默认 + 横幅
-                _state.value = TodoSettingsMapper.failed()
+                // 读设置失败：全部项回落出厂默认 + 横幅；系统提示仍要读（它不是设置项）
+                _state.value = TodoSettingsMapper.failed().copy(systemHint = readSystemHint())
             }
         }
+    }
+
+    /**
+     * 取三个系统事实并算出**那一行**提示（50 §4.6）。
+     *
+     * 三条互斥，优先级 渠道被关闭 → 电池优化 → 精确闹钟未授权；
+     * 规则本身在 [TodoSettingsLogic.pickSystemHint] 里（已断言覆盖），此处只做组合，不重写优先级。
+     */
+    private fun readSystemHint(): TodoSettingsLogic.SystemHint? = runCatching {
+        val (channelClosed, batteryOut, exactMissing) = port.systemFacts()
+        TodoSettingsLogic.pickSystemHint(
+            channelClosed = channelClosed,
+            batteryOptimizedOut = batteryOut,
+            exactAlarmMissing = exactMissing,
+        )
+    }.getOrNull()
+
+    /**
+     * 从系统设置返回时重读（`LifecycleResumeEffect` 调用）。
+     *
+     * 用户去系统里关掉「课程提醒」渠道再回到本页，若不重读，提示行仍显示「一切正常」，
+     * 而实际上到点不会提醒——这正是这行提示要消灭的静默失效。
+     * 因此只重算系统提示，**不重读设置项**（设置项没被外部改过，重读会打断用户正在做的修改）。
+     */
+    fun refreshSystemHint() {
+        _state.value = _state.value.copy(systemHint = readSystemHint())
     }
 
     // ═════════════════════════ 卡 1 提醒 ═══════════════════════════════════

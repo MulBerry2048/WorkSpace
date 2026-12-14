@@ -109,6 +109,17 @@ interface TodoDataPort {
 
     /** 写一项设置（INSERT OR REPLACE + 写后核对，32 号文档 §6.3）。 */
     suspend fun putSetting(key: String, value: String): Boolean
+
+    /**
+     * 三个「系统事实」——渠道是否被关闭 / 是否已免电池优化 / 精确闹钟是否缺失。
+     *
+     * 设置页据此生成权限行下方那**一行**提示（50 §4.6）。三条互斥，
+     * 优先级与文案由 `TodoSettingsLogic.pickSystemHint` 决定（已断言覆盖），
+     * 端口只负责取事实。**每次调用都现查，不缓存**（50 §2.6）。
+     *
+     * 返回 `Triple(渠道被关闭, 已免电池优化, 精确闹钟缺失)`。
+     */
+    fun systemFacts(): Triple<Boolean, Boolean, Boolean>
 }
 
 /**

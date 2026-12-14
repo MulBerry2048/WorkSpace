@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.workspace.timetable.ui.common.Glyph
 import com.workspace.timetable.ui.common.GlyphIcon
@@ -57,6 +58,13 @@ fun TodoSettingsScreen(
     onOpenSystemNotificationSettings: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+
+    // 从系统设置返回时重读「系统事实」：用户可能刚关掉通知渠道 / 加入白名单 / 授权精确闹钟。
+    // 不重读的话，提示行会继续显示「一切正常」，而实际到点不提醒（50 §4.6 要消灭的静默失效）。
+    LifecycleResumeEffect(Unit) {
+        viewModel.refreshSystemHint()
+        onPauseOrDispose { }
+    }
 
     Column(
         modifier = Modifier

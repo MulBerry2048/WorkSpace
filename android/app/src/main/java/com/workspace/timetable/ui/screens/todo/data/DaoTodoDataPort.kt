@@ -12,7 +12,6 @@ import com.workspace.timetable.domain.repository.ProjectRepository
 import com.workspace.timetable.domain.repository.TimetableRepository
 import com.workspace.timetable.domain.repository.TodoRepository
 import java.time.LocalDate
-import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
@@ -45,12 +44,14 @@ import kotlinx.coroutines.flow.flow
  *
  * 页面看到的每一条待办都来自 `todo` 表；表空时进入设计要求的空态，不是永久骨架。
  */
-class DaoTodoDataPort @Inject constructor(
+class DaoTodoDataPort(
     private val todoRepository: TodoRepository,
     private val planRepository: PlanRepository,
     private val projectRepository: ProjectRepository,
     private val settingsStore: SettingsStore,
     private val timetableRepository: TimetableRepository,
+    /** 三个系统事实的探针；null 表示无 Context（单测/预览），此时一律按「无异常」处理。 */
+    private val hintProbe: TodoSystemHintProbe? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : TodoDataPort {
 
@@ -177,6 +178,21 @@ class DaoTodoDataPort @Inject constructor(
 
     override suspend fun putSetting(key: String, value: String): Boolean =
         settingsStore.put(key, value)
+
+    /**
+     * 三个系统事实（50 §4.6）。**每次现查，不缓存**（50 §2.6）。
+     *
+     * 无探针时（单测/预览）返回「全部正常」，让提示行不显示——
+     * 宁可少一行提示，也不要在无 Context 环境里编造一个假的系统状态。
+     */
+    override fun systemFacts(): Triple<Boolean, Boolean, Boolean> {
+        val probe = hintProbe ?: return Triple(false, false, false)
+        return Triple(
+            probe.isChannelClosed(),
+            probe.isBatteryOptimizedOut(),
+            probe.isExactAlarmMissing(),
+        )
+    }
 
     /** `TodoEntity` → 9 列投影（列表订阅用）。 */
     private fun TodoEntity.toListRow(): TodoListRow = TodoListRow(
