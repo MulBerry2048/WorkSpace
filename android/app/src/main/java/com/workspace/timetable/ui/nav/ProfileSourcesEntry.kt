@@ -1,6 +1,7 @@
 package com.workspace.timetable.ui.nav
 
 import android.content.Context
+import com.workspace.timetable.domain.event.EventBus
 import com.workspace.timetable.ui.screens.profile.AboutSource
 import com.workspace.timetable.ui.screens.profile.AppearanceSource
 import com.workspace.timetable.ui.screens.profile.DataManageSource
@@ -57,6 +58,14 @@ data class ProfileSources(
     val appearanceSource: AppearanceSource,
     val dataManageSource: DataManageSource,
     val aboutSource: AboutSource,
+    /**
+     * 「数据已恢复」事件总线（43 §6.5 L472）。
+     *
+     * 用户页统计卡订阅它；数据管理页恢复成功后由 `BackupRepository` 发出。
+     * **放在这里而不是另开一个入口**：本对象已经是「用户与系统簇取真实实例的唯一入口」，
+     * 再开一个 Holder 会让「这个页面的数据从哪儿来」有两个答案。
+     */
+    val eventBus: EventBus,
 )
 
 /**
@@ -73,6 +82,9 @@ interface ProfileSourcesEntryPoint {
     fun appearanceSource(): AppearanceSource
     fun dataManageSource(): DataManageSource
     fun aboutSource(): AboutSource
+
+    /** 「数据已恢复」事件总线（43 §6.5）。`EventBus` 是 `@Singleton`，这里只是取引用。 */
+    fun eventBus(): EventBus
 }
 
 /**
@@ -102,6 +114,7 @@ object ProfileSourcesHolder {
             appearanceSource = entry.appearanceSource(),
             dataManageSource = entry.dataManageSource(),
             aboutSource = entry.aboutSource(),
+            eventBus = entry.eventBus(),
         )
     }
 }

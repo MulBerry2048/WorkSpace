@@ -6,6 +6,7 @@ import androidx.work.Configuration
 import com.workspace.timetable.core.AppInfo
 import com.workspace.timetable.core.log.AppLogger
 import com.workspace.timetable.core.log.installCrashHandler
+import com.workspace.timetable.system.reminder.ReminderBootstrap
 import com.workspace.timetable.system.worker.MaintenanceScheduler
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
@@ -36,6 +37,15 @@ class App : Application(), Configuration.Provider {
      */
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
+
+    /**
+     * 提醒注册表的「数据已恢复」订阅者（43 §6.5 L470）。
+     *
+     * 用 `@Inject` 字段注入的理由同 [workerFactory]：Application 由系统创建，
+     * 构造器注入不可用。
+     */
+    @Inject
+    lateinit var reminderBootstrap: ReminderBootstrap
 
     /**
      * WorkManager 配置。
@@ -87,6 +97,18 @@ class App : Application(), Configuration.Provider {
             .onFailure { t ->
                 android.util.Log.e(LOG_TAG, "MAINTENANCE_SCHEDULED failed", t)
                 AppLogger.w(this, "MAINTENANCE_SCHEDULE_FAILED", t)
+            }
+
+        // ⑤ 「数据已恢复」订阅（43 §6.5 L470 / §8.3 L565）。
+        //    提醒注册表不跟任何页面走，必须在应用启动时把订阅拉起来：
+        //    用户在数据管理页恢复后可能立刻离开应用，那时没有任何页面在收集事件，
+        //    靠页面订阅会让闹钟一直不重建（最长到下一天维护任务）。
+        //    失败不能拦启动：提醒模块不可用时，界面仍应可用。
+        runCatching { reminderBootstrap.start() }
+            .onSuccess { android.util.Log.i(LOG_TAG, "REMINDER_BOOTSTRAP ok") }
+            .onFailure { t ->
+                android.util.Log.e(LOG_TAG, "REMINDER_BOOTSTRAP failed", t)
+                AppLogger.w(this, "REMINDER_BOOTSTRAP_FAILED", t)
             }
     }
 

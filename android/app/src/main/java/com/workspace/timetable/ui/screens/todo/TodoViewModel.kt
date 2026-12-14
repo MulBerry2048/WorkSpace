@@ -3,6 +3,7 @@ package com.workspace.timetable.ui.screens.todo
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.workspace.timetable.data.db.entity.TodoEntity
+import com.workspace.timetable.domain.event.DataRestoredEvent
 import com.workspace.timetable.ui.screens.todo.data.CourseRowEntity
 import com.workspace.timetable.ui.screens.todo.data.TodoDataPort
 import com.workspace.timetable.ui.screens.todo.logic.AgendaBuilder
@@ -49,6 +50,15 @@ class TodoViewModel(
     private val port: TodoDataPort,
     /** 路由参数 viewDate（空串 = 沿用会话记忆或今天）。必须是 val：init 之后的路径还要读它。 */
     private val routeViewDate: String,
+    /**
+     * 「数据已恢复」事件流（43 §6.5 / §8.3 L471：待办页订阅该事件后重查列表与日期轴）。
+     *
+     * **必须传**：默认值 `null` 只给 `@Preview` / 单测用；装配侧（[TodoRouteEntry]）
+     * 传真实 `EventBus.dataRestored`。传 null 时本页就退化成「只在进页时读一次」，
+     * 正是这次要修掉的行为，所以装配侧漏传要在代码 review 时能一眼看出——
+     * 这也是为什么它排在路由参数之后、默认 `null` 而不是空 `flow`。
+     */
+    private val dataRestored: StateFlow<DataRestoredEvent?>? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val nowProvider: () -> LocalDate = { LocalDate.now() },
 ) : ViewModel() {
@@ -81,8 +91,47 @@ class TodoViewModel(
         val viewDate = resolveInitialViewDate()
         val today = TodoViewDate.format(nowProvider())
         _state.value = _state.value.copy(viewDate = viewDate, today = today)
+        // **基线必须在 reload() 之前取**：reload() 只是发起一个异步读库，并不等待。
+        // 若把它放在 reload() 之后取，这段时间里发生的恢复会被误记为「已处理」，
+        // 于是那一次恢复被静默吃掉——正是本次要修掉的那类缺陷。
+        val baselineSeq = dataRestored?.value?.seq ?: 0L
         reload()
         observeBadge()
+        observeDataRestored(baselineSeq)
+    }
+
+    /**
+     * 订阅「数据已恢复」（43 §6.5 L471）。
+     *
+     * ## 三条必须写对的点
+     *
+     * 1. **订阅即得当前值**：`EventBus.dataRestored` 是 `StateFlow`，收集时先收到
+     *    「最近一次恢复」。断点在这里——若只靠 `replay = 0` 的广播流，
+     *    「在数据管理页恢复 → 切回待办页」这条路会因为待办页的收集协程没在跑而**丢事件**，
+     *    回来仍是旧列表，比不修更糟。
+     * 2. **去重靠序号**：订阅时拿到的那次与真发射的那次序号相同，只刷一次。
+     *    [baselineSeq] 是「进页那一刻」的序号，表示进页的 `reload()` 已经把
+     *    那之前的恢复读进来了；只有更大的序号才需要再刷。
+     * 3. **整页重查**：列表、已完成分组、日期轴（`layout`）、当前有事项卡、
+     *    角标全部由 [reload] 一次重算——43 §6.5 要的正是「列表与日期轴按新数据重绘」，
+     *    不能只换列表而把时间轴的跨度/落点留在旧数据上。
+     */
+    private fun observeDataRestored(baselineSeq: Long) {
+        val flow = dataRestored ?: return
+        var handledSeq: Long = baselineSeq
+        viewModelScope.launch {
+            flow.collect { event ->
+                if (event == null || event.seq <= handledSeq) return@collect
+                handledSeq = event.seq
+                // 可 grep 的日志：验收时要能区分「事件触发重查」与「重进页面重新装载」。
+                // 前者发生在**用户还停在数据管理页时**，后者发生在切回本页之后，时间戳差几秒。
+                android.util.Log.i(
+                    TAG,
+                    "数据已恢复 seq=$handledSeq mode=${event.mode} → 重查列表与日期轴",
+                )
+                reload()
+            }
+        }
     }
 
     // ═════════════════════════════ 重算 ═════════════════════════════════════
@@ -613,5 +662,8 @@ class TodoViewModel(
         @Volatile
         var sessionViewDate: String? = null
             private set
+
+        /** 日志 tag（验收取证用：能 grep 出「事件触发重查」）。 */
+        private const val TAG = "TodoViewModel"
     }
 }

@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.platform.LocalContext
 import com.workspace.timetable.data.settings.SettingsStore
+import com.workspace.timetable.domain.event.DataRestoredEvent
+import com.workspace.timetable.domain.event.EventBus
 import com.workspace.timetable.domain.repository.PlanRepository
 import com.workspace.timetable.domain.repository.ProjectRepository
 import com.workspace.timetable.domain.repository.TimetableRepository
@@ -85,6 +87,14 @@ interface TodoDiEntryPoint {
     fun projectRepository(): ProjectRepository
     fun settingsStore(): SettingsStore
     fun timetableRepository(): TimetableRepository
+
+    /**
+     * 「数据已恢复」事件总线（43 §6.5 L471）。
+     *
+     * 待办页是 `@EntryPoint` 装配、不是 `@HiltViewModel`，所以总线也走这里取；
+     * `EventBus` 带 `@Inject constructor()` 且 `@Singleton`，Hilt 图里本来就有它。
+     */
+    fun eventBus(): EventBus
 }
 
 /** 从 Application 上下文组装端口（进程内缓存一份，避免每页各建一套）。 */
@@ -93,9 +103,29 @@ private object TodoPortHolder {
     @Volatile
     private var instance: TodoDataPort? = null
 
+    /**
+     * 「数据已恢复」事件流（43 §6.5 L471）。
+     *
+     * 与 [instance] 同样缓存：`EventBus` 本身是 Hilt 单例，
+     * 这里缓存只是省一次 `EntryPointAccessors` 查找，**不改变单例语义**。
+     */
+    @Volatile
+    private var eventFlow: kotlinx.coroutines.flow.StateFlow<DataRestoredEvent?>? = null
+
     fun of(context: Context): TodoDataPort =
         instance ?: synchronized(this) {
             instance ?: build(context).also { instance = it }
+        }
+
+    /** 取真实事件流；取不到时返回 null（页面退化为「只在进页时读一次」）。 */
+    fun eventFlowOf(context: Context): kotlinx.coroutines.flow.StateFlow<DataRestoredEvent?>? =
+        eventFlow ?: synchronized(this) {
+            eventFlow ?: runCatching {
+                EntryPointAccessors.fromApplication(
+                    context.applicationContext,
+                    TodoDiEntryPoint::class.java,
+                ).eventBus().dataRestored
+            }.getOrNull().also { eventFlow = it }
         }
 
     private fun build(context: Context): TodoDataPort {
@@ -139,6 +169,9 @@ fun TodoRouteEntry(
                 port = port ?: TodoPortHolder.of(context),
                 // 三层来源第一层：路由参数原样交给 ViewModel，由 TodoViewDate.resolve 解算
                 routeViewDate = viewDate,
+                // 「数据已恢复」订阅（43 §6.5 L471）：必须传真实总线，
+                // 否则恢复后本页要等用户重进才更新。
+                dataRestored = TodoPortHolder.eventFlowOf(context),
             )
         }
     }

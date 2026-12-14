@@ -40,6 +40,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.Canvas
 import com.workspace.timetable.core.AppInfo
+import com.workspace.timetable.domain.event.DataRestoredEvent
 import com.workspace.timetable.ui.common.DialogButtonStyle
 import com.workspace.timetable.ui.common.DialogCard
 import com.workspace.timetable.ui.nav.AboutRoute
@@ -89,6 +90,14 @@ fun ProfileScreen(
      * 由 Hilt 提供 `DaoProfileStats`。
      */
     statsProvider: ProfileStatsProvider,
+    /**
+     * 「数据已恢复」事件流（43 §6.5 L472：用户页统计卡订阅该事件后重算六项统计）。
+     *
+     * **必需参数，无默认值**，理由与 [settings] / [statsProvider] 相同：
+     * 漏传的后果不是编译错误，而是「恢复后统计数字停在旧值」这种静默缺陷。
+     * 装配侧（`ui/nav/ScreenBindings.kt`）传 `ProfileSources.eventBus.dataRestored`。
+     */
+    dataRestored: kotlinx.coroutines.flow.StateFlow<DataRestoredEvent?>,
     modifier: Modifier = Modifier,
     scrollToTopSignal: Int = 0,
 ) {
@@ -114,6 +123,14 @@ fun ProfileScreen(
     var snackbar by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
 
+    /**
+     * 本次组合开始时的「数据已恢复」序号（43 §6.5 L472）。
+     *
+     * **必须在组合期取、且早于下方首屏加载**：首屏 [statsProvider] 的 `load()` 是异步的，
+     * 若等它之后再取基线，这期间发生的恢复会被当成「已处理」，那次刷新就被静默吃掉。
+     */
+    val initialRestoreSeq = remember(dataRestored) { dataRestored.value?.seq ?: 0L }
+
     // 首屏读资料 + 算一次统计（40 §5.5「进页面读完资料后立即算一次」）。
     LaunchedEffect(Unit) {
         runCatching {
@@ -125,6 +142,41 @@ fun ProfileScreen(
         stats = aggregateFor(snapshot, period)
         storageText = StorageEstimate.format(snapshot.totalStorageBytes())
         loading = false
+    }
+
+    /**
+     * 订阅「数据已恢复」（43 §6.5 L472 / §8.3 L563）。
+     *
+     * 恢复后必须重算的正是这张卡上的**六项统计**与**存储摘要**：
+     * `doneTodoCount` / `donePeriodCount` / `openTodoCount` / `donePeriodTenths`
+     * / `doneDeliverableCount` / `courseCount`，外加右下角的占用空间文本。
+     * 因此不能只 `statsProvider.load()` 不更新 `storageText`——那会留下
+     * 「课程数量变了、存储摘要还是旧的」这种一眼能看出的自相矛盾。
+     *
+     * 去重与「订阅即得当前值」的处理与待办页同构（见 `TodoViewModel.observeDataRestored`）：
+     * 首次组合时把当前序号记为已处理，避免刚进页就白刷一次。
+     */
+    LaunchedEffect(dataRestored) {
+        // 基线在**组合期**取（remember），不在这里取：首屏那次 load 是异步的，
+        // 若在它之后再取基线，这中间发生的恢复会被误判为「已处理」而被静默吃掉。
+        var handledSeq: Long = initialRestoreSeq
+        dataRestored.collect { event ->
+            if (event == null || event.seq <= handledSeq) return@collect
+            handledSeq = event.seq
+            statsRefreshing = true
+            // 可 grep 的日志：验收时要能区分「事件触发重算」与「重进页面重新装载」。
+            android.util.Log.i(
+                "ProfileScreen",
+                "数据已恢复 seq=$handledSeq mode=${event.mode} → 重算六项统计与存储摘要",
+            )
+            runCatching {
+                val snapshot = statsProvider.load()
+                stats = aggregateFor(snapshot, period)
+                storageText = StorageEstimate.format(snapshot.totalStorageBytes())
+                statsError = false
+            }.onFailure { statsError = true }
+            statsRefreshing = false
+        }
     }
 
     // 再点当前页签 → 只滚回顶部（40 §5.1 / §9 第 11 条）。
@@ -1039,6 +1091,9 @@ private fun ProfileSnackbar(text: String, modifier: Modifier = Modifier) {
  * **显式传 Fake**：本页的 `settings` / `statsProvider` 在装配层由 Hilt 提供真实实现，
  * 但在 `@Preview`（Android Studio 设计面板）里没有 Hilt 图，必须显式传入内存假实现，
  * 否则预览编译不过。删默认参数之后仍然能预览，靠的就是这里显式传参。
+ *
+ * `dataRestored` 同理：预览里传一个恒为 `null` 的 `MutableStateFlow`
+ * （=「本进程内没发生过恢复」），预览画面就是首屏常态。
  */
 @Preview(name = "用户页", showBackground = true, backgroundColor = 0xFFFFFFFF)
 @Composable
@@ -1048,5 +1103,8 @@ private fun ProfileScreenPreview() {
         scrollToTopSignal = 0,
         settings = remember { FakeProfileSettings() },
         statsProvider = remember { FakeProfileStats() },
+        dataRestored = remember {
+            kotlinx.coroutines.flow.MutableStateFlow<DataRestoredEvent?>(null)
+        },
     )
 }

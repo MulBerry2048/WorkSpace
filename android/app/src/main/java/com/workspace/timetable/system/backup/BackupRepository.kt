@@ -1,6 +1,9 @@
 package com.workspace.timetable.system.backup
 
 import com.workspace.timetable.core.AppInfo
+import com.workspace.timetable.domain.event.AppEvents
+import com.workspace.timetable.domain.event.EventBus
+import com.workspace.timetable.domain.event.RestoreScopes
 import com.workspace.timetable.data.db.dao.CourseExceptionDao
 import com.workspace.timetable.data.db.dao.DeliverableDao
 import com.workspace.timetable.data.db.dao.HolidayDao
@@ -62,6 +65,14 @@ class BackupRepository @Inject constructor(
      * 保证本类可编译、可单测，且恢复流程不会因为提醒模块缺失而崩。
      */
     private val alarmCanceller: AlarmCanceller,
+    /**
+     * 「数据已恢复」事件总线（43 §6.5 / §8.3）。
+     *
+     * 恢复成功与清空全部数据成功之后**各发一次同一事件**，模式分别为
+     * `overwrite` / `merge` / `clear`（43 §5.66）。订阅方是待办页、用户页与提醒注册表；
+     * 课表页与计划页**刻意不订阅**（43 §6.5：它们靠数据库查询流自动失效）。
+     */
+    private val eventBus: EventBus,
 ) {
 
     /**
@@ -238,7 +249,26 @@ class BackupRepository @Inject constructor(
             val result = applyRestore(input, mode)
             // 第 12 步：读出恢复后条数
             val countsAfter = currentCounts()
-            result.copy(countsAfter = countsAfter)
+            val done = result.copy(countsAfter = countsAfter)
+            // 第 12 步之后：发「数据已恢复」（43 §6.5 / §8.3）。
+            // **只在成功时发**：失败分支要么事务自己回滚、要么用快照还原到恢复前状态，
+            // 数据与恢复前一致，页面手里的旧数据仍然正确，发事件只会白刷一遍。
+            if (done.ok) {
+                eventBus.fireDataRestored(
+                    mode = if (mode == RestorePlan.Mode.MERGE) {
+                        AppEvents.MODE_MERGE
+                    } else {
+                        AppEvents.MODE_OVERWRITE
+                    },
+                    scopes = RestoreScopes(
+                        settings = input.settings != null,
+                        timetables = input.timetables != null,
+                        plans = input.plans != null,
+                        todos = input.todos != null,
+                    ),
+                )
+            }
+            done
         } catch (e: Exception) {
             // 第 13 步：数据库自身回滚；随后用快照再走一次覆盖恢复
             val rolledBack = rollbackFrom(snapshot)
@@ -605,12 +635,21 @@ class BackupRepository @Inject constructor(
                 )
             }
 
+            // 发「数据已恢复」（43 §5.66：清空全部数据**走同一条事件**，
+            // 模式标记为 `clear`、四个分项均为假）。
+            // 这里是**成功之后**才发：上面任何一步抛异常都会落到 catch，
+            // 此时数据库可能已是半清空状态，但页面仍应按「已清空」重查——
+            // 因此失败分支不发事件，由页面自己的错误提示承接（不夸大也不掩盖）。
+            eventBus.fireDataRestored(
+                mode = AppEvents.MODE_CLEAR,
+                scopes = RestoreScopes.NONE,
+            )
+
             BackupBuildResult.Ok(fileName = "", bytes = ByteArray(0))
         } catch (e: Exception) {
             BackupBuildResult.Err(e.message ?: "清空失败")
         }
     }
-
     // ════════════════════════════════════════════════════════ 自动备份
 
     /**

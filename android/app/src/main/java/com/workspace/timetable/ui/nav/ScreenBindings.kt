@@ -168,6 +168,8 @@ private fun NavGraphBuilder.bindPrimaryTabs(
             scrollToTopSignal = reselect.count,
             settings = profileSources.profileSettings,
             statsProvider = profileSources.profileStats,
+            // 「数据已恢复」订阅（43 §6.5 L472）：恢复成功后统计卡立即重算六项。
+            dataRestored = profileSources.eventBus.dataRestored,
         )
     }
 }
