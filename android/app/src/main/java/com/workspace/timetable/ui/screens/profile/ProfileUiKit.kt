@@ -89,11 +89,40 @@ enum class Glyph {
 }
 
 /**
+ * 本簇用到、但令牌母表里**没有对应项**的三个尺寸。
+ *
+ * 令牌的 194 项里没有「开关轨道」「开关圆点」「警告圆点」这三项（`--checkbox-size` 是
+ * 勾选框 24dp，不是开关）。04 §1 要求页面不得另写数值，而这三项的取值在
+ * 41 §2.4 / 42 §2.4 / 43 §3.1 里是**文档写死的**（40×22dp 轨道、18dp 圆点、6dp 警告点）。
+ *
+ * 处理方式：集中成一处带出处的常量，既不散落在各组件里，也便于 eng-c-design 一旦在
+ * `ui/common` 补了专用令牌就一次性替换。**已在回报的「ui/common 缺口清单」中登记。**
+ */
+private object MissingTokens {
+    /** 开关轨道宽 40dp（42 §2.4「开关 40×22dp 轨道」）。 */
+    val switchTrackWidth: Dp = 40.dp
+
+    /** 开关轨道高 22dp（同上）。 */
+    val switchTrackHeight: Dp = 22.dp
+
+    /** 开关圆点 18dp（同上「18dp 圆点」）。 */
+    val switchKnob: Dp = 18.dp
+
+    /** 开关圆点与轨道内边距 2dp：22 − 18 = 4，上下各 2。 */
+    val switchKnobInset: Dp = 2.dp
+
+    /** 警告圆点直径 6dp（41 §2.4「警告圆点 直径 6dp」）。 */
+    val warningDot: Dp = 6.dp
+}
+
+/**
  * 画一个 [Glyph]。
  *
  * @param size 视觉尺寸；热区由调用方外扩到 [Tokens.Dim.touchMin]（05 §0 约定 1）。
  * @param tint 颜色，必须是令牌值。
- * @param stroke 线宽，默认取图形尺寸的 1/12 并夹在 [1dp, 2dp]，保证小图标不糊。
+ * @param stroke 线宽；默认由函数体按图形尺寸算出并夹在 [1dp, 2dp]，保证小图标不糊。
+ *   注意：**不能在默认参数里读令牌**——令牌是 @Composable 访问器，默认参数求值处不是
+ *   组合上下文，会编译不过。因此这里用 `null` 表示「按默认算法取」，在函数体内解析。
  */
 @Composable
 fun WkGlyph(
@@ -101,11 +130,13 @@ fun WkGlyph(
     tint: Color,
     size: Dp,
     modifier: Modifier = Modifier,
-    stroke: Dp = (size / 12).coerceIn(1.dp, 2.dp),
+    stroke: Dp? = null,
 ) {
+    val resolvedStroke: Dp = stroke
+        ?: (size / 12).coerceIn(Tokens.Dim.borderWidth, Tokens.Dim.borderWidth * 2)
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
-        val sw = stroke.toPx()
+        val sw = resolvedStroke.toPx()
         // 统一按 24 单位设计格缩放，图形在任意 size 下比例一致。
         val u = w / 24f
         fun p(x: Float, y: Float) = Offset(x * u, y * u)
@@ -314,15 +345,20 @@ fun WkCard(
     bordered: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    // 令牌是 @Composable 访问器，而 drawBehind 的 lambda 是普通绘图作用域，
+    // 在 lambda 里读令牌会报「@Composable invocations can only happen from the context of
+    // a @Composable function」。因此在 Box 这一层先把颜色与线宽取出来。
+    val dividerColor = Tokens.Color.divider
+    val borderWidth = Tokens.Dim.borderWidth
     Box(
         modifier = modifier
             .fillMaxWidth()
             .drawBehind {
                 if (bordered) {
                     drawRoundRect(
-                        color = Tokens.Color.divider,
+                        color = dividerColor,
                         cornerRadius = CornerRadius(radius.toPx()),
-                        style = Stroke(width = Tokens.Dim.borderWidth.toPx()),
+                        style = Stroke(width = borderWidth.toPx()),
                     )
                 }
             }
@@ -415,7 +451,7 @@ fun WkMenuRow(
             Spacer(modifier = Modifier.width(Tokens.Dim.space3))
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .size(MissingTokens.warningDot)
                     .background(Tokens.Color.warning, RoundedCornerShape(Tokens.Dim.radiusFull)),
             )
         }
@@ -474,18 +510,18 @@ fun WkSwitch(
     ) {
         Box(
             modifier = Modifier
-                .width(40.dp)
-                .height(22.dp)
+                .width(MissingTokens.switchTrackWidth)
+                .height(MissingTokens.switchTrackHeight)
                 .background(
                     color = if (checked) Tokens.Color.primary else Tokens.Color.switchOff,
                     shape = RoundedCornerShape(Tokens.Dim.radiusFull),
                 )
-                .padding(2.dp),
+                .padding(MissingTokens.switchKnobInset),
             contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
             Box(
                 modifier = Modifier
-                    .size(18.dp)
+                    .size(MissingTokens.switchKnob)
                     .background(Tokens.Color.bgSurface, RoundedCornerShape(Tokens.Dim.radiusFull)),
             )
         }
