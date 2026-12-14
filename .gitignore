@@ -85,3 +85,6 @@ crash-*.txt
 临时/
 _temp/
 tmp/
+
+# ---------- SDD 工作区（plan 执行期产物，不入库） ----------
+.superpowers/
