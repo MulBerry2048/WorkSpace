@@ -1,9 +1,13 @@
 package com.workspace.timetable.ui.screens.todo
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,9 +30,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.screens.todo.logic.TimelineInertia
 import com.workspace.timetable.ui.screens.todo.logic.TimelineTicks
 import com.workspace.timetable.ui.screens.todo.logic.TimelineZoom
 import com.workspace.timetable.ui.tokens.Tokens
@@ -59,6 +67,17 @@ fun TodoTimeline(
     viewDate: java.time.LocalDate,
     originDayOffset: Double,
     onOpenSettings: () -> Unit,
+    /** 横向拖动/惯性：上抛新的 scrollPx（px）。null = 不接管（只读展示）。 */
+    onScroll: ((Double) -> Unit)? = null,
+    /** 双指缩放：上抛新的 spanHours。null = 禁用手势缩放。 */
+    onZoom: ((Double) -> Unit)? = null,
+    /**
+     * 双击空白落点：上抛 (viewportWidthPx, 双击处相对视口的 x)。
+     *
+     * 「这一屏是不是今天」由调用方一次性判定后传进来，**不要在页面里反复判**
+     * （30 号文档第 9 节第 9 条）。
+     */
+    onDoubleTap: ((viewportWidth: Double, tapX: Double) -> Unit)? = null,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         TimelineTitleRow(onOpenSettings = onOpenSettings)
@@ -75,23 +94,150 @@ fun TodoTimeline(
                 .height(Tokens.Dim.borderWidth)
                 .background(Tokens.Color.divider),
         )
-        TimelineEventArea(
-            spanHours = spanHours,
-            scrollPx = scrollPx,
-            tickSettingMinutes = tickSettingMinutes,
-            showNowLine = showNowLine,
-            nowMinuteOfToday = nowMinuteOfToday,
-            viewDateIsToday = viewDateIsToday,
-            eventMinHeight = eventMinHeight,
-            modifier = Modifier.weight(1f),
-        )
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val viewportPx = constraints.maxWidth.toFloat()
+            TimelineEventArea(
+                spanHours = spanHours,
+                scrollPx = scrollPx,
+                tickSettingMinutes = tickSettingMinutes,
+                showNowLine = showNowLine,
+                nowMinuteOfToday = nowMinuteOfToday,
+                viewDateIsToday = viewDateIsToday,
+                eventMinHeight = eventMinHeight,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        // 手势只在调用方给了回调时才挂：不给就是不接管，纯展示
+                        if (onScroll != null || onZoom != null || onDoubleTap != null) {
+                            Modifier.timelineGestures(
+                                viewportPx = viewportPx,
+                                scrollPxHold = scrollPx,
+                                spanHoursHold = spanHours,
+                                onScroll = onScroll,
+                                onZoom = onZoom,
+                                onDoubleTap = onDoubleTap,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+        }
     }
 }
 
+/**
+ * 时间轴手势：横向拖动 + 惯性甩动 + 双指缩放 + 双击落点。
+ *
+ * ## 三条硬约束（30 号文档 §5）
+ *
+ * 1. **拖动跟手、松手才有惯性**：拖期间直接上抛位移；松手才启动 fling 循环。
+ * 2. **缩放锚定拖动中心**：双指缩放时保持手指处的时间不变（[TimelineZoom.scrollToHours] 反算），
+ *    否则缩小时内容会「跳走」。
+ * 3. **双击的落点判定在调用方**：本函数只上抛 (viewportWidth, tapX)，
+ *    是否「今天」以及落在哪个时刻由 ViewModel 决定（第 9 节第 9 条：只在调用点判一次）。
+ *
+ * ## 为什么手势探测**不**用三个 `launch` 并发
+ *
+ * `detectHorizontalDragGestures` / `detectTransformGestures` / `detectTapGestures` 都要
+ * **独占消费** pointer 事件流。三个并发 `launch` 会互相抢事件：双指一落下，
+ * 横向拖动探测就会把它当单指拖动吃掉，缩放永远不触发；反之拖动也会被 tap 探测截断。
+ *
+ * 因此这里只留**一条**主探测链：`detectTransformGestures`（它同时给出 pan 与 zoom），
+ * 外加一个独立的 `detectTapGestures`（tap 与 pan 的判定互斥，可以共存）。
+ * 惯性由 pan 的速度估算驱动，缩放由同一个回调里的 `zoom` 驱动——两者天然共用一条事件流。
+ *
+ * 惯性参数全部取自 [TimelineInertia]（三档衰减/停止阈值/起动静默阈值），本函数不写魔数。
+ */
+private fun Modifier.timelineGestures(
+    viewportPx: Float,
+    scrollPxHold: Double,
+    spanHoursHold: Double,
+    onScroll: ((Double) -> Unit)?,
+    onZoom: ((Double) -> Unit)?,
+    onDoubleTap: ((viewportWidth: Double, tapX: Double) -> Unit)?,
+): Modifier = this.then(
+    Modifier.pointerInput(viewportPx, scrollPxHold, spanHoursHold) {
+        var onScrollCurrent = scrollPxHold
+        var currentSpanHour = spanHoursHold
+        // pan 速度估算（px/s）
+        var panVelocity = 0.0
+        var lastPanNanos = 0L
+
+        coroutineScope {
+            // ── 主探测链：pan（=拖动）+ zoom（=双指缩放）────────────────
+            if (onScroll != null || onZoom != null) {
+                launch {
+                    detectTransformGestures { centroid, pan, zoom, _ ->
+                        val now = System.nanoTime()
+                        val centroidFraction = centroid.x.toDouble() / viewportPx.toDouble()
+
+                        // ① 双指缩放：锚定手指处时刻
+                        if (onZoom != null && zoom != 1f) {
+                            val oldSpan = currentSpanHour
+                            val newSpan = TimelineZoom.clampSpan(oldSpan / zoom.toDouble())
+                            if (newSpan != oldSpan) {
+                                val anchorHour = TimelineZoom.scrollToHours(
+                                    scrollPx = onScrollCurrent,
+                                    viewportWidth = viewportPx.toDouble(),
+                                    spanHours = oldSpan,
+                                ) + centroidFraction * oldSpan
+                                currentSpanHour = newSpan
+                                onScrollCurrent = (anchorHour - centroidFraction * newSpan) *
+                                    TimelineZoom.pxPerHour(viewportPx.toDouble(), newSpan)
+                                onZoom(newSpan)
+                                onScroll?.invoke(onScrollCurrent)
+                            }
+                        }
+
+                        // ② 单指横向拖动：跟手 + 采集速度（松手后用于惯性）
+                        if (onScroll != null && pan.x != 0f) {
+                            val elapsedNs = now - lastPanNanos
+                            if (lastPanNanos != 0L && elapsedNs > 0L) {
+                                panVelocity = pan.x / (elapsedNs / 1_000_000_000.0)
+                            }
+                            lastPanNanos = now
+                            onScrollCurrent -= pan.x.toDouble()
+                            onScroll(onScrollCurrent)
+                        }
+                    }
+
+                    // detectTransformGestures 在手指抬起后返回，此时按最后速度跑惯性
+                    if (onScroll != null && TimelineInertia.shouldStart(panVelocity)) {
+                        var v = TimelineInertia.initialVelocity(panVelocity)
+                        var previous = System.nanoTime()
+                        while (!TimelineInertia.isStopped(v)) {
+                            val now = System.nanoTime()
+                            val elapsedMs = (now - previous) / 1_000_000L
+                            previous = now
+                            if (elapsedMs > 0) {
+                                onScrollCurrent -= TimelineInertia.frameDeltaPx(v, elapsedMs)
+                                onScroll(onScrollCurrent)
+                                v = TimelineInertia.advanceVelocity(v, elapsedMs)
+                            }
+                            kotlinx.coroutines.delay(16L)
+                        }
+                    }
+                }
+            }
+
+            // ── 双击落点（tap 与 pan 互斥，可独立探测）──────────────────
+            if (onDoubleTap != null) {
+                launch {
+                    detectTapGestures(
+                        onDoubleTap = { offset ->
+                            onDoubleTap(viewportPx.toDouble(), offset.x.toDouble())
+                        },
+                    )
+                }
+            }
+        }
+    },
+)
+
 /** 标题行 56dp：左「时间轴」16sp 半粗，右齿轮。 */
 @Composable
-private fun TimelineTitleRow(onOpenSettings: () -> Unit) {
-    Row(
+private fun TimelineTitleRow(onOpenSettings: () -> Unit) {    Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)

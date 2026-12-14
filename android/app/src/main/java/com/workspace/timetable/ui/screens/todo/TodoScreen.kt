@@ -115,6 +115,14 @@ fun TodoScreen(
             onToggleCourseBlock = viewModel::onToggleShowCourseBlock,
             onOpenCourse = { courseId -> onNavigate(TodoNavTarget.OpenCourse(courseId)) },
         ),
+        timelineGestures = TodoTimelineGestures(
+            onScroll = viewModel::onScrollChange,
+            onZoom = viewModel::onSpanChange,
+            // 「是不是今天」在调用点判一次后传入（第 9 节第 9 条）
+            onDoubleTap = { viewportWidth, _ ->
+                viewModel.onDoubleTapTimeline(viewportWidth, state.isToday)
+            },
+        ),
     )
 }
 
@@ -176,6 +184,7 @@ private fun TodoScreenContent(
     onSplitterRelease: (TodoLayoutState.SplitterKind) -> Unit,
     onDoubleTapSplitter: (TodoLayoutState.SplitterKind) -> Unit,
     overlays: TodoOverlayCallbacks,
+    timelineGestures: TodoTimelineGestures,
 ) {
     Box(
         modifier = Modifier
@@ -209,6 +218,7 @@ private fun TodoScreenContent(
                     onDoubleTapSplitter = onDoubleTapSplitter,
                     onLongPressRow = overlays.onLongPressRow,
                     onOpenCourseSheet = overlays.onOpenCourseSheet,
+                    timelineGestures = timelineGestures,
                 )
             } else {
                 WideBody(
@@ -222,6 +232,7 @@ private fun TodoScreenContent(
                     onOpenTimelineSettings = onOpenTimelineSettings,
                     onLongPressRow = overlays.onLongPressRow,
                     onOpenCourseSheet = overlays.onOpenCourseSheet,
+                    timelineGestures = timelineGestures,
                 )
             }
         }
@@ -291,6 +302,18 @@ private fun TodoScreenContent(
  * **硬约束：三块布局里只能有一个自由量，列表必须是「剩余量」**
  * （30 号文档第 9 节第 21 条）。高度分配一律走 [TodoLayoutMath]。
  */
+/**
+ * 时间轴手势回调集合。
+ *
+ * 三项一起传：它们是同一个交互面的三种手势，拆成三个形参会让 `NarrowBody`/`WideBody`
+ * 的签名各自再长三行。
+ */
+class TodoTimelineGestures(
+    val onScroll: (Double) -> Unit,
+    val onZoom: (Double) -> Unit,
+    val onDoubleTap: (Double, Double) -> Unit,
+)
+
 @Composable
 private fun NarrowBody(
     state: TodoUiState,
@@ -308,6 +331,7 @@ private fun NarrowBody(
     onDoubleTapSplitter: (TodoLayoutState.SplitterKind) -> Unit,
     onLongPressRow: (AgendaItem.TodoRow) -> Unit = {},
     onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit = {},
+    timelineGestures: TodoTimelineGestures,
 ) {
     val card = state.currentCard
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -362,7 +386,13 @@ private fun NarrowBody(
             }
 
             Box(modifier = Modifier.fillMaxWidth().height(heights.timelineDp.dp)) {
-                TimelineBody(state = state, onOpenSettings = onOpenTimelineSettings)
+                TimelineBody(
+                    state = state,
+                    onOpenSettings = onOpenTimelineSettings,
+                    onScroll = timelineGestures.onScroll,
+                    onZoom = timelineGestures.onZoom,
+                    onDoubleTap = timelineGestures.onDoubleTap,
+                )
             }
         }
     }
@@ -381,6 +411,7 @@ private fun WideBody(
     onOpenTimelineSettings: () -> Unit,
     onLongPressRow: (AgendaItem.TodoRow) -> Unit = {},
     onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit = {},
+    timelineGestures: TodoTimelineGestures,
 ) {
     Row(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -415,13 +446,25 @@ private fun WideBody(
                 .background(Tokens.Color.divider),
         )
         Box(modifier = Modifier.fillMaxHeight().weight(0.4f)) {
-            TimelineBody(state = state, onOpenSettings = onOpenTimelineSettings)
+            TimelineBody(
+                    state = state,
+                    onOpenSettings = onOpenTimelineSettings,
+                    onScroll = timelineGestures.onScroll,
+                    onZoom = timelineGestures.onZoom,
+                    onDoubleTap = timelineGestures.onDoubleTap,
+                )
         }
     }
 }
 
 @Composable
-private fun TimelineBody(state: TodoUiState, onOpenSettings: () -> Unit) {
+private fun TimelineBody(
+    state: TodoUiState,
+    onOpenSettings: () -> Unit,
+    onScroll: (Double) -> Unit,
+    onZoom: (Double) -> Unit,
+    onDoubleTap: (Double, Double) -> Unit,
+) {
     val viewDate = remember(state.viewDate) {
         TodoViewDate.parse(state.viewDate) ?: java.time.LocalDate.now()
     }
@@ -438,6 +481,9 @@ private fun TimelineBody(state: TodoUiState, onOpenSettings: () -> Unit) {
         viewDate = viewDate,
         originDayOffset = state.layout.originDayOffset,
         onOpenSettings = onOpenSettings,
+        onScroll = onScroll,
+        onZoom = onZoom,
+        onDoubleTap = onDoubleTap,
     )
 }
 

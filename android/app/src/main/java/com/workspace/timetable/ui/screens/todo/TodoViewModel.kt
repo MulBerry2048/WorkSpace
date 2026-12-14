@@ -535,19 +535,28 @@ class TodoViewModel(
     }
 
     /** 双击空白：跨度回 24 小时并复位落点（「是否今天」由调用点判定一次后传入）。 */
+    /**
+     * 双击时间轴：跳到「已知时刻并居中」（30 号文档 §5.3）。
+     *
+     * - 视图日期 = 今天 → 跳到**此刻**并居中；
+     * - 否则 → 跳到 0:00。
+     *
+     * 「是不是今天」由**调用点**一次性判定后传入（第 9 节第 9 条：不要在函数里再判一次，
+     * 否则同一帧内两处判定可能不一致）。
+     *
+     * 落点用**当前缩放跨度**算，不用 `MAX_SPAN_HOURS`——双击不该顺手把缩放重置掉。
+     */
     fun onDoubleTapTimeline(viewportWidth: Double, viewDateIsToday: Boolean) {
+        val span = _state.value.layout.spanHours
         val nowMinute = if (viewDateIsToday) nowMinuteOfDay()?.toDouble() ?: 0.0 else 0.0
         val scroll = TimelineZoom.doubleTapScroll(
             viewportWidth = viewportWidth,
-            spanHours = TimelineZoom.MAX_SPAN_HOURS,
-            dayOffsetFromOrigin = 0.0,
+            spanHours = span,
+            dayOffsetFromOrigin = _state.value.layout.originDayOffset,
             minuteOfDay = nowMinute,
         )
         _state.value = _state.value.copy(
-            layout = _state.value.layout.copy(
-                spanHours = TimelineZoom.MAX_SPAN_HOURS,
-                scrollPx = scroll,
-            ),
+            layout = _state.value.layout.copy(scrollPx = scroll),
         )
     }
 
