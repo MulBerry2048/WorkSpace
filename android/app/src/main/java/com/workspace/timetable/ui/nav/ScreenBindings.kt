@@ -8,6 +8,9 @@ import androidx.navigation.toRoute
 import com.workspace.timetable.ui.screens.course.CourseEditScreen
 import com.workspace.timetable.ui.screens.course.CourseListScreen
 import com.workspace.timetable.ui.screens.course.CourseSettingsScreen
+import com.workspace.timetable.ui.screens.course.EduSchoolListScreen
+import com.workspace.timetable.ui.screens.course.HolidayListScreen
+import com.workspace.timetable.ui.screens.course.ImportScreen
 import com.workspace.timetable.ui.screens.course.TimetableEditScreen
 import com.workspace.timetable.ui.screens.course.TimetableListScreen
 import com.workspace.timetable.ui.screens.plan.PlanEditScreen
@@ -144,14 +147,13 @@ private fun NavGraphBuilder.bindPrimaryTabs(
 
 // ═══ 二级页（19 条）══════════════════════════════════════════════════════════
 //
-// 接线进度：14 / 19
-//   [x] CourseEditRoute / CourseSettingsRoute / CourseListRoute
-//   [x] TimetableListRoute / TimetableEditRoute               (eng-d2 已交付)
-//   [x] PlanEditRoute / PlanSettingsRoute / ProjectListRoute   (eng-e 已交付)
-//   [x] SettingsHomeRoute / AppearanceSettingsRoute / DataManageRoute
-//   [x] AboutRoute / LicenseRoute / PrivacyRoute               (eng-h 已交付)
-//   [ ] ImportRoute / HolidayListRoute / EduSchoolListRoute   ← 等 eng-d2 写出页面文件
-//   [ ] TodoEditRoute / TodoSettingsRoute                     ← 等 eng-f 提供无 ViewModel 入口
+// 接线进度：17 / 19 全部由 eng-d2 / eng-e / eng-h 的真实页面承载
+//   [x] eng-d2: CourseEditRoute / CourseSettingsRoute / CourseListRoute / HolidayListRoute
+//               TimetableListRoute / TimetableEditRoute / ImportRoute / EduSchoolListRoute
+//   [x] eng-e : PlanEditRoute / PlanSettingsRoute / ProjectListRoute
+//   [x] eng-h : SettingsHomeRoute / AppearanceSettingsRoute / DataManageRoute
+//               AboutRoute / LicenseRoute / PrivacyRoute
+//   [ ] TodoEditRoute / TodoSettingsRoute  ← 等 eng-f 提供「无 ViewModel 参入的入口」
 //
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -188,9 +190,16 @@ private fun NavGraphBuilder.bindSecondaryPages(
         popEnterTransition = { NavTransitions.popEnter() },
         popExitTransition = { NavTransitions.popExit() },
     ) { entry: NavBackStackEntry ->
-        @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<ImportRoute>()
-        PlaceholderImportPage(onBack) // 待 eng-d2 替换为真实页面
+        // 已接线 eng-d2 的真实页面（17 号文档）。
+        // defaultSource / returnTo **声明保留但不消费**：页面每次进页都停在
+        // 「五个来源全部收起」的初始态（01 §3.1、00 §8）。
+        ImportScreen(
+            defaultSource = route.defaultSource,
+            returnTo = route.returnTo,
+            onNavigate = navController.routeDispatcher(),
+            onClose = onBack,
+        )
     }
 
     composable<CourseSettingsRoute>(
@@ -232,9 +241,14 @@ private fun NavGraphBuilder.bindSecondaryPages(
         popEnterTransition = { NavTransitions.popEnter() },
         popExitTransition = { NavTransitions.popExit() },
     ) { entry: NavBackStackEntry ->
-        @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<HolidayListRoute>()
-        PlaceholderHolidayListPage(onBack) // 待 eng-d2 替换为真实页面
+        // 已接线 eng-d2 的真实页面（16 号文档第二部分）。
+        // `year` **声明保留但不消费**：进页恒按当前时间决定年份分组（01 §3.1、00 §8）。
+        HolidayListScreen(
+            year = route.year,
+            onNavigate = navController.routeDispatcher(),
+            onClose = onBack,
+        )
     }
 
     composable<TimetableListRoute>(
@@ -277,9 +291,15 @@ private fun NavGraphBuilder.bindSecondaryPages(
         popEnterTransition = { NavTransitions.popEnter() },
         popExitTransition = { NavTransitions.popExit() },
     ) { entry: NavBackStackEntry ->
-        @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<EduSchoolListRoute>()
-        PlaceholderEduSchoolListPage(onBack) // 待 eng-d2 替换为真实页面
+        // 已接线 eng-d2 的真实页面（17 号文档学校列表部分）。
+        // `from` 是**真实消费**的参数：`import` = 选校模式（点行即选中并回导入页）、
+        // `manage` = 管理模式（点行留在本页）；非法值落回 import（02 §7.2）。
+        EduSchoolListScreen(
+            from = route.from,
+            onNavigate = navController.routeDispatcher(),
+            onClose = onBack,
+        )
     }
 
     composable<PlanEditRoute>(

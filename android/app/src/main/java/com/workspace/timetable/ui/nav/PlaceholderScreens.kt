@@ -3,45 +3,45 @@ package com.workspace.timetable.ui.nav
 import androidx.compose.runtime.Composable
 
 /**
- * **仍在使用的 7 个占位页函数**（23 - 16 已接线 = 7）。
+ * **仍在使用的 4 个占位页函数**（23 - 19 已接线 = 4）。
  *
  * ## 这不是最终形态，是「让整树在页面成员交付前也能编译并通过装机验收」的手段
  *
  * 每个占位页显示三行文字：路由类名 / 中文页名 / 待实现归属，二级页另带返回箭头。
  * 装进模拟器后能一眼看出「导航跑通了、只是页面还没来」。
  *
- * ## 已接线清单（16 个，占位函数已删除）
+ * ## 已接线清单（19 个，占位函数已删除）
  *
- * | 路由 | 真实页面 | 归属 |
- * |---|---|---|
- * | `CourseEditRoute` | `CourseEditScreen` | eng-d2 |
- * | `CourseSettingsRoute` | `CourseSettingsScreen` | eng-d2 |
- * | `CourseListRoute` | `CourseListScreen` | eng-d2 |
- * | `TimetableListRoute` | `TimetableListScreen` | eng-d2 |
- * | `TimetableEditRoute` | `TimetableEditScreen` | eng-d2 |
- * | `PlanRoute` | `PlanScreen` | eng-e |
- * | `PlanEditRoute` | `PlanEditScreen` | eng-e |
- * | `PlanSettingsRoute` | `PlanSettingsScreen` | eng-e |
- * | `ProjectListRoute` | `ProjectDetailScreen` | eng-e |
- * | `ProfileRoute` | `ProfileScreen` | eng-h |
- * | `SettingsHomeRoute` | `SettingsHomeScreen` | eng-h |
- * | `AppearanceSettingsRoute` | `AppearanceSettingsScreen` | eng-h |
- * | `DataManageRoute` | `DataManageScreen` | eng-h |
- * | `AboutRoute` | `AboutScreen` | eng-h |
- * | `LicenseRoute` | `LicenseScreen` | eng-h |
- * | `PrivacyRoute` | `PrivacyScreen` | eng-h |
+ * | 路由 | 真实页面 | 归属 | 文档 |
+ * |---|---|---|---|
+ * | `CourseEditRoute` | `CourseEditScreen` | eng-d2 | 13 |
+ * | `CourseSettingsRoute` | `CourseSettingsScreen` | eng-d2 | 14 |
+ * | `CourseListRoute` | `CourseListScreen` | eng-d2 | 16（一） |
+ * | `HolidayListRoute` | `HolidayListScreen` | eng-d2 | 16（二） |
+ * | `TimetableListRoute` | `TimetableListScreen` | eng-d2 | 15（一） |
+ * | `TimetableEditRoute` | `TimetableEditScreen` | eng-d2 | 15（二） |
+ * | `ImportRoute` | `ImportScreen` | eng-d2 | 17 |
+ * | `EduSchoolListRoute` | `EduSchoolListScreen` | eng-d2 | 17（学校列表） |
+ * | `PlanRoute` | `PlanScreen` | eng-e | 20 |
+ * | `PlanEditRoute` | `PlanEditScreen` | eng-e | 21 |
+ * | `PlanSettingsRoute` | `PlanSettingsScreen` | eng-e | 22 |
+ * | `ProjectListRoute` | `ProjectDetailScreen` | eng-e | 23 |
+ * | `ProfileRoute` | `ProfileScreen` | eng-h | 40 |
+ * | `SettingsHomeRoute` | `SettingsHomeScreen` | eng-h | 41 |
+ * | `AppearanceSettingsRoute` | `AppearanceSettingsScreen` | eng-h | 42 |
+ * | `DataManageRoute` | `DataManageScreen` | eng-h | 43 |
+ * | `AboutRoute` | `AboutScreen` | eng-h | 44（一） |
+ * | `LicenseRoute` | `LicenseScreen` | eng-h | 44（二） |
+ * | `PrivacyRoute` | `PrivacyScreen` | eng-h | 44（三） |
  *
- * ## 剩余 7 个占位（各自阻塞原因）
+ * ## 剩余 4 个占位（各自阻塞原因）
  *
  * | 路由 | 中文页名 | 归属 | 阻塞原因 |
  * |---|---|---|---|
- * | `CourseTableRoute` | 课表页 | eng-d1 | 等 eng-c-design 改 `ui/common/TopBar.kt` + eng-d1 补数据装载 |
- * | `TodoRoute` | 待办页 | eng-f | 等 eng-f 提供「无 ViewModel 参入的入口」 |
+ * | `CourseTableRoute` | 课表页 | eng-d1 | 等 `ui/common/TopBar.kt` 修完 + `applyLoaded(...)` 补上数据装载（否则接上线是永久骨架屏） |
+ * | `TodoRoute` | 待办页 | eng-f | 等 eng-f 提供「无 ViewModel 参入的入口」（页面签名是 `TodoScreen(viewModel: TodoViewModel, …)`，而 `TodoViewModel` 需要 `TodoDataPort`，其真实实现 `DaoTodoDataPort` 要 5 个 DAO + 事务句柄，全部来自 `di/DataModule`——这属于装配层职责，不许在 ui/nav 里自己 new DAO 组合） |
  * | `TodoEditRoute` | 待办编辑页 | eng-f | 同上 |
  * | `TodoSettingsRoute` | 待办设置页 | eng-f | 同上 |
- * | `ImportRoute` | 导入页 | eng-d2 | 页面文件未交付 |
- * | `HolidayListRoute` | 节假日列表页 | eng-d2 | 页面文件未交付 |
- * | `EduSchoolListRoute` | 学校列表页 | eng-d2 | 页面文件未交付 |
  *
  * ## 替换方式
  *
@@ -84,26 +84,8 @@ fun PlaceholderTodoPage() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 二级页占位（5 个，带返回箭头，一律「出栈一层」）
+// 二级页占位（2 个，带返回箭头，一律「出栈一层」）
 // ═══════════════════════════════════════════════════════════════════════════
-
-/** 导入页占位。**待 eng-d2 替换为真实页面**（17 号文档）。 */
-@Composable
-fun PlaceholderImportPage(onBack: () -> Unit) {
-    PlaceholderPage("ImportRoute", "导入页", "eng-d2", true, onBack)
-}
-
-/** 节假日列表页占位。**待 eng-d2 替换为真实页面**（16 号文档第二部分）。 */
-@Composable
-fun PlaceholderHolidayListPage(onBack: () -> Unit) {
-    PlaceholderPage("HolidayListRoute", "节假日列表页", "eng-d2", true, onBack)
-}
-
-/** 学校列表页占位。**待 eng-d2 替换为真实页面**（17 号文档学校列表部分）。 */
-@Composable
-fun PlaceholderEduSchoolListPage(onBack: () -> Unit) {
-    PlaceholderPage("EduSchoolListRoute", "学校列表页", "eng-d2", true, onBack)
-}
 
 /** 待办编辑页占位。**待 eng-f 替换为真实页面**（31 号文档）。 */
 @Composable
