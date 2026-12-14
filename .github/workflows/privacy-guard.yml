@@ -1,0 +1,86 @@
+# 隐私防篡改 · 第 3 层（服务端强制）
+#
+# ═══════════════════════════════════════════════════════════════════════
+# 【为什么需要这一层：本地防护都能被绕过】
+#
+#   第 1 层 .git/info/exclude     别人 clone 下来没有这个文件（不版本控制）
+#   第 2 层 tools/check/privacy-guard.ps1   需要有人主动跑
+#   第 3 层 本 workflow             push / PR 时自动跑，**跑不过就红**
+#
+# 关键区别：
+#   · pre-commit 钩子可以被 `git commit --no-verify` 绕过
+#   · 本地自检脚本可以被 `git push --no-verify`（对 pre-push）绕过
+#   · **GitHub Actions 在服务端跑，本地绕不过**
+#
+# 所以这一层是「防恶意/防疏忽」的真正闸门，前两层是「防手滑」。
+#
+# ═══════════════════════════════════════════════════════════════════════
+# 【为什么选路线 A：用 pwsh 跑同一个 privacy-guard.ps1】
+#
+# 路线 A：workflow 调 pwsh 执行 tools/check/privacy-guard.ps1
+#   优点：断言只有一份，不会两边漂移  ← 决定性理由
+#   缺点：依赖 runner 有 pwsh
+#
+# 路线 B：另写一份 bash 版断言
+#   优点：轻、无依赖
+#   缺点：同一套规则有两份实现，改一处忘另一处 → 必然漂移
+#
+# 选 A。理由：本工程已经吃过「规则两处实现不一致」的亏 ——
+#   `$RepoRoot` 有两种语义、`.gitignore` 与 `.git/info/exclude` 需手工同步、
+#   都造成了实际的漏判/误判。隐私规则的漏判代价是真实凭据进库，不能承担漂移风险。
+#
+# GitHub 的 ubuntu-latest runner 预装 PowerShell 7（pwsh 命令），无需额外安装。
+# 脚本本身做了路径兼容（用 $PSScriptRoot 定位，不依赖 cwd、不依赖盘符）。
+#
+# ═══════════════════════════════════════════════════════════════════════
+# 【一个诚实的局限】
+# 本 workflow 依赖仓库里 tools/check/privacy-guard.ps1 的存在。
+# 若有人在删除 .gitignore 规则的同时**也删除该脚本**，本 workflow 会因
+# 「找不到脚本」而失败 —— 那也是红的，仍然阻断。所以删脚本不能得逞。
+
+name: privacy-guard
+
+# 注：`'on':` 加引号是为了避免 YAML 1.1 把裸 on 解析成布尔 true
+# （PyYAML 会把它变成 True；GitHub 自己的解析器容忍，但加引号更稳妥、也更自证）。
+'on':
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  privacy-guard:
+    name: 隐私防篡改自检（.gitignore 规则 / 凭据文件 / 公开文档 / 提交内容）
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库（含完整历史，供断言④扫最近 50 个提交）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 确认自检脚本存在（删脚本不能绕过本 workflow）
+        shell: pwsh
+        run: |
+          $p = Join-Path $env:GITHUB_WORKSPACE 'tools/check/privacy-guard.ps1'
+          if (-not (Test-Path $p)) {
+            Write-Host '::error::找不到 tools/check/privacy-guard.ps1 —— 该脚本是隐私防篡改第 2 层，不得删除'
+            exit 1
+          }
+          Write-Host "自检脚本存在: $p"
+
+      - name: 运行隐私防篡改自检
+        shell: pwsh
+        run: |
+          # 退出码：0 通过 / 1 有泄露或规则缺失 / 3 环境不成立。
+          # 三种非 0 都必须让 job 红，所以统一转成失败。
+          $script = Join-Path $env:GITHUB_WORKSPACE 'tools/check/privacy-guard.ps1'
+          & $script
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Write-Host "::error::privacy-guard 未通过（exit $code）"
+            exit $code
+          }
+          Write-Host 'privacy-guard 通过'

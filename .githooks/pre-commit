@@ -1,0 +1,104 @@
+#!/bin/sh
+# pre-commit —— 隐私防篡改第 3 层之前的「防手滑」闸门
+#
+# 归属：eng-lead/eng-a-core
+#
+# ═══════════════════════════════════════════════════════════════════════
+# 【它的能力边界（必须诚实说明，不许夸大）】
+#
+#   能做：在 `git commit` 这一刻拦住「暂存区里出现凭据文件」和
+#         「.gitignore 的保密规则被删」这两类手滑。
+#
+#   不能做：
+#     · `git commit --no-verify` 可完全绕过本钩子
+#     · `git commit -a` 之前用 `git update-index --assume-unchanged` 藏文件也绕得过
+#     · 直接 push 未经本机的提交（如在别处 clone 改完推上来）绕得过
+#
+#   → **钩子的作用是「防手滑」，不是「防恶意」。**
+#   → 真正的强制在 GitHub Actions（.github/workflows/privacy-guard.yml），
+#     它在服务端跑，本地绕不过。
+#
+#   不承认这个局限的防护会造成虚假安全感 —— 比没有防护更糟。
+#
+# ═══════════════════════════════════════════════════════════════════════
+# 【启用方式（新克隆后必须执行一次）】
+#
+#   git config core.hooksPath .githooks
+#
+#   Windows 上 `chmod +x` 无意义，但 Git 记录的文件 mode 必须是 100755；
+#   若 clone 后钩子不生效，先查：
+#     git ls-files -s .githooks/pre-commit     → 应为 100755
+#
+# ═══════════════════════════════════════════════════════════════════════
+
+set -u
+
+# ── 凭据类文件的路径形态 ─────────────────────────────────────────────
+# 与 tools/check/privacy-guard.ps1、.gitignore、.git/info/exclude 保持一致。
+CRED_RE='\.(jks|keystore|p12|pem|key)$|(^|/)(keystore\.properties|signing\.properties)$'
+
+# ── .gitignore 里必须存在的 7 条保密规则 ─────────────────────────────
+# 少任何一条都拒绝提交。改这个清单必须四处同步。
+REQUIRED_RULES='keystore.properties
+signing.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key'
+
+fail=0
+
+# ═══════════════════════════════════════════ 拦截① 暂存区出现凭据文件
+STAGED=$(git diff --cached --name-only --diff-filter=ACM 2>/dev/null || true)
+if [ -n "$STAGED" ]; then
+    CRED_HITS=$(printf '%s\n' "$STAGED" | grep -Ei "$CRED_RE" || true)
+    if [ -n "$CRED_HITS" ]; then
+        echo "" >&2
+        echo "[pre-commit] 拒绝提交：暂存区出现疑似凭据文件" >&2
+        printf '%s\n' "$CRED_HITS" | sed 's/^/    /' >&2
+        echo "" >&2
+        echo "  若确实要入库（几乎不应该），用 --no-verify 显式绕过，" >&2
+        echo "  并在提交信息里写明原因。服务端 privacy-guard 仍会检查。" >&2
+        fail=1
+    fi
+fi
+
+# ═══════════════════════════════════════ 拦截② .gitignore 保密规则被删
+if printf '%s\n' "$STAGED" | grep -qx '\.gitignore'; then
+    # 取出 .gitignore 本提交里被删除的行（去掉开头的 '-'）
+    REMOVED=$(git diff --cached -- .gitignore 2>/dev/null | grep '^-' | grep -v '^---' | sed 's/^-//' || true)
+    if [ -n "$REMOVED" ]; then
+        LOST=""
+        # 逐条检查 7 条规则是否被删
+        OLD_IFS=$IFS
+        IFS='
+'
+        for rule in $REQUIRED_RULES; do
+            if printf '%s\n' "$REMOVED" | grep -Fxq "$rule"; then
+                LOST="$LOST$rule
+"
+            fi
+        done
+        IFS=$OLD_IFS
+        if [ -n "$LOST" ]; then
+            echo "" >&2
+            echo "[pre-commit] 拒绝提交：.gitignore 的保密规则被删除" >&2
+            printf '%s' "$LOST" | sed 's/^/    被删: /' >&2
+            echo "" >&2
+            echo "  这些规则是排除指令（给 git 看的），删掉会让凭据文件可能被误提交。" >&2
+            echo "  注意：注释可以改（改成中性表述），规则行一条都不能少。" >&2
+            echo "  确需调整请改成分组通配，不要直接删规则名。" >&2
+            fail=1
+        fi
+    fi
+fi
+
+if [ "$fail" -ne 0 ]; then
+    echo "" >&2
+    echo "[pre-commit] 提交已中止。修好后再提交。" >&2
+    echo "  （本钩子只防手滑，防不了 --no-verify；服务端 .github/workflows/privacy-guard.yml 才是强制）" >&2
+    exit 1
+fi
+
+exit 0

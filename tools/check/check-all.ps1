@@ -114,6 +114,8 @@ $items = @(
     @{ Name = '无破窗';           Script = 'ref-window-check.ps1';       Args = @(); Kind = 'BLOCK';    Note = '未跟踪文件被已暂存/已改文件引用' }
     @{ Name = '无净回退';         Script = 'net-regression-check.ps1';   Args = @(); Kind = 'BLOCK';    Note = 'BLOCK 级必须 0（WARN 不阻断）' }
     @{ Name = '无索引污染';       Script = 'commit-guard.ps1';           Args = @('-NoFetch'); Kind = 'BLOCK'; Note = '暂存区无他人文件/纯删除/复活' }
+    # 隐私防篡改是 BLOCK 而非 WARN：任一断言失败都意味着「凭据可能进库」，没有「先放过去、以后再说」的余地。
+    @{ Name = '隐私防篡改';       Script = 'privacy-guard.ps1';          Args = @(); Kind = 'BLOCK';    Note = '.gitignore 规则齐全/无凭据入库/公开文档无隐私词/近期提交无密钥形态' }
     @{ Name = '触发流程';         Script = 'fire-flow-check.ps1';        Args = @(); Kind = 'ADJUDGED'; Note = '规格空白已裁定：posted=false 时是否写已触发' }
     @{ Name = '计划聚焦';         Script = 'plan-focus-check.ps1';       Args = @(); Kind = 'ADJUDGED'; Note = '已知缺口已裁定保留' }
     @{ Name = '待办规则';         Script = 'todo-check.ps1';             Args = @(); Kind = 'ADJUDGED'; Note = '台账逐条对照' }

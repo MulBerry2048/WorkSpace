@@ -49,6 +49,7 @@ powershell -ExecutionPolicy Bypass -File tools\check\arch-check.ps1
 | `fire-flow-check` | 到点触发十步流程 + 顺序 | **2 = 结构通过但有待规格裁定项**（已裁定不改） | 否（已裁定） |
 | `plan-focus-check` | 计划深链聚焦链路 | **1 = 已知缺口，已裁定保留** | 否（已裁定） |
 | `check-all` | 汇总上面全部，出总表 | 0 全 BLOCK 通过 / 1 有 BLOCK 退步 / 3 环境不成立 | — |
+| `privacy-guard` | 隐私防篡改：`.gitignore` 规则齐全 / 无凭据入库 / 公开文档无隐私词 / 近期提交无密钥形态 | 0 通过 / 1 有泄露或规则缺失 / 3 环境不成立 | **是（BLOCK）** |
 
 ### 退出码通用约定
 
@@ -192,7 +193,104 @@ $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF       # True 才算有 BO
 
 ---
 
-## 六、几个检查背后的「为什么」
+## 六、隐私防篡改三层机制
+
+用户的要求是「**防止 `.gitignore` 被别人修改从而导致泄露**」。注意他要的是**机制**，不是**注释**——喊「请不要提交密码」拦不住任何人。所以做了三层：
+
+| 层 | 位置 | 能力 | 局限 |
+|---|---|---|---|
+| 1 | `.git/info/exclude` | **不受版本控制**。别人清空 `.gitignore` 也删不掉它 | 只在本机生效，别人 clone 下来没有这个文件 |
+| 2 | `tools/check/privacy-guard.ps1` | 四条断言，可复跑、能进 `check-all` | 需要有人主动跑 |
+| 3 | `.github/workflows/privacy-guard.yml` | **服务端强制**，push / PR 时自动跑，跑不过就红 | 需要仓库在 GitHub 上 |
+
+### 为什么需要三层，一层不够
+
+```
+第 1 层拦住的情况：有人把 .gitignore 的 *.jks 删了，然后误提交签名文件
+  → .git/info/exclude 仍然把它挡住（本机）
+  → 但如果他在别处 clone、改完直接 push，第 1 层不在那个环境里 → 挡不住
+
+第 2 层拦住的情况：本地跑 check-all 时发现规则缺失
+  → 但没人强制你跑 → 靠自觉
+
+第 3 层拦住的情况：任何 push / PR 都会被服务端检查
+  → 本地可以 --no-verify 绕开钩子和脚本，但绕不过 GitHub Actions
+```
+
+**核心区别：前两层是「防手滑」，第 3 层才是「防恶意」。**
+
+### pre-commit 钩子的启用方式（新克隆后必须执行一次）
+
+```powershell
+git config core.hooksPath .githooks
+```
+
+不执行这一句，`.githooks/pre-commit` **不会生效**。
+
+验证是否已启用：
+```powershell
+git config core.hooksPath        # 应输出 .githooks
+git ls-files -s .githooks/pre-commit   # mode 应为 100755
+```
+
+### ⚠️ 钩子的能力边界（必须知道，否则会有虚假安全感）
+
+```
+`--no-verify` 可绕过本钩子。钩子的作用是「防手滑」，不是「防恶意」。
+真正的强制在 GitHub Actions（.github/workflows/privacy-guard.yml）。
+```
+
+具体能绕过的情形：
+- `git commit --no-verify` —— 直接跳过钩子
+- 在别处 clone 改完直接 push —— 本机钩子不参与
+- `git update-index --assume-unchanged` 藏文件 —— 钩子看不到
+
+**不承认局限的防护会造成虚假安全感，比没有防护更糟。**
+
+### 为什么 `.gitignore` 里保留 `*.jks`，而公开 README 里一个字都不提
+
+这是本机制最容易被「好心改坏」的一处。下一个维护者会想：「既然不能提 keystore，为什么 `.gitignore` 里还明写着 `*.jks`？删掉更彻底吧？」——这个想法一旦执行，签名文件就真可能被误提交。
+
+```
+.gitignore 的规则名 = 排除指令（给 git 看的机器指令）
+  删掉 → 签名文件可能被误提交 → 真实风险
+
+README 的描述 = 指示信息（给人看的自然语言）
+  写「密钥叫什么、放在哪、含哪几个键」
+  → 等于给攻击者一份「该去找哪个文件」的清单
+
+**同一批字符串，在 .gitignore 里是防护，在 README 里是泄露。**
+```
+
+所以：**规则行必须留，解释性注释必须删（改成中性表述）**。
+
+### 关键词清单（四处必须一致）
+
+`privacy-guard.ps1`、`.githooks/pre-commit`、`.gitignore`、`.git/info/exclude` 用的是同一套：
+
+```
+规则名：keystore.properties / signing.properties / *.jks / *.keystore / *.p12 / *.pem / *.key
+文档词：密码 / 密钥 / 口令 / keystore / jks / storePassword / keyPassword / 签名文件 / signing
+```
+
+改任何一处都要同步另外三处。
+
+### 每一层都做过反向验证
+
+| 层 | 注入的违规 | 结果 |
+|---|---|---|
+| 1 | 从 `.gitignore` 删掉全部 7 条凭据规则，造 `test-probe.jks` | `git check-ignore -v` 显示来源是 `.git/info/exclude:11:*.jks` → 仍被拦住 |
+| 2 断言① | 删 `.gitignore` 的 `*.jks` 行 | `EXIT=1`，报「缺失: *.jks」 |
+| 2 断言② | 造 `keystore.properties` 并 `git add -f` | `EXIT=1`，报「1 个凭据类文件已入库」 |
+| 2 断言③ | 往 `输出/` 放一份含「密码 / 口令 / keystore」的 md | `EXIT=1`，报「3 处命中，分布在 1 行」 |
+| 3 | 暂存 `test-probe.jks` 后 `git commit` | 钩子拒绝，报「暂存区出现疑似凭据文件」，提交未生成 |
+| 3 | 删 `.gitignore` 的 `*.jks` 后 `git commit` | 钩子拒绝，报「被删: *.jks」，提交未生成 |
+
+**不做反向验证的检查等于没有检查**——本工程已经吃过教训：曾有脚本「逻辑写错了但一直报通过」，因为真实状态下那段代码根本不执行，绿是假的绿。
+
+---
+
+## 七、几个检查背后的「为什么」
 
 ### `fake-data-check` 为什么分三段
 
@@ -238,7 +336,7 @@ WARN （不阻断） ：净减少 —— 正常重构/替换也会命中，打�
 
 ---
 
-## 七、维护约定
+## 八、维护约定
 
 1. 新增检查脚本时，**必须**：
    - UTF-8 **with BOM** 保存（本机只有 PowerShell 5.1，无 BOM 会按 GBK 解析中文导致语法错误）

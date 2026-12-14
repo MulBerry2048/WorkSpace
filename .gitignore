@@ -38,7 +38,7 @@ local.properties
 local.properties.bak
 sdk.dir
 
-# ---------- 签名与密钥（仓库公开，绝不允许提交密码） ----------
+# ---------- 本机凭据类文件（一律不入库） ----------
 keystore.properties
 *.jks
 *.keystore
