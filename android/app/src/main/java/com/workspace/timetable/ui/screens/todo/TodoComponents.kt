@@ -1,0 +1,578 @@
+package com.workspace.timetable.ui.screens.todo
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
+import com.workspace.timetable.ui.screens.todo.logic.AgendaItem
+import com.workspace.timetable.ui.screens.todo.logic.TodoViewDate
+import com.workspace.timetable.ui.tokens.Tokens
+
+/**
+ * 待办页顶栏（30_待办页.md §3.1）。
+ *
+ * 两行结构：第 1 行「待办」28sp 粗体 + 齿轮 + ＋；第 2 行日期文字 + 非今天后缀 + 回到今天胶囊。
+ * **顶栏不得套灰底与描边**（第 9 节第 18 条：灰框的语义是「装待办列表的容器」）。
+ *
+ * ⚠ 本文件不得出现 `Color(0x...)` 字面量：色值全取自 [Tokens]。
+ */
+@Composable
+fun TodoTopBar(
+    dateText: String,
+    isToday: Boolean,
+    onSettings: () -> Unit,
+    onNew: () -> Unit,
+    onDateClick: () -> Unit,
+    onBackToToday: () -> Unit,
+    narrow: Boolean = false,
+) {
+    val rowHeight: Dp = if (narrow) 40.dp else 48.dp
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // ── 第 1 行：标题 + 齿轮 + ＋ ───────────────────────────────────
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 96.dp)
+                .padding(start = Tokens.Dim.space4, end = Tokens.Dim.space2),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "待办",
+                style = Tokens.Type.display,
+                color = Tokens.Color.textPrimary,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            TodoIconHit(
+                glyph = Glyph.Settings,
+                contentDescription = "打开待办设置",
+                onClick = onSettings,
+            )
+            TodoIconHit(
+                glyph = Glyph.Plus,
+                contentDescription = "新建待办",
+                onClick = onNew,
+            )
+        }
+
+        // ── 第 2 行：日期 + 后缀 + 回到今天 ─────────────────────────────
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = rowHeight)
+                .padding(start = Tokens.Dim.space4, end = Tokens.Dim.space4),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onDateClick)
+                    .semantics { contentDescription = "选择日期，当前 $dateText" },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = dateText,
+                    style = Tokens.Type.caption,
+                    color = Tokens.Color.textSecondary,
+                    maxLines = if (narrow) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!isToday) {
+                    Spacer(Modifier.width(Tokens.Dim.space1))
+                    Text(
+                        text = "· 非今天",
+                        style = Tokens.Type.captionXs,
+                        color = Tokens.Color.textTertiary,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (!isToday) {
+                Box(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .widthIn(min = 48.dp)
+                        .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                        .background(Tokens.Color.primarySoft)
+                        .clickable(onClick = onBackToToday)
+                        .padding(horizontal = Tokens.Dim.space2),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "回到今天",
+                        style = Tokens.Type.captionXs,
+                        color = Tokens.Color.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 48dp 圆形热区的图标按钮（顶栏与时间轴标题行共用）。 */
+@Composable
+fun TodoIconHit(
+    glyph: Glyph,
+    contentDescription: String,
+    onClick: () -> Unit,
+    tint: Color = Tokens.Color.icon,
+    size: Dp = Tokens.Dim.iconMd,
+) {
+    Box(
+        modifier = Modifier
+            .size(Tokens.Dim.touchMin)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        GlyphIcon(
+            glyph = glyph,
+            size = size,
+            tint = tint,
+            contentDescription = null,
+        )
+    }
+}
+
+/**
+ * 待办行（30_待办页.md §3.5 上半）。
+ *
+ * 单行 56dp、带副行 72dp；勾选框热区 48dp / 方框 24dp；右侧时间文本五种组合。
+ * 已勾选：标题转三级文字色 + 删除线，勾选框绿底白勾。
+ */
+@Composable
+fun TodoRow(
+    row: AgendaItem.TodoRow,
+    effectiveDone: Boolean,
+    sideTime: String?,
+    onToggle: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val hasSubtitle = row.subtitle != null
+    val minHeight = if (hasSubtitle) Tokens.Dim.listrowHeight2line else Tokens.Dim.listrowMin
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = minHeight)
+            .clickable(onClick = onClick)
+            .padding(end = Tokens.Dim.space4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TodoCheckBox(checked = effectiveDone, onToggle = onToggle)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = Tokens.Dim.space2),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = row.title,
+                style = if (hasSubtitle) Tokens.Type.body else Tokens.Type.bodyMedium,
+                color = if (effectiveDone) Tokens.Color.textTertiary else Tokens.Color.textPrimary,
+                maxLines = if (hasSubtitle) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+                textDecoration = if (effectiveDone) TextDecoration.LineThrough else null,
+            )
+            row.subtitle?.let {
+                Text(
+                    text = it,
+                    style = Tokens.Type.captionXs,
+                    color = Tokens.Color.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        sideTime?.let {
+            Spacer(Modifier.width(Tokens.Dim.space2))
+            Text(
+                text = it,
+                style = Tokens.Type.captionXs,
+                color = if (effectiveDone) Tokens.Color.textDisabled else Tokens.Color.textTertiary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** 勾选框：热区 48dp，方框 24dp、圆角 4dp；未选 2dp 描边，已选绿底白勾。 */
+@Composable
+fun TodoCheckBox(checked: Boolean, onToggle: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(Tokens.Dim.touchMin)
+            .clickable(onClick = onToggle)
+            .semantics {
+                contentDescription = if (checked) "标记为未完成" else "标记为完成"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(Tokens.Dim.checkboxSize)
+                .clip(RoundedCornerShape(Tokens.Dim.radiusXs))
+                .then(
+                    if (checked) {
+                        Modifier.background(Tokens.Color.success)
+                    } else {
+                        Modifier.border(Tokens.Dim.borderWidth * 2, Tokens.Color.border, RoundedCornerShape(Tokens.Dim.radiusXs))
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                GlyphIcon(
+                    glyph = Glyph.Check,
+                    size = Tokens.Dim.checkmarkSize,
+                    tint = Tokens.Color.onAccent,
+                    contentDescription = null,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 只读议程行（课程 / 日程，30_待办页.md §3.5 下半）。
+ *
+ * 4dp 色条、56/72dp、**没有勾选框、没有左滑删除**。
+ */
+@Composable
+fun ReadOnlyAgendaRow(
+    title: String,
+    subtitle: String?,
+    sideTime: String,
+    barColor: Color,
+    onClick: () -> Unit,
+) {
+    val minHeight = if (subtitle != null) Tokens.Dim.listrowHeight2line else Tokens.Dim.listrowMin
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = minHeight)
+            .clickable(onClick = onClick)
+            .padding(start = Tokens.Dim.space4, end = Tokens.Dim.space4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .height(if (subtitle != null) 40.dp else 32.dp)
+                .clip(RoundedCornerShape(Tokens.Dim.radiusXs))
+                .background(barColor),
+        )
+        Spacer(Modifier.width(Tokens.Dim.space2))
+        Column(
+            modifier = Modifier.weight(1f).padding(vertical = Tokens.Dim.space2),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = title,
+                style = Tokens.Type.bodyMedium,
+                color = Tokens.Color.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            subtitle?.let {
+                Text(
+                    text = it,
+                    style = Tokens.Type.captionXs,
+                    color = Tokens.Color.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(Tokens.Dim.space2))
+        Text(
+            text = sideTime,
+            style = Tokens.Type.captionXs,
+            color = Tokens.Color.textTertiary,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 当前有事项卡（30_待办页.md §3.4）。
+ *
+ * **卡片高度必须写成硬限**（第 9 节第 23 条）：卡内那根色条按「填满父高」绘制，
+ * 父级高度不确定时会一路撑到整屏，把列表与时间轴一起挤掉。
+ */
+@Composable
+fun CurrentEventCardRow(
+    card: com.workspace.timetable.ui.screens.todo.state.CurrentEventCard,
+    onClick: () -> Unit,
+    tall: Boolean = false,
+) {
+    val cardHeight: Dp = if (tall) 88.dp else 64.dp
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = Tokens.Dim.space1)
+            .height(cardHeight)
+            .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
+            .background(Tokens.Color.bgSurface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = Tokens.Dim.space3, vertical = Tokens.Dim.space2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 呼吸色条：高 = 卡高 − 16dp
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(cardHeight - 16.dp)
+                .clip(CircleShape)
+                .background(Tokens.Color.primary),
+        )
+        Spacer(Modifier.width(Tokens.Dim.space3))
+        Text(
+            text = card.title,
+            style = Tokens.Type.bodyMedium,
+            color = Tokens.Color.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Column(horizontalAlignment = Alignment.End) {
+            card.rangeText?.let {
+                Text(
+                    text = it,
+                    style = Tokens.Type.captionXs,
+                    color = Tokens.Color.textSecondary,
+                    maxLines = 1,
+                )
+            }
+            card.remainingText?.let {
+                Text(
+                    text = it,
+                    style = Tokens.Type.micro,
+                    color = if (card.remainingUrgent) Tokens.Color.danger else Tokens.Color.textTertiary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 待办列表卡片外壳（30_待办页.md §2.1）。
+ *
+ * 装饰顺序必须是「**外边距 → 裁圆角 → 底色 → 描边 → 内边距**」（第 9 节第 19 条）：
+ * 若把外边距放在裁圆角之后，描边只会在上下露出两条细线，左右看不到框。
+ */
+@Composable
+fun TodoListCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(
+        modifier = modifier
+            .padding(horizontal = Tokens.Dim.space2) // ① 外边距
+            .clip(RoundedCornerShape(Tokens.Dim.radiusLg)) // ② 裁圆角
+            .background(Tokens.Color.bgSubtle) // ③ 底色
+            .border(Tokens.Dim.borderWidth, Tokens.Color.border, RoundedCornerShape(Tokens.Dim.radiusLg)) // ④ 描边
+            .padding(Tokens.Dim.space1), // ⑤ 内边距
+    ) {
+        content()
+    }
+}
+
+/** 行间分割线：左缩进 48dp，1dp，颜色 divider。 */
+@Composable
+fun TodoRowDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = Tokens.Dim.touchMin)
+            .height(Tokens.Dim.borderWidth)
+            .background(Tokens.Color.divider),
+    )
+}
+
+/** 列表区错误态（§3.2）。 */
+@Composable
+fun TodoErrorState(onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(Tokens.Dim.space4),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = "待办读取失败",
+            style = Tokens.Type.bodyMedium,
+            color = Tokens.Color.textPrimary,
+        )
+        Spacer(Modifier.height(Tokens.Dim.space1))
+        Text(
+            text = "请重试，若持续失败可重启应用",
+            style = Tokens.Type.captionXs,
+            color = Tokens.Color.textTertiary,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(Tokens.Dim.space3))
+        Box(
+            modifier = Modifier
+                .heightIn(min = Tokens.Dim.touchMin)
+                .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
+                .border(Tokens.Dim.borderWidth, Tokens.Color.border, RoundedCornerShape(Tokens.Dim.radiusMd))
+                .clickable(onClick = onRetry)
+                .padding(horizontal = Tokens.Dim.space4),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text = "重试", style = Tokens.Type.body, color = Tokens.Color.primary)
+        }
+    }
+}
+
+/** 加载骨架：3 条灰条（§3.2），不得与空态同时出现（第 9 节第 24 条）。 */
+@Composable
+fun TodoSkeleton() {
+    Column(modifier = Modifier.fillMaxWidth().padding(Tokens.Dim.space3)) {
+        repeat(3) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(Tokens.Dim.listrowMin),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.6f)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(Tokens.Dim.radiusXs))
+                        .background(Tokens.Color.skeleton),
+                )
+            }
+        }
+    }
+}
+
+/** 空态：勾图标 + 「今天没有待办」+「添加一条」（§3.2）。 */
+@Composable
+fun TodoEmptyState(onAdd: () -> Unit, narrow: Boolean = false) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(Tokens.Dim.space4),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        GlyphIcon(
+            glyph = Glyph.Check,
+            size = if (narrow) Tokens.Dim.emptyIconSizeNarrow else Tokens.Dim.emptyIconSize,
+            tint = Tokens.Color.textTertiary.copy(alpha = 0.4f),
+            contentDescription = null,
+        )
+        Spacer(Modifier.height(Tokens.Dim.space3))
+        Text(
+            text = "今天没有待办",
+            style = Tokens.Type.body,
+            color = Tokens.Color.textSecondary,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+        )
+        Spacer(Modifier.height(Tokens.Dim.space4))
+        Text(
+            text = "添加一条",
+            style = Tokens.Type.bodyMedium,
+            color = Tokens.Color.primary,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clickable(onClick = onAdd)
+                .padding(horizontal = Tokens.Dim.space2, vertical = Tokens.Dim.space1),
+        )
+    }
+}
+
+/** 已完成分组头（§3.2）：`已完成（N）`，箭头展开 0° / 收起 180°。 */
+@Composable
+fun CompletedGroupHeader(count: Int, expanded: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = Tokens.Dim.space4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "已完成（$count）",
+            style = Tokens.Type.caption,
+            color = Tokens.Color.textSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        GlyphIcon(
+            glyph = Glyph.ChevronDown,
+            size = Tokens.Dim.iconSm,
+            tint = Tokens.Color.textTertiary,
+            contentDescription = if (expanded) "收起已完成" else "展开已完成",
+        )
+    }
+}
+
+/** 撤销 / 失败提示条（§2.4）：底部居中，圆角 8dp。 */
+@Composable
+fun TodoToastBar(
+    text: String,
+    undoable: Boolean,
+    onUndo: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = Tokens.Dim.space4)
+            .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+            .background(Tokens.Color.bgPressed)
+            .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space3),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = Tokens.Type.caption,
+            color = Tokens.Color.onAccent,
+            modifier = Modifier.weight(1f),
+        )
+        if (undoable) {
+            Text(
+                text = "撤销",
+                style = Tokens.Type.caption,
+                color = Tokens.Color.onAccent,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable(onClick = onUndo).padding(Tokens.Dim.space1),
+            )
+        }
+    }
+}
+
+/** 日期文字（供外部预览用）。 */
+fun todoDateTextOf(viewDate: String): String = TodoViewDate.dateText(viewDate)

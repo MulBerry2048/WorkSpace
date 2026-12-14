@@ -26,7 +26,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -226,7 +225,8 @@ fun SettingsHomeScreen(
                             trailing = {
                                 // 展开指示：折叠朝下、展开朝上（旋转 180°）。
                                 Box(
-                                    modifier = Modifier.rotate(if (resetExpanded) 180f else 0f),
+                                    modifier = Modifier
+                                        .androidx.compose.ui.draw.rotate(if (resetExpanded) 180f else 0f),
                                 ) {
                                     WkGlyph(
                                         glyph = Glyph.ChevronDown,

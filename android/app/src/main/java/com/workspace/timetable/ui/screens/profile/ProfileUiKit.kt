@@ -407,16 +407,14 @@ fun WkMenuRow(
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
 ) {
-    // 先落成不可变局部量：可空形参在 lambda 里做智能转换会失败，
-    // 而 `onClick!!` 在组合期一旦判空失手就是崩溃。这里一次判空、一次使用。
-    val action = onClick?.takeIf { enabled }
+    val interactive = onClick != null && enabled
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = Tokens.Dim.listrowMin)
             .alpha(if (enabled) 1f else 0.4f)
             .then(
-                if (action != null) Modifier.clickable(role = Role.Button, onClick = action)
+                if (interactive) Modifier.clickable(role = Role.Button, onClick = onClick!!)
                 else Modifier,
             )
             .padding(horizontal = Tokens.Dim.pagePadding, vertical = Tokens.Dim.space3),
@@ -477,7 +475,7 @@ fun WkMenuRow(
             Spacer(modifier = Modifier.width(Tokens.Dim.space4))
             trailing()
         }
-        if (action != null && showChevron) {
+        if (interactive && showChevron) {
             Spacer(modifier = Modifier.width(Tokens.Dim.space3))
             WkGlyph(
                 glyph = Glyph.ChevronRight,

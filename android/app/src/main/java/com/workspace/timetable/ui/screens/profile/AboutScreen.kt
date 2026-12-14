@@ -5,8 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -403,11 +401,7 @@ private fun readOnlyKeyWidth(): androidx.compose.ui.unit.Dp = Tokens.Dim.iconMd 
  * 构建信息卡：浅灰底、圆角 12dp、四行（构建类型 / Git / 最低支持 / 屏幕密度）。
  *
  * 四行都支持**长按复制该行的值**（不含键名，44 第一部分 §5.4），单击无响应。
- *
- * `combinedClickable` 在当前 Compose 版本仍是实验性 API，故显式 opt-in——
- * 这比换成自定义手势检测更贴近文档要求的「只挂长按」。
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BuildInfoCard(
     density: Float,
@@ -431,9 +425,7 @@ private fun BuildInfoCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = Tokens.Dim.touchMin)
-                        .combinedClickable(
-                            // 单击无响应（44 第一部分 §5.4）。
-                            onClick = {},
+                        .androidx.compose.foundation.gestures.combinedClickableCompat(
                             onLongClick = { onLongPressCopy(key, value) },
                         )
                         .padding(horizontal = Tokens.Dim.space5),
@@ -462,6 +454,16 @@ private fun BuildInfoCard(
 /** 构建信息卡键位固定 96dp 宽（44 第一部分 §3；令牌无此项，用 24×4 表达）。 */
 @Composable
 private fun buildInfoKeyWidth(): androidx.compose.ui.unit.Dp = Tokens.Dim.iconMd * 4
+
+/** 内部：只挂长按的组合手势（单击无响应，44 第一部分 §5.4）。 */
+@Composable
+private fun Modifier.combinedClickableCompat(onLongClick: () -> Unit): Modifier =
+    this.then(
+        Modifier.androidx.compose.foundation.gestures.combinedClickable(
+            onClick = { /* 单击无响应 */ },
+            onLongClick = onLongClick,
+        ),
+    )
 
 /**
  * 开源许可（LicenseRoute）——二级页。

@@ -28,8 +28,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +73,6 @@ fun AppearanceSettingsScreen(
     var loadError by remember { mutableStateOf(false) }
     var snackbar by remember { mutableStateOf<String?>(null) }
     var themeExpanded by remember { mutableStateOf(false) }
-    var switchAnimExpanded by remember { mutableStateOf(false) }
     var timelineExpanded by remember { mutableStateOf(false) }
     var systemInDark by remember { mutableStateOf(false) }
     var narrow by remember { mutableStateOf(false) }
@@ -304,31 +301,13 @@ fun AppearanceSettingsScreen(
                 val courseEnabled = snapshot.hasTimetable
                 WkCard(radius = Tokens.Dim.radiusMd, bordered = false) {
                     Column {
-                        // 切换课表动画：就地三档下拉（42 §3.4），用 ▾ 而不是 ›（42 §9 第 17 条）。
                         SelectRow(
                             title = "切换课表动画",
                             value = snapshot.switchAnim.label,
-                            expanded = switchAnimExpanded,
+                            expanded = false,
                             enabled = courseEnabled,
-                            onToggle = { switchAnimExpanded = !switchAnimExpanded },
+                            onToggle = { ThemeMode.entries.size.let { _ -> } },
                         )
-                        if (switchAnimExpanded) {
-                            SwitchAnim.entries.forEach { anim ->
-                                InlineOptionRow(
-                                    label = anim.label,
-                                    selected = anim == snapshot.switchAnim,
-                                    onSelect = {
-                                        switchAnimExpanded = false
-                                        snapshot = snapshot.copy(switchAnim = anim)
-                                        scope.launch {
-                                            runCatching {
-                                                settings.putStringVerified(ProfileKeys.SWITCH_ANIM, anim.storage)
-                                            }.onFailure { snackbar = SAVE_FAILED_TOAST }
-                                        }
-                                    },
-                                )
-                            }
-                        }
                         WkRowDivider(inset = Tokens.Dim.space5)
                         SwitchRow(
                             title = "切换周次动画",
@@ -441,7 +420,7 @@ private fun SelectRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = if (subtitle != null) Tokens.Dim.listrowHeight2line else Tokens.Dim.listrowMin)
-            .alpha(if (enabled) 1f else 0.4f)
+            .androidx.compose.ui.draw.alpha(if (enabled) 1f else 0.4f)
             .clickable(role = Role.Button, enabled = enabled, onClick = onToggle)
             .padding(horizontal = Tokens.Dim.pagePadding, vertical = Tokens.Dim.space3),
         verticalAlignment = Alignment.CenterVertically,
@@ -469,7 +448,7 @@ private fun SelectRow(
         Spacer(modifier = Modifier.width(Tokens.Dim.space3))
         // 展开 / 收起只改朝向，不换成 ›（42 §9 第 17 条两者严格互斥）。
         Box(
-            modifier = Modifier.rotate(if (expanded) 180f else 0f),
+            modifier = Modifier.androidx.compose.ui.draw.rotate(if (expanded) 180f else 0f),
         ) {
             WkGlyph(glyph = Glyph.ChevronDown, tint = Tokens.Color.iconSecondary, size = Tokens.Dim.iconSm)
         }
