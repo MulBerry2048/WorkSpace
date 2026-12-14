@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.workspace.timetable.ui.nav.PlanEditRoute
+import com.workspace.timetable.ui.nav.TodoEditRoute
 import com.workspace.timetable.ui.tokens.Tokens
 import java.time.LocalDate
 
@@ -332,7 +333,7 @@ fun ProjectDetailScreen(
                     if (isEmptyProject) {
                         ProjectEmptyCard(
                             onCreateTodo = {
-                                onNavigate(TodoEditPlaceholder(projectId))
+                                onNavigate(TodoEditRoute(mode = "create", ownerProjectId = projectId))
                             },
                             onAddExisting = { openAddSheet() },
                         )
@@ -468,7 +469,7 @@ fun ProjectDetailScreen(
                         enabled = true,
                         onClick = {
                             plusSheetOpen = false
-                            onNavigate(TodoEditPlaceholder(projectId))
+                            onNavigate(TodoEditRoute(mode = "create", ownerProjectId = projectId))
                         },
                     )
                     PlanSheetRow(
@@ -1124,23 +1125,7 @@ private fun CandidateRow(candidate: CandidateModel, selected: Boolean, onClick: 
     }
 }
 
-// ────────────────────────────────────────────────────────────── 接线占位
-
-/**
- * 待办编辑页的接线占位。
- *
- * `TodoEditRoute` 的 `ownerProjectId` 是**要消费**的参数（02 §3 第 11d 行 /
- * 23 §5.5「新建待办带本工程 id」），但真实路由对象需要 `ui/nav/Routes.kt` 的
- * `TodoEditRoute` 已就位且其字段名确定。本页先用这个可读的占位类型承载
- * 「新建待办 + 挂本工程」的语义，接线时替换为：
- *
- * ```kotlin
- * onNavigate(TodoEditRoute(mode = "create", ownerProjectId = projectId))
- * ```
- *
- * 归入回报的「接线待确认清单」，不属 ui/common 缺口。
- */
-internal data class TodoEditPlaceholder(val ownerProjectId: Long)
+// ────────────────────────────────────────────────────────────── 页面内常量
 
 /** 本页唯一的弹层目标（23 §3.2 截止日浮层）。 */
 private enum class PickerTarget { DEADLINE }
