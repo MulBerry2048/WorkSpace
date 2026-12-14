@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  通知小图标（50 §4.4）：单色时钟、填充纯白、24×24。
+  状态栏小图标只会取 alpha 通道并强制染色，因此这里只能有白色 + 透明两种取值，
+  不能带颜色、不能带渐变，否则在深色状态栏上会变成一个看不见的方块。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFF">
+    <!-- 表盘外环 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8z" />
+    <!-- 指针：时针与分针合成一条折线（12 点方向到中心，中心到 4 点方向） -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12.5,7h-1.5v6.15l4.14,2.49 0.76,-1.29 -3.4,-2.02z" />
+</vector>

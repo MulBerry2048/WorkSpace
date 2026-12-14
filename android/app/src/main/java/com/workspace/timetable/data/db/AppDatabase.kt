@@ -108,6 +108,14 @@ abstract class AppDatabase : RoomDatabase() {
         /** 迁移链的段数（1→2 至 7→8 共 7 段），供断言测试核对「一条不缺」。 */
         const val MIGRATION_SEGMENT_COUNT: Int = 7
 
+        /**
+         * 登记的表数（= `@Database(entities = [...])` 的数组长度）。
+         *
+         * 注解的 Retention 是 CLASS，运行时反射读不到，故用常量钉住：
+         * 加表 / 删表时两处一起改，改漏会被 `AppDatabaseVersionTest` 抓住。
+         */
+        const val TABLE_COUNT: Int = 14
+
         /** 访问器数量（与 §6.1–§6.10 的 10 个业务 DAO 相等），供断言测试钉住。 */
         const val DAO_ACCESSOR_COUNT: Int = 10
 

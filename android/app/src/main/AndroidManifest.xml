@@ -25,6 +25,24 @@
         android:theme="@style/Theme.WorkSpace"
         tools:targetApi="31">
 
+        <!--
+            WorkManager 的默认初始化器必须移除。
+            App 实现了 Configuration.Provider 用 HiltWorkerFactory 建 WorkManager；
+            若默认初始化器先跑，它会用「无自定义工厂」的配置把 WorkManager 建好，
+            Configuration.Provider 就再也不被调用，@HiltWorker 的 Worker 会因无法构造而失败，
+            表现为维护任务（提醒补排 / 软删清理 / 自动备份）静默停摆。
+        -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

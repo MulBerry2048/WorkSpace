@@ -1,27 +1,55 @@
 package com.workspace.timetable
 
 import android.app.Application
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
 import com.workspace.timetable.core.AppInfo
 import com.workspace.timetable.core.log.AppLogger
 import com.workspace.timetable.core.log.installCrashHandler
 import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
 
 /**
  * 应用入口。
  *
- * 只做三件事，不含任何业务逻辑：
+ * 只做四件事，不含任何业务逻辑：
  * 1. **挂全局未捕获异常兜底**：崩溃栈落本机文件供「导出日志」带走，
  *    然后把异常交回默认处理器（**不吞崩溃**，吞掉会让进程停在未定义状态）；
  * 2. **写一条启动日志**：带完整版本串与库版本，供排查「用户报的版本与真实库对不上」这类问题；
- * 3. Hilt 组件挂载（`@HiltAndroidApp`）。
+ * 3. **提供 WorkManager 的 [Configuration]**：DailyMaintenanceWorker 用 `@HiltWorker` +
+ *    `@AssistedInject`，必须由 [HiltWorkerFactory] 实例化，否则 Worker 永远拿不到依赖
+ *    （届时它会在运行时静默失败，提醒补排与软删清理一起停摆）；
+ * 4. Hilt 组件挂载（`@HiltAndroidApp`）。
  *
  * 业务规则归 domain 层、数据访问归 data 层、界面归 ui 层，这里一概不碰。
  *
- * 提醒全量重排与每日维护排期属于 system 层职责，由 `system/**` 的调度器在
- * 界面就绪后触发，不在 Application.onCreate 里做同步重活（会拖慢冷启动首帧）。
+ * 维护任务的排期时机由界面就绪后触发（见 `system` 包的排期器），
+ * 不在 `onCreate` 里做同步重活——那会拖慢冷启动首帧。
  */
 @HiltAndroidApp
-class App : Application() {
+class App : Application(), Configuration.Provider {
+
+    /**
+     * Hilt 提供的 Worker 工厂。
+     *
+     * 用 `@Inject` 字段注入而不是构造器参数：Application 实例由系统创建，
+     * 构造器注入不可用，Hilt 会在 `super.onCreate()` 之后完成字段注入。
+     */
+    @Inject
+    lateinit var workerFactory: HiltWorkerFactory
+
+    /**
+     * WorkManager 配置。
+     *
+     * 关键点：Manifest 里必须把 `androidx.startup` 的 `WorkManagerInitializer`
+     * 用 `tools:node="remove"` 去掉，否则默认初始化器会先用「无工厂」的配置建好
+     * WorkManager，本方法就再也不会被调用，`@HiltWorker` 的 Worker 会因无法构造而失败。
+     */
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setWorkerFactory(workerFactory)
+            .setMinimumLoggingLevel(android.util.Log.INFO)
+            .build()
 
     override fun onCreate() {
         super.onCreate()

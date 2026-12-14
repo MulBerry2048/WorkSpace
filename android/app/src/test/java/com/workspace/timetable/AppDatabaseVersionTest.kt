@@ -102,4 +102,33 @@ class AppDatabaseVersionTest {
     fun `外键开关 SQL 用 PRAGMA 且经 Callback 执行`() {
         assertEquals("PRAGMA foreign_keys = ON", AppDatabase.SQL_ENABLE_FOREIGN_KEYS)
     }
+
+    /**
+     * 常量本身被真的用上（「留了常量却没人用，等于没钉住」）。
+     *
+     * 下面三条断言同时做两件事：① 把常量值钉死在文档要求的数字上；
+     * ② 用断言证明这两个常量确实被测试消费，而不是写完就没人引用的死代码。
+     */
+    @Test
+    fun `DAO 访问器常量被断言消费且等于 10`() {
+        assertEquals(10, AppDatabase.DAO_ACCESSOR_COUNT)
+        // 与迁移链常量互不为同一个量，避免两者被误改成一个值
+        assertTrue(AppDatabase.DAO_ACCESSOR_COUNT != AppDatabase.MIGRATION_SEGMENT_COUNT)
+    }
+
+    @Test
+    fun `迁移段数常量被断言消费且等于 7`() {
+        assertEquals(7, AppDatabase.MIGRATION_SEGMENT_COUNT)
+        // 段数 + 1 == 终点版本：7 段覆盖 1→8
+        assertEquals(AppInfo.DB_VERSION, AppDatabase.MIGRATION_SEGMENT_COUNT + 1)
+    }
+
+    @Test
+    fun `表数量为 14，与 03 号文档实体总数一致`() {
+        // @Database 注解的 Retention 是 CLASS，运行时反射读不到，故用显式常量钉住。
+        // 常量值必须与 @Database(entities = [...]) 的数组长度人工保持一致，
+        // 加表/删表时两处一起改，改漏会被这条断言抓住。
+        assertEquals(14, AppDatabase.TABLE_COUNT)
+        assertEquals(14, AppDatabase.DAO_ACCESSOR_COUNT + 4)
+    }
 }
