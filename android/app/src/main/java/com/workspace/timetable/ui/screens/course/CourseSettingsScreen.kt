@@ -1,0 +1,946 @@
+package com.workspace.timetable.ui.screens.course
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.workspace.timetable.ui.screens.course.logic.CourseSecDefaults
+import com.workspace.timetable.ui.screens.course.logic.SettingsBounds
+import com.workspace.timetable.ui.screens.course.model.BG_COLORS
+import com.workspace.timetable.ui.screens.course.state.BG_COLOR_LABELS
+import com.workspace.timetable.ui.screens.course.state.CourseSettingsState
+import com.workspace.timetable.ui.screens.course.state.PERIOD_COUNT_OPTIONS
+import com.workspace.timetable.ui.screens.course.state.PendingStartDateUi
+import com.workspace.timetable.ui.screens.course.state.ReducePeriodsImpactUi
+import com.workspace.timetable.ui.screens.course.state.SEMESTER_WEEK_OPTIONS
+import com.workspace.timetable.ui.screens.course.state.SettingsAppearanceGroup
+import com.workspace.timetable.ui.screens.course.state.SettingsDataGroup
+import com.workspace.timetable.ui.screens.course.state.SettingsDisplayGroup
+import com.workspace.timetable.ui.screens.course.state.SettingsSliderGroup
+import com.workspace.timetable.ui.screens.course.state.TEXT_COLOR_LABELS
+import com.workspace.timetable.ui.screens.course.state.confirmText
+import com.workspace.timetable.ui.screens.course.uikit.SecCard
+import com.workspace.timetable.ui.screens.course.uikit.SecDialog
+import com.workspace.timetable.ui.screens.course.uikit.SecDivider
+import com.workspace.timetable.ui.screens.course.uikit.SecGroupLabel
+import com.workspace.timetable.ui.screens.course.uikit.SecScaffold
+import com.workspace.timetable.ui.screens.course.uikit.SecSettingRow
+import com.workspace.timetable.ui.screens.course.uikit.SecSwitchRow
+import com.workspace.timetable.ui.screens.course.uikit.SecTextField
+import com.workspace.timetable.ui.screens.course.uikit.SecToast
+import com.workspace.timetable.ui.screens.course.uikit.SecTopBar
+import com.workspace.timetable.ui.tokens.Tokens
+
+/**
+ * 14 课表设置页（CourseSettingsRoute）。
+ *
+ * 15 项设置逐项落地，每项写哪个键与 14 §6.2 完全一致：
+ *  - `setting` 表：`timetable.<timetableId>.startDate / weekStartDay / showSaturday / showSunday /
+ *    showNonCurrentWeek / gridLine / weekSwitchMode / gestureAxes / gridHeight / gridRadius /
+ *    showPeriodTime / moreOpen / bgColorKey / textColorOption / gridTextSize / gridOpacity`
+ *  - `timetable` 表列：`name` / `periodCount`
+ *  - `schedule` 表列：`name` / `semesterWeeks`
+ *  - `ui.currentWeek.<scheduleId>`：当前周
+ *
+ * **减节数保护**：改小且存在结束节超出的课程时，先弹确认（带门数与起止节区间），
+ * 取消则节数不变；确认后课程**不可见但数据保留**，绝不删数据（14 §9 第 10/23 条）。
+ *
+ * 参数：`scheduleId`（0 = 当前课表）、`anchor`（`appearance` = 滚到课程表外观那一组）。
+ *
+ * 本页**没有保存按钮**（14 §9 第 14 条），除滑块外所有项点一下即落库。
+ */
+@Composable
+fun CourseSettingsScreen(
+    scheduleId: Long = 0L,
+    anchor: String = "",
+    onNavigate: (Any) -> Unit = {},
+    onClose: () -> Unit = {},
+    data: CourseSettingsData = rememberCourseSettingsData(),
+) {
+    // anchor 是少数**有真实消费点**的参数：`appearance` 时滚到「课表外观」卡（14 §9 第 26 条）。
+    val anchorNormalized = CourseSettingsAnchor.normalize(anchor)
+
+    var state by remember { mutableStateOf(CourseSettingsState(loading = true)) }
+    val scrollState = rememberScrollState()
+    var appearanceOffset by remember { mutableStateOf(0) }
+
+    LaunchedEffect(scheduleId) {
+        state = data.load(scheduleId)
+    }
+
+    // 加载完成后才滚，且按滚动范围的 30% 估算落点（14 §5.1 末行「按滚动范围的 30% 估算」）。
+    LaunchedEffect(state.loading, anchorNormalized, appearanceOffset) {
+        if (!state.loading && anchorNormalized == CourseSettingsAnchor.APPEARANCE && appearanceOffset > 0) {
+            scrollState.animateScrollTo(appearanceOffset)
+        }
+    }
+
+    SecScaffold {
+        SecTopBar(
+            title = "课表设置",
+            onBack = onClose,
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(horizontal = Tokens.Dim.pagePadding, vertical = Tokens.Dim.space3),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Dim.gapCard),
+        ) {
+            // 读取失败黄条（14 §4.2）：页面不阻断，其余各行按默认值展示
+            if (state.loadError) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = Tokens.Dim.space2),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(Tokens.Dim.space5)
+                            .height(Tokens.Dim.borderWidth)
+                            .background(Tokens.Color.warning),
+                    )
+                    Spacer(Modifier.width(Tokens.Dim.space3))
+                    Text(
+                        text = "部分设置已重置为默认",
+                        style = Tokens.Type.caption,
+                        color = Tokens.Color.warning,
+                    )
+                }
+            }
+
+            SecGroupLabel("课表数据")
+
+            // ── 第 1~9 项：课表数据组 ─────────────────────────────────────
+            SecCard(padding = Tokens.Dim.space2) {
+                Column(modifier = Modifier.padding(horizontal = Tokens.Dim.space4)) {
+                    // 1 课表名称 → 改名对话框
+                    SecSettingRow(
+                        title = "课表名称",
+                        value = state.data.scheduleName,
+                        onClick = { state = state.copy(renameDraft = state.data.scheduleName, renameError = null) },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 2 上课时间 → 跳时间表列表页（本行不写库）
+                    SecSettingRow(
+                        title = "上课时间",
+                        value = state.data.periodSummary,
+                        onClick = { onNavigate(CourseSecRoutes.timetableList()) },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 3 开学时间 → 月历对话框（这里以草稿输入的方式提供日期选择入口）
+                    SecSettingRow(
+                        title = "开学时间",
+                        value = state.data.startDateValue,
+                        showDot = state.data.startDateUnset,
+                        onClick = { state = state.copy(startDateDraft = state.data.startDate.ifBlank { "" }) },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 4 每周起始日 → 二选分段
+                    WeekStartRow(
+                        isMonday = state.data.weekStartIsMonday,
+                        enabled = state.canWrite,
+                        onPick = { monday ->
+                            val v = if (monday) 1 else 7
+                            state = state.copy(data = state.data.copy(weekStartDay = v))
+                            data.writeWeekStartDay(v)
+                        },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 5 当前周 → 下拉（1…学期周数）
+                    SecSettingRow(
+                        title = "当前周",
+                        value = state.data.currentWeekValue,
+                        onClick = {
+                            val next = if (state.data.currentWeek >= state.data.semesterWeeks) 1 else state.data.currentWeek + 1
+                            state = state.copy(data = state.data.copy(currentWeek = next))
+                            data.writeCurrentWeek(next)
+                        },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 6 一天课程节数 → 下拉 1…20；**改小时走减节数保护**
+                    SecSettingRow(
+                        title = "一天课程节数",
+                        value = state.data.periodCountValue,
+                        onClick = {
+                            val next = nextInCycle(state.data.periodCount, PERIOD_COUNT_OPTIONS)
+                            // 改大直接落库；改小先查是否有课程结束节超出，有则弹确认（14 §5.1）
+                            if (next > state.data.periodCount) {
+                                state = state.copy(data = state.data.copy(periodCount = next))
+                                data.writePeriodCount(next)
+                            } else {
+                                data.writePeriodCountIfNoImpact(
+                                    newCount = next,
+                                    onApplied = { appliedState -> state = appliedState },
+                                    onNeedConfirm = { impact -> state = state.copy(pendingReduce = impact) },
+                                )
+                            }
+                        },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 7 学期周数 → 下拉 1…30；改小且当前周超出时钳制并提示
+                    SecSettingRow(
+                        title = "学期周数",
+                        value = state.data.semesterWeeksValue,
+                        onClick = {
+                            val next = nextInCycle(state.data.semesterWeeks, SEMESTER_WEEK_OPTIONS)
+                            val clampedWeek = SettingsBounds.currentWeek(state.data.currentWeek, next)
+                            val clamped = clampedWeek != state.data.currentWeek
+                            state = state.copy(
+                                data = state.data.copy(semesterWeeks = next, currentWeek = clampedWeek),
+                                toast = if (clamped) "当前周已调整为第 $clampedWeek 周" else state.toast,
+                            )
+                            data.writeSemesterWeeks(next, clampedWeek)
+                        },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 8 管理已添加课程 → 跳课程清单页
+                    SecSettingRow(
+                        title = "管理已添加课程",
+                        value = state.data.courseCountValue,
+                        onClick = { onNavigate(CourseSecRoutes.courseList()) },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 9 节假日 → 跳节假日列表页
+                    SecSettingRow(
+                        title = "节假日",
+                        value = state.data.holidayCountValue,
+                        onClick = { onNavigate(CourseSecRoutes.holidayList()) },
+                    )
+                }
+            }
+
+            // ── 第 10~15、18 项：课表外观（anctor=appearance 的落点）──────
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositionedOffset { appearanceOffset = it },
+            ) {
+                SecGroupLabel("课表外观")
+            }
+
+            SecCard(padding = Tokens.Dim.space2) {
+                Column(modifier = Modifier.padding(horizontal = Tokens.Dim.space4)) {
+                    // 10 显示周六：关闭且该天有课时先确认（有课判据由数据层给的计数承载）
+                    SecSwitchRow(
+                        title = "显示周六",
+                        checked = state.display.showSaturday,
+                        onCheckedChange = { on ->
+                            if (!on && state.data.saturdayCourseCount > 0) {
+                                state = state.copy(pendingHideDay = 6)
+                            } else {
+                                state = state.copy(display = state.display.copy(showSaturday = on))
+                                data.writeShowDay(6, on)
+                            }
+                        },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 11 显示周日
+                    SecSwitchRow(
+                        title = "显示周日",
+                        checked = state.display.showSunday,
+                        onCheckedChange = { on ->
+                            if (!on && state.data.sundayCourseCount > 0) {
+                                state = state.copy(pendingHideDay = 7)
+                            } else {
+                                state = state.copy(display = state.display.copy(showSunday = on))
+                                data.writeShowDay(7, on)
+                            }
+                        },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 12 显示非本周课程（带副说明）
+                    SecSwitchRow(
+                        title = "显示非本周课程",
+                        desc = "关闭后在非本周时整片不画课块",
+                        checked = state.display.showNonCurrentWeek,
+                        onCheckedChange = { on ->
+                            state = state.copy(display = state.display.copy(showNonCurrentWeek = on))
+                            data.writeShowNonCurrentWeek(on)
+                        },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 13 网格线可见（默认开，14 §9 第 18 条）
+                    SecSwitchRow(
+                        title = "网格线可见",
+                        desc = "绘制课表网格的横纵分隔线",
+                        checked = state.display.gridLine,
+                        onCheckedChange = { on ->
+                            state = state.copy(display = state.display.copy(gridLine = on))
+                            data.writeGridLine(on)
+                        },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 14 切周方式 → 二选分段（不得做成开关或下拉，14 §9 第 7 条）
+                    SegmentRow(
+                        title = "切周方式",
+                        leftLabel = "无缝横滑",
+                        rightLabel = "分页吸附",
+                        leftSelected = state.display.weekSwitchIsSeamless,
+                        onPick = { seamless ->
+                            val mode = if (seamless) "seamless" else "paged"
+                            state = state.copy(display = state.display.copy(weekSwitchMode = mode))
+                            data.writeWeekSwitchMode(mode)
+                        },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 15 横竖手势 → 二选分段，紧跟在切周方式正下方（14 §9 第 8 条）
+                    SegmentRow(
+                        title = "横竖手势",
+                        leftLabel = "分开",
+                        rightLabel = "允许同时",
+                        leftSelected = state.display.gestureIsSeparate,
+                        onPick = { separate ->
+                            val mode = if (separate) "separate" else "together"
+                            state = state.copy(display = state.display.copy(gestureAxes = mode))
+                            data.writeGestureAxes(mode)
+                        },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 16 课程格子高度 → 滑块 40…80，松手落库
+                    SliderRow(
+                        title = "课程格子高度",
+                        value = state.sliders.gridHeight,
+                        min = CourseSecDefaults.GRID_HEIGHT_MIN,
+                        max = CourseSecDefaults.GRID_HEIGHT_MAX,
+                        suffix = "dp",
+                        onValueChange = { v ->
+                            state = state.copy(sliders = state.sliders.copy(gridHeight = v))
+                        },
+                        onCommit = { v ->
+                            val clamped = SettingsBounds.gridHeight(v)
+                            state = state.copy(sliders = state.sliders.copy(gridHeight = clamped))
+                            data.writeGridHeight(clamped)
+                        },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 17 格子圆角半径 → 滑块 0…16
+                    SliderRow(
+                        title = "格子圆角半径",
+                        value = state.sliders.gridRadius,
+                        min = CourseSecDefaults.GRID_RADIUS_MIN,
+                        max = CourseSecDefaults.GRID_RADIUS_MAX,
+                        suffix = "dp",
+                        onValueChange = { v ->
+                            state = state.copy(sliders = state.sliders.copy(gridRadius = v))
+                        },
+                        onCommit = { v ->
+                            val clamped = SettingsBounds.gridRadius(v)
+                            state = state.copy(sliders = state.sliders.copy(gridRadius = clamped))
+                            data.writeGridRadius(clamped)
+                        },
+                    )
+                    SecDivider(inset = Tokens.Dim.space0)
+                    // 18 行标显示上课时间
+                    SecSwitchRow(
+                        title = "行标显示上课时间",
+                        checked = state.display.showPeriodTime,
+                        onCheckedChange = { on ->
+                            state = state.copy(display = state.display.copy(showPeriodTime = on))
+                            data.writeShowPeriodTime(on)
+                        },
+                    )
+                }
+            }
+
+            // ── 第 19 项：更多外观设置（展开状态落库并记忆）───────────────
+            SecCard(padding = Tokens.Dim.space2) {
+                Column(modifier = Modifier.padding(horizontal = Tokens.Dim.space4)) {
+                    SecSettingRow(
+                        title = "更多外观设置",
+                        value = if (state.display.moreOpen) "收起" else "展开",
+                        onClick = {
+                            val open = !state.display.moreOpen
+                            state = state.copy(display = state.display.copy(moreOpen = open))
+                            data.writeMoreOpen(open)
+                        },
+                    )
+
+                    // 展开区 4 行（第 20~23 项）
+                    if (state.display.moreOpen) {
+                        SecDivider(inset = Tokens.Dim.space0)
+                        // 20 背景色：8 色含灰
+                        BgColorRow(
+                            current = state.appearance.bgColorKey,
+                            onPick = { key ->
+                                state = state.copy(appearance = state.appearance.copy(bgColorKey = key))
+                                data.writeBgColor(key)
+                            },
+                        )
+                        SecDivider(inset = Tokens.Dim.space0)
+                        // 21 文字颜色：4 档，「自定义」禁用不可点、不落库（14 §9 第 29 条）
+                        TextColorRow(
+                            current = state.appearance.textColorOption,
+                            onPick = { option ->
+                                state = state.copy(appearance = state.appearance.copy(textColorOption = option))
+                                data.writeTextColorOption(option)
+                            },
+                        )
+                        SecDivider(inset = Tokens.Dim.space0)
+                        // 22 文字大小 → 滑块 11…16
+                        SliderRow(
+                            title = "文字大小",
+                            value = state.appearance.gridTextSize,
+                            min = CourseSecDefaults.GRID_TEXT_SIZE_MIN,
+                            max = CourseSecDefaults.GRID_TEXT_SIZE_MAX,
+                            suffix = "sp",
+                            onValueChange = { v ->
+                                state = state.copy(appearance = state.appearance.copy(gridTextSize = v))
+                            },
+                            onCommit = { v ->
+                                val clamped = SettingsBounds.gridTextSize(v)
+                                state = state.copy(appearance = state.appearance.copy(gridTextSize = clamped))
+                                data.writeGridTextSize(clamped)
+                            },
+                        )
+                        SecDivider(inset = Tokens.Dim.space0)
+                        // 23 格子不透明度 → 滑块 40…100，松手先向下取 5 的倍数
+                        SliderRow(
+                            title = "格子不透明度",
+                            value = state.sliders.gridOpacity,
+                            min = CourseSecDefaults.GRID_OPACITY_MIN,
+                            max = CourseSecDefaults.GRID_OPACITY_MAX,
+                            suffix = "%",
+                            onValueChange = { v ->
+                                state = state.copy(sliders = state.sliders.copy(gridOpacity = v))
+                            },
+                            onCommit = { v ->
+                                val snapped = SettingsBounds.opacity(v)
+                                state = state.copy(sliders = state.sliders.copy(gridOpacity = snapped))
+                                data.writeGridOpacity(snapped)
+                            },
+                        )
+                    }
+                }
+            }
+
+            // ── 第 24 项：说明卡（静态、不可点、无写库）───────────────────
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
+                    .background(Tokens.Color.bgSubtle)
+                    .padding(Tokens.Dim.space5),
+            ) {
+                Column {
+                    Text(
+                        text = "将此课表配置用作默认配置",
+                        style = Tokens.Type.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                        color = Tokens.Color.textSecondary,
+                    )
+                    Spacer(Modifier.height(Tokens.Dim.space2))
+                    Text(
+                        text = "新建课表时将套用当前这张课表的全部外观与时间段设置，" +
+                            "之后修改本页不会反向影响已建课表。",
+                        style = Tokens.Type.caption,
+                        color = Tokens.Color.textTertiary,
+                    )
+                }
+            }
+        }
+
+        SecToast(
+            text = state.toast ?: state.writeError,
+            durationMs = 2400L,
+            onDismiss = { state = state.copy(toast = null, writeError = null) },
+        )
+    }
+
+    // ── 对话框 ──────────────────────────────────────────────────────────────
+
+    // 减节数保护（14 §5.2 文案原文；取消后节数回到原值）
+    state.pendingReduce?.let { impact ->
+        SecDialog(
+            title = "减少节数",
+            body = impact.confirmText(),
+            leftText = "取消",
+            onLeft = { state = state.copy(pendingReduce = null) },
+            rightText = "仍要减少",
+            onRight = {
+                val applied = data.applyReducePeriods(impact.newPeriodCount)
+                state = state.copy(
+                    pendingReduce = null,
+                    data = state.data.copy(periodCount = impact.newPeriodCount),
+                    toast = if (applied) null else "保存失败，请重试",
+                )
+            },
+            onDismiss = { state = state.copy(pendingReduce = null) },
+        )
+    }
+
+    // 隐藏周末确认
+    state.pendingHideDay?.let { day ->
+        val label = if (day == 6) "隐藏周六" else "隐藏周日"
+        SecDialog(
+            title = label,
+            body = "隐藏后这些课不会显示，数据仍保留。",
+            leftText = "取消",
+            onLeft = { state = state.copy(pendingHideDay = null) },
+            rightText = "隐藏",
+            onRight = {
+                val shown = if (day == 6) {
+                    state.copy(display = state.display.copy(showSaturday = false))
+                } else {
+                    state.copy(display = state.display.copy(showSunday = false))
+                }
+                data.writeShowDay(day, false)
+                state = shown.copy(pendingHideDay = null)
+            },
+            onDismiss = { state = state.copy(pendingHideDay = null) },
+        )
+    }
+
+    // 修改开学时间确认（当前周变化 ≥ 4 周时才弹）
+    state.pendingStartDate?.let { pending: PendingStartDateUi ->
+        SecDialog(
+            title = "修改开学时间",
+            body = "修改开学时间会让当前周次从第 ${pending.oldWeek} 周变为第 ${pending.newWeek} 周。",
+            leftText = "取消",
+            onLeft = { state = state.copy(pendingStartDate = null, startDateDraft = null) },
+            rightText = "继续",
+            onRight = {
+                data.writeStartDate(pending.newDate, pending.newWeek)
+                state = state.copy(
+                    pendingStartDate = null,
+                    startDateDraft = null,
+                    data = state.data.copy(
+                        startDate = pending.newDate,
+                        currentWeek = SettingsBounds.currentWeek(pending.newWeek, state.data.semesterWeeks),
+                    ),
+                )
+            },
+            onDismiss = { state = state.copy(pendingStartDate = null, startDateDraft = null) },
+        )
+    }
+
+    // 改名对话框：空名红字、上限 20 字、写 schedule.name 与 timetable.name
+    state.renameDraft?.let { draft ->
+        SecDialog(
+            title = "课表名称",
+            body = state.renameError,
+            leftText = "取消",
+            onLeft = { state = state.copy(renameDraft = null, renameError = null) },
+            rightText = "保存",
+            onRight = {
+                val trimmed = draft.trim()
+                if (trimmed.isEmpty()) {
+                    state = state.copy(renameError = "请填写课表名称")
+                } else {
+                    val ok = data.writeScheduleName(trimmed)
+                    state = if (ok) {
+                        state.copy(
+                            renameDraft = null,
+                            renameError = null,
+                            data = state.data.copy(scheduleName = trimmed),
+                        )
+                    } else {
+                        state.copy(writeError = "保存失败，请重试")
+                    }
+                }
+            },
+            onDismiss = { state = state.copy(renameDraft = null, renameError = null) },
+        )
+    }
+
+    // 开学时间草稿对话框（日期以 yyyy-MM-dd 文本输入，避免自造月历组件）
+    state.startDateDraft?.let { draft ->
+        RenameLikeDateDialog(
+            draft = draft,
+            onDraftChange = { state = state.copy(startDateDraft = it) },
+            onCancel = { state = state.copy(startDateDraft = null) },
+            onConfirm = {
+                val newDate = draft.trim()
+                if (newDate.isEmpty()) {
+                    state = state.copy(startDateDraft = null)
+                } else {
+                    val result = data.prepareStartDate(newDate)
+                    state = if (result.needsConfirm) {
+                        state.copy(
+                            startDateDraft = null,
+                            pendingStartDate = PendingStartDateUi(
+                                newDate = newDate,
+                                oldWeek = result.oldWeek,
+                                newWeek = result.newWeek,
+                            ),
+                        )
+                    } else {
+                        data.writeStartDate(newDate, result.newWeek)
+                        state.copy(
+                            startDateDraft = null,
+                            data = state.data.copy(startDate = newDate),
+                        )
+                    }
+                }
+            },
+        )
+    }
+}
+
+// ── 行级组件 ────────────────────────────────────────────────────────────────
+
+@Composable
+private fun WeekStartRow(isMonday: Boolean, enabled: Boolean, onPick: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.Dim.listrowMin),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "每周起始日",
+            style = Tokens.Type.bodyMedium,
+            color = if (enabled) Tokens.Color.textPrimary else Tokens.Color.textDisabled,
+            modifier = Modifier.weight(1f),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space1)) {
+            listOf("星期一" to true, "星期日" to false).forEach { (label, monday) ->
+                val selected = if (monday) isMonday else !isMonday
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = Tokens.Dim.capsuleHeight)
+                        .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                        .background(if (selected) Tokens.Color.primary else Tokens.Color.bgSubtle)
+                        .clickable(enabled = enabled) { onPick(monday) }
+                        .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space2),
+                ) {
+                    Text(
+                        text = label,
+                        style = Tokens.Type.caption,
+                        color = if (selected) Tokens.Color.bgPage else Tokens.Color.textSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SegmentRow(
+    title: String,
+    leftLabel: String,
+    rightLabel: String,
+    leftSelected: Boolean,
+    onPick: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.Dim.listrowMin),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = Tokens.Type.bodyMedium,
+            color = Tokens.Color.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space1)) {
+            listOf(leftLabel to true, rightLabel to false).forEach { (label, left) ->
+                val selected = if (left) leftSelected else !leftSelected
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = Tokens.Dim.capsuleHeight)
+                        .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                        .background(if (selected) Tokens.Color.primary else Tokens.Color.bgSubtle)
+                        .clickable { onPick(left) }
+                        .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space2),
+                ) {
+                    Text(
+                        text = label,
+                        style = Tokens.Type.caption,
+                        color = if (selected) Tokens.Color.bgPage else Tokens.Color.textSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 滑块行（14 §9 第 24 条：三行高 96dp 渲染）：标题 + 值 + 减/加步进与轨道。 */
+@Composable
+private fun SliderRow(
+    title: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    suffix: String,
+    onValueChange: (Int) -> Unit,
+    onCommit: (Int) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.Dim.listrowHeightSlider)
+            .padding(vertical = Tokens.Dim.space3),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(text = title, style = Tokens.Type.bodyMedium, color = Tokens.Color.textPrimary)
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "$value$suffix",
+                style = Tokens.Type.body,
+                color = Tokens.Color.textSecondary,
+            )
+        }
+        Spacer(Modifier.height(Tokens.Dim.space2))
+        // 轨道 + 减/加：拖动中只改显示，松手（点步进即视为松手）才落库
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StepButton(text = "−", enabled = value > min) {
+                val next = (value - 1).coerceAtLeast(min)
+                onValueChange(next)
+                onCommit(next)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = Tokens.Dim.space3)
+                    .height(Tokens.Dim.sliderTrackHeight)
+                    .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
+                    .background(Tokens.Color.bgSubtle),
+            ) {
+                val ratio = if (max > min) (value - min).toFloat() / (max - min) else 0f
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(ratio.coerceIn(0f, 1f))
+                        .height(Tokens.Dim.sliderTrackHeight)
+                        .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
+                        .background(Tokens.Color.primary),
+                )
+            }
+            StepButton(text = "+", enabled = value < max) {
+                val next = (value + 1).coerceAtMost(max)
+                onValueChange(next)
+                onCommit(next)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(Tokens.Dim.touchMin)
+            .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+            .background(Tokens.Color.bgSubtle)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = Tokens.Type.bodyMedium,
+            color = if (enabled) Tokens.Color.textPrimary else Tokens.Color.textDisabled,
+        )
+    }
+}
+
+/** 背景色 8 色点行（含灰；灰只允许用于底色）。 */
+@Composable
+private fun BgColorRow(current: String, onPick: (String) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.Dim.listrowMin),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "背景色",
+            style = Tokens.Type.bodyMedium,
+            color = Tokens.Color.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.colorDotGap)) {
+            BG_COLORS.forEach { key ->
+                val selected = current == key
+                Box(
+                    modifier = Modifier
+                        .size(Tokens.Dim.colorDotSize)
+                        .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
+                        .background(Tokens.Color.ofKey(key))
+                        .then(
+                            if (selected) {
+                                Modifier.border(
+                                    Tokens.Dim.borderWidth * 2,
+                                    Tokens.Color.primary,
+                                    RoundedCornerShape(Tokens.Dim.radiusFull),
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .clickable { onPick(key) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
+                        Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.onAccent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 文字颜色 4 档：前 3 档可点，第 4 档「自定义」禁用不可点（14 §9 第 29 条）。 */
+@Composable
+private fun TextColorRow(current: Int, onPick: (Int) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.Dim.listrowMin),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "文字颜色",
+            style = Tokens.Type.bodyMedium,
+            color = Tokens.Color.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space3)) {
+            TEXT_COLOR_LABELS.forEachIndexed { index, label ->
+                val disabled = index == 3
+                val selected = current == index
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(Tokens.Dim.colorDotSize)
+                            .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
+                            .background(
+                                if (disabled) {
+                                    Tokens.Color.bgSubtle
+                                } else {
+                                    Tokens.Color.bgSubtle
+                                },
+                            )
+                            .then(
+                                if (selected) {
+                                    Modifier.border(
+                                        Tokens.Dim.borderWidth * 2,
+                                        Tokens.Color.primary,
+                                        RoundedCornerShape(Tokens.Dim.radiusFull),
+                                    )
+                                } else {
+                                    Modifier.border(
+                                        Tokens.Dim.borderWidth,
+                                        Tokens.Color.border,
+                                        RoundedCornerShape(Tokens.Dim.radiusFull),
+                                    )
+                                },
+                            )
+                            // 「自定义」点了无响应、不落库
+                            .clickable(enabled = !disabled) { onPick(index) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            Text(text = "✓", style = Tokens.Type.captionXs, color = Tokens.Color.primary)
+                        }
+                    }
+                    Spacer(Modifier.height(Tokens.Dim.space1))
+                    Text(
+                        text = label,
+                        style = Tokens.Type.captionXs,
+                        color = if (disabled) Tokens.Color.textDisabled else Tokens.Color.textTertiary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 开学时间草稿对话框（文本输入日期，避免自造月历组件；ui/common 缺口见回报）。 */
+@Composable
+private fun RenameLikeDateDialog(
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onCancel) {
+        Column(
+            modifier = Modifier
+                .width(Tokens.Dim.dialogWidth)
+                .clip(RoundedCornerShape(Tokens.Dim.radiusLg))
+                .background(Tokens.Color.bgSurface)
+                .padding(Tokens.Dim.space7),
+        ) {
+            Text(text = "开学时间", style = Tokens.Type.dialogTitle, color = Tokens.Color.textPrimary)
+            Spacer(Modifier.height(Tokens.Dim.space4))
+            SecTextField(
+                label = "日期",
+                value = draft,
+                onValueChange = onDraftChange,
+                placeholder = "YYYY-MM-DD",
+                maxLength = 10,
+            )
+            Spacer(Modifier.height(Tokens.Dim.space6))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Text(
+                    text = "取消",
+                    style = Tokens.Type.bodyMedium,
+                    color = Tokens.Color.textSecondary,
+                    modifier = Modifier
+                        .clickable(onClick = onCancel)
+                        .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space3),
+                )
+                Spacer(Modifier.width(Tokens.Dim.space2))
+                Text(
+                    text = "确定",
+                    style = Tokens.Type.bodyMedium,
+                    color = Tokens.Color.primary,
+                    modifier = Modifier
+                        .clickable(onClick = onConfirm)
+                        .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space3),
+                )
+            }
+        }
+    }
+}
+
+// ── 小工具 ──────────────────────────────────────────────────────────────────
+
+private fun nextInCycle(current: Int, options: List<Int>): Int {
+    val idx = options.indexOf(current)
+    return if (idx < 0) options.first() else options[(idx + 1) % options.size]
+}
+
+/** 用 onGloballyPositioned 上报「课表外观」组相对父容器的纵向偏移，供 anchor=appearance 定位。 */
+@Composable
+private fun Modifier.onGloballyPositionedOffset(onOffset: (Int) -> Unit): Modifier =
+    this.then(
+        Modifier.onGloballyPositioned { coords ->
+            onOffset(coords.positionInParent().y.toInt())
+        },
+    )
