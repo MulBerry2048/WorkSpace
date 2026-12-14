@@ -38,6 +38,9 @@ object CourseDetailLogic {
     const val TEXT_DISCARD_CONFIRM: String = "放弃"
     const val TEXT_DISCARD_CANCEL: String = "继续编辑"
 
+    /** 「放弃修改」对话框的取消按钮文字（12 语义：回到浮层继续编辑）。 */
+    const val TEXT_DISCARD_CANCEL_EDIT: String = "继续编辑"
+
     /** 「当前周读不到」的阻断提示（12 §7 要求的保护，文案为本任务新增）。 */
     const val TEXT_WEEK_UNKNOWN_BLOCK: String = "读不到当前周，已取消操作"
 

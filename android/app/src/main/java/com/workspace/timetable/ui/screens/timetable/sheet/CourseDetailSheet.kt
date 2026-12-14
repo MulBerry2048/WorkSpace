@@ -50,6 +50,7 @@ internal fun CourseDetailSheet(
     block: CourseBlock,
     scope: CourseDetailLogic.Scope,
     semesterWeeks: Int,
+    periodSchedule: List<com.workspace.timetable.ui.screens.timetable.logic.PeriodTime>,
     noteValue: String,
     noteDirty: Boolean,
     maxHeight: Dp,
@@ -147,7 +148,7 @@ internal fun CourseDetailSheet(
                 value = CourseDetailLogic.periodText(
                     startPeriod = block.startPeriod,
                     endPeriod = block.endPeriod,
-                    table = emptyList(),
+                    table = periodSchedule,
                 ),
             )
             // 教室行：缺失或全空白时**整行不渲染**（12 §2.3 第 5 行）

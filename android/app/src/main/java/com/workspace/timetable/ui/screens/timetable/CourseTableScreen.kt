@@ -15,18 +15,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.workspace.timetable.ui.common.EmptyState
+import com.workspace.timetable.ui.common.ErrorState
 import com.workspace.timetable.ui.common.Glyph
 import com.workspace.timetable.ui.common.TopBarAction
 import com.workspace.timetable.ui.common.WorkspaceHomeTopBar
 import com.workspace.timetable.ui.screens.timetable.model.CourseBlock
 import com.workspace.timetable.ui.screens.timetable.model.PageUiState
 import com.workspace.timetable.ui.screens.timetable.render.OverflowBanner
-import com.workspace.timetable.ui.screens.timetable.render.TimetableEmptyCard
-import com.workspace.timetable.ui.screens.timetable.render.TimetableErrorCard
 import com.workspace.timetable.ui.screens.timetable.sheet.CourseDetailSheet
 import com.workspace.timetable.ui.screens.timetable.sheet.DeleteConfirmDialog
 import com.workspace.timetable.ui.screens.timetable.sheet.DiscardNoteDialog
-import com.workspace.timetable.ui.screens.timetable.sheet.dialogWidthFor
+import com.workspace.timetable.ui.screens.timetable.state.BindCourseTableData
 import com.workspace.timetable.ui.screens.timetable.state.rememberCourseTableState
 import com.workspace.timetable.ui.tokens.Tokens
 import com.workspace.timetable.ui.tokens.runtimeDims
@@ -56,8 +56,14 @@ fun CourseTableScreen(
     val state = rememberCourseTableState()
     val dims = runtimeDims
 
+    // ── 数据装载（10 §4 / 12 §5）──────────────────────────────────────
+    // `BindCourseTableData` 内部用 LaunchedEffect 按 `syncBaseWeek` 取数并调
+    // `state.applyLoaded(...)`；这是页面上**唯一**的数据入口。
+    BindCourseTableData(state = state)
+
     // ── 一次性路由参数消费（10 §8.1 / 12 §5）───────────────────────────
-    // 两个参数都是「一次性」：读一次就清，否则从返回栈复用目的地会重放。
+    // `weekNumber` > 0 跳到该周；`courseId` > 0 定位并高亮。
+    // 两个都是一次性参数：读一次就清，否则复用目的地会重放上次的高亮。
     LaunchedEffect(courseId, weekNumber) {
         if (weekNumber > 0) state.jumpToWeek(weekNumber)
         if (courseId > 0L) state.highlightCourse(courseId)
@@ -66,6 +72,13 @@ fun CourseTableScreen(
     // 底栏再点当前页签 → 滚回顶部（不改周次、不改日期）
     LaunchedEffect(resetSignal) {
         if (resetSignal > 0) state.scrollToTop()
+    }
+    // 当前时间红线每分钟重定位（10 §2.8 第 9 层）；不触发数据重载
+    LaunchedEffect(Unit) {
+        while (true) {
+            state.refreshNow()
+            kotlinx.coroutines.delay(60_000L)
+        }
     }
 
     // 返回键分流：浮层 → 删除确认 → 放弃修改确认，逐个先关（12 §3.3）。
@@ -104,16 +117,24 @@ fun CourseTableScreen(
 
                 // 读取失败：网格区换错误卡，且**必须给重试与降级路径**
                 is PageUiState.Failed -> {
-                    TimetableErrorCard(
+                    ErrorState(
+                        title = TimetableTexts.ERROR_TITLE,
+                        message = TimetableTexts.ERROR_BODY,
+                        // 两条出路：重试 + 从备份恢复（10 §4：不许只显示一句报错）
+                        retryLabel = TimetableTexts.ERROR_RETRY,
                         onRetry = { state.retry() },
-                        onRestoreFromBackup = { onNavigate(state.routeForDataManage()) },
+                        degradedLabel = TimetableTexts.ERROR_RESTORE,
+                        onDegraded = { onNavigate(state.routeForDataManage()) },
                     )
                 }
 
                 // 空课表：主表头、星期表头、网格、节次轴**全部不渲染**（10 §4）
                 is PageUiState.Empty -> {
-                    TimetableEmptyCard(
-                        onAddCourse = { onNavigate(state.routeForNewCourse()) },
+                    EmptyState(
+                        title = TimetableTexts.EMPTY_TITLE,
+                        reason = TimetableTexts.EMPTY_BODY,
+                        actionLabel = TimetableTexts.EMPTY_ACTION,
+                        onAction = { onNavigate(state.routeForNewCourse()) },
                     )
                 }
 
@@ -138,6 +159,7 @@ fun CourseTableScreen(
                 block = detailBlock,
                 scope = state.detailScope,
                 semesterWeeks = state.semesterWeeks,
+                periodSchedule = state.periodSchedule,
                 noteValue = state.detailNoteCurrent,
                 noteDirty = state.detailNoteDirty,
                 maxHeight = dims.sheetMaxHeight,
@@ -162,7 +184,6 @@ fun CourseTableScreen(
             DeleteConfirmDialog(
                 courseName = pending.courseName,
                 scope = pending.scope,
-                dialogWidth = dialogWidthFor(state.screenWidthDp),
                 onConfirm = { state.confirmDelete { } },
                 onCancel = { state.cancelDelete() },
             )
@@ -171,7 +192,6 @@ fun CourseTableScreen(
         // 放弃修改确认（★ 00 §8 必须补齐②）
         if (state.showDiscardConfirm) {
             DiscardNoteDialog(
-                dialogWidth = dialogWidthFor(state.screenWidthDp),
                 onConfirm = { state.confirmDiscardNote() },
                 onCancel = { state.cancelDiscardNote() },
             )
@@ -196,25 +216,25 @@ private fun CourseTableTopBar(
     val actions = listOf(
         TopBarAction.Icon(
             icon = Glyph.Settings,
-            contentDescription = TEXT_ACTION_SETTINGS,
+            contentDescription = TimetableTexts.ACTION_SETTINGS,
             onClick = onOpenSettings,
             enabled = settingsEnabled,
         ),
         TopBarAction.Icon(
             icon = Glyph.Import,
-            contentDescription = TEXT_ACTION_IMPORT,
+            contentDescription = TimetableTexts.ACTION_IMPORT,
             onClick = onImport,
             enabled = settingsEnabled,
         ),
         TopBarAction.Icon(
             icon = Glyph.Plus,
-            contentDescription = TEXT_ACTION_ADD,
+            contentDescription = TimetableTexts.ACTION_ADD,
             onClick = onAddCourse,
             enabled = settingsEnabled,
         ),
     )
     WorkspaceHomeTopBar(
-        title = TEXT_PAGE_TITLE,
+        title = TimetableTexts.PAGE_TITLE,
         modifier = Modifier
             .fillMaxWidth()
             .height(Tokens.Dim.topbarHeight)
@@ -225,8 +245,3 @@ private fun CourseTableTopBar(
     )
 }
 
-// ═══ 文案（10 §2.2 / 02 §3 逐字）════════════════════════════════════════
-internal const val TEXT_PAGE_TITLE: String = "课程表"
-internal const val TEXT_ACTION_SETTINGS: String = "周数卡"
-internal const val TEXT_ACTION_IMPORT: String = "导入"
-internal const val TEXT_ACTION_ADD: String = "新建课程"
