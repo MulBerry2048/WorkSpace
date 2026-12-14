@@ -38,6 +38,7 @@ import com.workspace.timetable.ui.screens.todo.logic.TodoViewDate
 import com.workspace.timetable.ui.screens.todo.state.TodoLayoutState
 import com.workspace.timetable.ui.screens.todo.state.TodoUiState
 import com.workspace.timetable.ui.tokens.Tokens
+import com.workspace.timetable.ui.tokens.palette
 
 /**
  * 待办页（TodoRoute，主标签页）的渲染外壳。
@@ -517,7 +518,7 @@ private fun AgendaList(
                         title = item.name,
                         subtitle = item.subtitle,
                         sideTime = item.sideTime,
-                        barColor = Tokens.palette(item.colorKey),
+                        barColor = palette(item.colorKey),
                         onClick = { onOpenCourseSheet(item) },
                     )
                     TodoRowDivider()
@@ -527,7 +528,7 @@ private fun AgendaList(
                         title = item.title,
                         subtitle = item.subtitle,
                         sideTime = item.sideTime,
-                        barColor = Tokens.palette(item.colorKey),
+                        barColor = palette(item.colorKey),
                         onClick = { onOpenTodo(item.planId) },
                     )
                     TodoRowDivider()
