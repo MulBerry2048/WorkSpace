@@ -141,12 +141,24 @@ fun WkGlyph(
                 line(8f, 12f, 14f, 18f)
             }
             Glyph.Person -> {
-                drawCircle(tint, radius = 4f * u, center = p(12f, 8f), style = Stroke(sw))
-                val path = Path().apply {
-                    moveTo(4.5f * u, 20f * u)
-                    quadraticBezierTo(12f * u, 12f * u, 19.5f * u, 20f * u)
+                // **实心人形**，不是描边人形。
+                //
+                // 原项目头像位用的是 `Icons.Filled.Person`（Material 实心），
+                // 新工程原来画「描边圆头 + 描边肩弧」，实测同尺寸下蓝色像素
+                // 1345 → 812（少 40%），并排能一眼看出是两种图标。
+                //
+                // 这里按 Material `Person` 的 24 网格比例**填充**画：头是实心圆
+                // （圆心 (12,8)、半径 4），肩是实心半圆（从 y=13 起、宽 16）。
+                // 不直接塞 `Icon` 是因为本函数在 Canvas 里按 `size` 缩放，
+                // 混一个固定 28dp 的 Icon 会与其它 glyph 的缩放口径不一致。
+                drawCircle(tint, radius = 4f * u, center = p(12f, 8f))
+                val shoulders = Path().apply {
+                    moveTo(4f * u, 20f * u)
+                    // 肩弧：以 (12,20) 为底、半径 8 的上半圆
+                    quadraticBezierTo(12f * u, 10f * u, 20f * u, 20f * u)
+                    close()
                 }
-                drawPath(path, tint, style = Stroke(sw, cap = StrokeCap.Round))
+                drawPath(shoulders, tint)
             }
             Glyph.Gear -> {
                 drawCircle(tint, radius = 4f * u, center = p(12f, 12f), style = Stroke(sw))

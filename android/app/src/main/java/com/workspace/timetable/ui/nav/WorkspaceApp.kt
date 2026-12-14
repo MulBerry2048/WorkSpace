@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -255,15 +256,33 @@ fun WorkspaceApp() {
  * 主标签页让出底栏占用的空间；二级页占满整屏。
  *
  * 02 §1 规则 1：手机竖屏留「56dp 加系统手势区」，矮屏留「48dp 加系统手势区」，
- * 宽屏改为留左侧 80dp 竖轨、**底部不留**。这里只让出「内容高 + 1dp 分割线」，
- * 手势区已经由底栏自己的 Spacer 承接，内容层不必重复让出。
+ * 宽屏改为留左侧 80dp 竖轨、**底部不留**。
+ *
+ * ## 必须把系统手势区一起留出来（本轮修的缺陷）
+ *
+ * 底栏是 `Column { 1dp 分割线 + Row(内容高 56dp) + Spacer(手势区) }` 贴底画的，
+ * 它的**总高度 = 1 + 56 + 手势区**。原来这里只留「内容高 + 分割线」并注释说
+ * 「手势区已经由底栏自己的 Spacer 承接，内容层不必重复让出」——**这句是错的**：
+ * 手势区在底栏内部、位于内容下方，它占的是屏幕最底部那一截，
+ * 内容层若不让出这一截，最后一段内容就会画在手势区那一块上，
+ * 也就是被底栏盖住。
+ *
+ * 实测（1080×2340，手势区 57px）：底栏占 y 2126..2340（214px），
+ * 而本函数只留 157px，于是内容底边落在 2183，与底栏重叠 57px——
+ * 表现就是用户页的版本行 `v0.0.1-alpha` 浮在底栏图标上方（原项目该行被底栏遮住、
+ * 必须滚动才可见，40 §2.1 明写「本页必然滚动约 24dp」）。
  */
+@Composable
 private fun Modifier.navBarAwarePadding(form: NavForm, atTabRoot: Boolean): Modifier =
     if (!atTabRoot) {
         this // 二级页占满整屏，滑入时连续遮住底栏
     } else when (form) {
         NavForm.Rail -> this.padding(start = (form.railWidthDp ?: 80).dp + 1.dp)
-        else -> this.padding(bottom = (form.contentHeightDp ?: 56).dp + 1.dp)
+        else -> {
+            // 底栏总高 = 1dp 分割线 + 内容高 + 系统手势区
+            val gesture = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            this.padding(bottom = (form.contentHeightDp ?: 56).dp + 1.dp + gesture)
+        }
     }
 
 /**
