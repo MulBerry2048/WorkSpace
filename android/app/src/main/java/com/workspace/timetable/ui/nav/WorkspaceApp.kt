@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -71,7 +72,9 @@ fun WorkspaceApp() {
     // TODO 主题接入点：由 MainActivity 在外层套 WorkspaceTheme（本函数不得自套）。
     // 未套主题时 Tokens.Local 默认取亮色令牌集，本函数照常渲染。
     val navController = rememberNavController()
-    val hostState = rememberNavHostState()
+    // G4 接线：页签开关与待办角标来自 SettingsStore + TodoDao（NavHostStateViewModel）。
+    // 骨架期的 InMemoryNavHostState 保留在 NavHostState.kt 里作为降级/预览路径。
+    val hostState = hiltViewModel<NavHostStateViewModel>()
     val reselect = rememberNavReselectSignal()
 
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -143,7 +146,11 @@ fun WorkspaceApp() {
         }
     }
 
+    // 跨天检查：日期一变就重新取逾期角标（02 §2.6「跨天时重新取数」）。
+    LaunchedEffect(Unit) { hostState.tickDay() }
+
     val visibleTabs = hostState.visibleTabs()
+    val overdueCount by hostState.overdueTodoCount.collectAsStateWithLifecycle()
 
     Box(modifier = Modifier.fillMaxSize()) {
         // ── 底栏层（z=20）：恒常驻，无条件参与组合，画在最底层 ──────────────
@@ -162,7 +169,7 @@ fun WorkspaceApp() {
             form = form,
             visibleTabs = visibleTabs,
             selected = currentTab,
-            badgeCount = hostState.overdueTodoCount,
+            badgeCount = overdueCount,
             onTabClick = { tab ->
                 if (tab == currentTab) {
                     // 点已选中页签：不发路由、不压栈，只发一次「回顶」信号（02 §2.4）。

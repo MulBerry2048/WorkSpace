@@ -24,6 +24,9 @@ import com.workspace.timetable.ui.screens.profile.LicenseScreen
 import com.workspace.timetable.ui.screens.profile.PrivacyScreen
 import com.workspace.timetable.ui.screens.profile.ProfileScreen
 import com.workspace.timetable.ui.screens.profile.SettingsHomeScreen
+import com.workspace.timetable.ui.screens.todo.TodoEditRouteEntry
+import com.workspace.timetable.ui.screens.todo.TodoRouteEntry
+import com.workspace.timetable.ui.screens.todo.TodoSettingsRouteEntry
 
 /**
  * **路由 → composable 的集中绑定表，共 23 条**（4 个主标签页 + 19 个二级页）。
@@ -122,9 +125,15 @@ private fun NavGraphBuilder.bindPrimaryTabs(
         popEnterTransition = { NavTransitions.noneEnter() },
         popExitTransition = { NavTransitions.noneExit() },
     ) { entry: NavBackStackEntry ->
-        @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<TodoRoute>()
-        PlaceholderTodoPage() // 待 eng-f 替换为真实页面
+        // 已接线 eng-f 的路由级入口（30 号文档）。
+        // viewDate 空串 = 沿用会话记忆或今天（三层来源第一层，由页面内部解算）；
+        // resetSignal 接「再点待办页签」的计数器：列表回顶 + 视图日期重置今天 + 分割比例保留。
+        TodoRouteEntry(
+            viewDate = route.viewDate,
+            onNavigate = navController.routeDispatcher(),
+            resetSignal = reselect.count,
+        )
     }
 
     composable<ProfileRoute>(
@@ -359,9 +368,17 @@ private fun NavGraphBuilder.bindSecondaryPages(
         popEnterTransition = { NavTransitions.popEnter() },
         popExitTransition = { NavTransitions.popExit() },
     ) { entry: NavBackStackEntry ->
-        @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<TodoEditRoute>()
-        PlaceholderTodoEditPage(onBack) // 待 eng-f 替换为真实页面
+        // 已接线 eng-f 的路由级入口（31 号文档）。
+        // 编辑态以 todoId > 0 为准，mode 与它矛盾时按新建处理（02 §7.2）；
+        // defaultDate 空串或解析失败 = 今天；ownerProjectId 0 = 不挂工程。
+        TodoEditRouteEntry(
+            todoId = route.todoId,
+            mode = route.mode,
+            defaultDate = route.defaultDate,
+            ownerProjectId = route.ownerProjectId,
+            onExit = onBack,
+        )
     }
 
     composable<TodoSettingsRoute>(
@@ -371,8 +388,10 @@ private fun NavGraphBuilder.bindSecondaryPages(
         popExitTransition = { NavTransitions.popExit() },
     ) { entry: NavBackStackEntry ->
         @Suppress("UNUSED_VARIABLE")
-        val route = entry.toRoute<TodoSettingsRoute>()
-        PlaceholderTodoSettingsPage(onBack) // 待 eng-f 替换为真实页面
+        val route = entry.toRoute<TodoSettingsRoute>() // from 声明保留但不消费（01 §3.1）
+        // 已接线 eng-f 的路由级入口（32 号文档）。
+        // 入口刻意不接收 `from`：三个来源进来页面内容完全一致。
+        TodoSettingsRouteEntry(onBack = onBack)
     }
 
     composable<SettingsHomeRoute>(
