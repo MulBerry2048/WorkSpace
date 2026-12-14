@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.Canvas
 import com.workspace.timetable.core.AppInfo
@@ -1021,4 +1022,22 @@ private fun ProfileSnackbar(text: String, modifier: Modifier = Modifier) {
             textAlign = TextAlign.Center,
         )
     }
+}
+
+/**
+ * 预览：用户页。
+ *
+ * **显式传 Fake**：本页的 `settings` / `statsProvider` 在装配层由 Hilt 提供真实实现，
+ * 但在 `@Preview`（Android Studio 设计面板）里没有 Hilt 图，必须显式传入内存假实现，
+ * 否则预览编译不过。删默认参数之后仍然能预览，靠的就是这里显式传参。
+ */
+@Preview(name = "用户页", showBackground = true, backgroundColor = 0xFFFFFFFF)
+@Composable
+private fun ProfileScreenPreview() {
+    ProfileScreen(
+        onNavigate = {},
+        scrollToTopSignal = 0,
+        settings = remember { FakeProfileSettings() },
+        statsProvider = remember { FakeProfileStats() },
+    )
 }

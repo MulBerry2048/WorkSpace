@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.workspace.timetable.core.AppInfo
 import com.workspace.timetable.ui.common.DialogButtonStyle
@@ -486,6 +487,27 @@ internal fun ProfileToast(text: String, modifier: Modifier = Modifier) {
             textAlign = TextAlign.Center,
         )
     }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 预览（无 Hilt 图，显式传 Fake；删默认参数后仍可预览）
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * 预览：设置首页。
+ *
+ * 显式传 Fake 的原因见 [ProfileScreenPreview] 的注释：`@Preview` 里没有 Hilt 图，
+ * 装配层的真实实现取不到，必须显式注入内存假实现。
+ */
+@Preview(name = "设置首页", showBackground = true, backgroundColor = 0xFFFFFFFF)
+@Composable
+private fun SettingsHomeScreenPreview() {
+    SettingsHomeScreen(
+        onNavigate = {},
+        onBack = {},
+        settings = remember { FakeProfileSettings() },
+        summarySource = remember { FakeSettingsSummary() },
+    )
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

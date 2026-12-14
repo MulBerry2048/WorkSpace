@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import com.workspace.timetable.core.AppInfo
 import com.workspace.timetable.ui.nav.CourseSettingsRoute
 import com.workspace.timetable.ui.nav.TodoSettingsRoute
@@ -535,6 +536,27 @@ private fun SwitchRow(
         }
         WkSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 预览（无 Hilt 图，显式传 Fake；删默认参数后仍可预览）
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * 预览：外观设置。
+ *
+ * 显式传 Fake 的原因见 [ProfileScreenPreview] 的注释：`@Preview` 里没有 Hilt 图，
+ * 装配层的真实实现取不到，必须显式注入内存假实现。
+ */
+@Preview(name = "外观设置", showBackground = true, backgroundColor = 0xFFFFFFFF)
+@Composable
+private fun AppearanceSettingsScreenPreview() {
+    AppearanceSettingsScreen(
+        onNavigate = {},
+        onBack = {},
+        settings = remember { FakeProfileSettings() },
+        appearanceSource = remember { FakeAppearanceSource() },
+    )
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
