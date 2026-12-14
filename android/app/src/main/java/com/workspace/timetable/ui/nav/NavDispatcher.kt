@@ -3,6 +3,7 @@ package com.workspace.timetable.ui.nav
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import com.workspace.timetable.BuildConfig
+import com.workspace.timetable.ui.screens.todo.TodoNavTarget
 import kotlin.reflect.KClass
 
 /**
@@ -64,6 +65,45 @@ fun NavController.dispatchRoute(route: Any): Boolean {
         is PlanRoute -> navigateToTab(route)
         is TodoRoute -> navigateToTab(route)
         is ProfileRoute -> navigateToTab(route)
+
+        // ── 页面内部跳转载体 → 真实路由（D1 修复）────────────────────────
+        // 待办簇（`ui/screens/todo/TodoScreen.kt`）的 `onNavigate` 发的不是路由对象，
+        // 而是本簇内的 `TodoNavTarget` 四变体——它是「接 Routes.kt 前的中间载体」，
+        // 由装配侧（本函数）映射成真实路由。原先这里一条都没映射，导致待办页
+        // 「添加 / 设置 / 点待办行 / 点课程行」四个入口**首次点击必崩**（debug 下
+        // 落到 else 的 `error()`）。映射口径逐条见下，参数按 Routes.kt 实际签名填。
+        TodoNavTarget.Settings -> navigateSingleInstance(
+            // 32 §1 入口表：待办页顶栏 ⚙ 的来源标记写 `todo-list`。
+            // `from` 声明保留但不消费（02 §3 行 17a / 00 §8），故不影响页面显示。
+            TodoSettingsRoute(from = "todo-list"),
+        )
+
+        is TodoNavTarget.EditNew -> navigateSingleInstance(
+            // 新建：`todoId` 留默认 0（0 = 新建），`mode` 写 create；
+            // `defaultDate` 原样透传待办页当前视图日期（空串 = 今天，02 §3 行 11c）；
+            // `ownerProjectId` 不传（0 = 不挂工程）。
+            TodoEditRoute(
+                mode = "create",
+                defaultDate = route.defaultDate,
+            ),
+        )
+
+        is TodoNavTarget.EditExisting -> navigateSingleInstance(
+            // 编辑：`todoId > 0` 即编辑态（02 §7.2），`mode` 相应写 edit，
+            // 与 `todoId > 0` 一致，避免「mode = create 但 todoId > 0」的矛盾态。
+            TodoEditRoute(
+                todoId = route.todoId,
+                mode = "edit",
+            ),
+        )
+
+        is TodoNavTarget.OpenCourse -> navigateToTab(
+            // 30 §1 入口表「课程表页」行：点议程里的课程行 → **切到课程表主标签页
+            // 并定位该课**，携带 `courseId`；与 02 §6 深链 `workspace://course?courseId=`
+            // 落到「课表页，带 courseId」是同一条口径（02 §3 行 1a）。
+            // 因此是主标签页跳转（走切页签四件套），**不是** CourseEditRoute 的编辑态。
+            CourseTableRoute(courseId = route.courseId),
+        )
 
         else -> {
             // ── 兜底：**不许静默失效** ────────────────────────────────────
