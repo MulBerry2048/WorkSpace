@@ -29,7 +29,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hasRoute
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -220,15 +219,7 @@ private fun Modifier.navBarAwarePadding(form: NavForm, atTabRoot: Boolean): Modi
     }
 
 /**
- * 切页签：**四件套**（02 §5.5、§9 第 4 条）。
- *
- * - 以起始目的地（课表页）为锚点出栈 → `popUpTo(findStartDestination())`
- * - 保存当前页签的子栈 → `saveState = true`
- * - 恢复目标页签的子栈 → `restoreState = true`
- * - 同一目标只保留一层 → `launchSingleTop = true`
- *
- * 少「保存恢复」→ 每次切页签子栈被清空，用户从计划编辑页切走再回来发现自己在计划首页；
- * 少「单实例」→ 连点页签压多层同名页。
+ * 切页签：按页签把目标路由交给四件套。
  *
  * 页签之间**不互相压栈**：从课表页切到计划页，再按返回是「计划页首页的两次确认退出」，
  * 不是「回到课表页」（02 §5.5）。
@@ -240,25 +231,6 @@ private fun NavController.switchToTab(tab: NavTab) {
         NavTab.Todo -> navigateToTab(TodoRoute())
         NavTab.Profile -> navigateToTab(ProfileRoute)
     }
-}
-
-/** 带四件套的类型安全跳转（具体类型在调用点确定，泛型不退化）。 */
-private inline fun <reified T : NavRoute> NavController.navigateToTab(route: T) {
-    navigate(route) {
-        popUpTo(graph.findStartDestination().id) { saveState = true }
-        restoreState = true
-        launchSingleTop = true
-    }
-}
-
-/**
- * 单实例跳转（02 §5.3、§9 第 6 条）。
- *
- * 所有「点一行 → 进详情 / 编辑」的跳转都走这里：同一目标已在栈顶时不新建条目。
- * 否则连点两下压两层，用户按一次返回以为回到了列表，其实还在同一个页面。
- */
-private inline fun <reified T : NavRoute> NavController.navigateSingleInstance(route: T) {
-    navigate(route) { launchSingleTop = true }
 }
 
 /**
