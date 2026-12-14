@@ -67,14 +67,17 @@ const val SCREEN_BINDING_COUNT: Int = 23
  * @param reselect 「再点当前页签 → 该页回顶」的计数器。页面侧记住上次消费到的值，
  *   与本值不等即执行回顶（02 §2.4：要用计数器比对，不是布尔开关）。
  * @param onBack 二级页顶栏返回箭头回调（一律「出栈一层」，02 §5.1）。
+ * @param profileSources 用户与系统簇的 6 个真实数据面。**必须传**：页面把 Fake
+ *   写成了参数默认值，不传就等于生产在用假数据（见 [ProfileSourcesEntry]）。
  */
 fun NavGraphBuilder.bindAllScreens(
     navController: NavController,
     reselect: NavReselectSignal,
     onBack: () -> Unit,
+    profileSources: ProfileSources,
 ) {
-    bindPrimaryTabs(navController, reselect)
-    bindSecondaryPages(navController, onBack)
+    bindPrimaryTabs(navController, reselect, profileSources)
+    bindSecondaryPages(navController, onBack, profileSources)
 }
 
 // ═══ 主标签页（4 条，显式无转场）═══════════════════════════════════════════
@@ -90,6 +93,7 @@ fun NavGraphBuilder.bindAllScreens(
 private fun NavGraphBuilder.bindPrimaryTabs(
     navController: NavController,
     reselect: NavReselectSignal,
+    profileSources: ProfileSources,
 ) {
     // 主标签页没有返回箭头（02 §5.1），所以不接受 onBack。
     composable<CourseTableRoute>(
@@ -157,9 +161,13 @@ private fun NavGraphBuilder.bindPrimaryTabs(
         // 已接线 eng-h 的真实页面（40 号文档）。
         // scrollToTopSignal 接「再点用户页签」的计数器：值变化即滚回顶部，
         // 且**不重置任何数据**（02 §2.4、40 §9 第 11 条）。
+        // settings / statsProvider 必须显式传真实现：页面的默认值是
+        // `remember { FakeProfileSettings() }` / `remember { FakeProfileStats() }`。
         ProfileScreen(
             onNavigate = navController.routeDispatcher(),
             scrollToTopSignal = reselect.count,
+            settings = profileSources.profileSettings,
+            statsProvider = profileSources.profileStats,
         )
     }
 }
@@ -179,6 +187,7 @@ private fun NavGraphBuilder.bindPrimaryTabs(
 private fun NavGraphBuilder.bindSecondaryPages(
     navController: NavController,
     onBack: () -> Unit,
+    profileSources: ProfileSources,
 ) {
     composable<CourseEditRoute>(
         enterTransition = { NavTransitions.pushEnter() },
@@ -415,6 +424,9 @@ private fun NavGraphBuilder.bindSecondaryPages(
         SettingsHomeScreen(
             onNavigate = navController.routeDispatcher(),
             onBack = onBack,
+            // 默认值是 FakeProfileSettings + FakeSettingsSummary，必须显式传真实现。
+            settings = profileSources.profileSettings,
+            summarySource = profileSources.settingsSummary,
         )
     }
 
@@ -429,6 +441,9 @@ private fun NavGraphBuilder.bindSecondaryPages(
         AppearanceSettingsScreen(
             onNavigate = navController.routeDispatcher(),
             onBack = onBack,
+            // 默认值是 FakeProfileSettings + FakeAppearanceSource，必须显式传真实现。
+            settings = profileSources.profileSettings,
+            appearanceSource = profileSources.appearanceSource,
         )
     }
 
@@ -443,6 +458,9 @@ private fun NavGraphBuilder.bindSecondaryPages(
         DataManageScreen(
             onNavigate = navController.routeDispatcher(),
             onBack = onBack,
+            // 默认值是 FakeProfileSettings + FakeDataManageSource，必须显式传真实现。
+            settings = profileSources.profileSettings,
+            dataSource = profileSources.dataManageSource,
         )
     }
 
@@ -457,6 +475,9 @@ private fun NavGraphBuilder.bindSecondaryPages(
         AboutScreen(
             onNavigate = navController.routeDispatcher(),
             onBack = onBack,
+            // 第 9 个注入点：`AboutScreen.kt:81` 的默认参数（当前是 AppInfoAboutSource 真值）。
+            // 显式传是为了第 3 段「删掉生产默认参数」后此处不会编译失败。
+            aboutSource = profileSources.aboutSource,
         )
     }
 

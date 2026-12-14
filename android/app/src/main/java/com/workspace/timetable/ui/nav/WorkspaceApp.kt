@@ -102,6 +102,11 @@ fun WorkspaceApp() {
         }
     }
 
+    // 用户与系统簇的 6 个真实数据面：只有这里能取到（需要 Context），
+    // 取一次传给 ScreenBindings，避免每个页面各自 `EntryPointAccessors`。
+    // **必须传**：页面的数据面参数默认值是 Fake，不传等于生产在用假数据。
+    val profileSources = remember(context) { ProfileSourcesHolder.of(context) }
+
     // 深链：冷启动与热启动共用 DeepLinkBus，通道「保留最后一个值」。
     val pendingDeepLink by DeepLinkBus.pending.collectAsStateWithLifecycle()
     LaunchedEffect(pendingDeepLink) {
@@ -200,6 +205,7 @@ fun WorkspaceApp() {
                 navController = navController,
                 reselect = reselect,
                 onBack = { navController.popBackStack() },
+                profileSources = profileSources,
             )
         }
 
