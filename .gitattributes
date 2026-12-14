@@ -1,0 +1,55 @@
+# ============================================================
+# WorkSpace · 换行与文件类型规范
+# 目的：让 Windows / macOS / Linux 三个平台协作时换行行为一致，
+#      避免 core.autocrlf=true 造成的「工作区永远有未暂存改动」
+#      以及 git pull --rebase 被未暂存改动挡住的问题。
+# ============================================================
+
+# 默认行为：由 git 自动判断文本文件，仓库内统一存 LF
+* text=auto eol=lf
+
+# ---------- 明确为文本的文件类型（强制 LF 入库） ----------
+*.md       text eol=lf
+*.txt      text eol=lf
+*.kt       text eol=lf
+*.kts      text eol=lf
+*.java     text eol=lf
+*.xml      text eol=lf
+*.json     text eol=lf
+*.toml     text eol=lf
+*.properties text eol=lf
+*.pro      text eol=lf
+*.yml      text eol=lf
+*.yaml     text eol=lf
+*.gradle   text eol=lf
+*.gitignore    text eol=lf
+*.gitattributes text eol=lf
+
+# ---------- Windows 专有脚本保留 CRLF ----------
+*.bat      text eol=crlf
+*.cmd      text eol=crlf
+*.ps1      text eol=crlf
+
+# ---------- 二进制文件：禁止做任何换行转换与文本差异 ----------
+*.jar      binary
+*.apk      binary
+*.aab      binary
+*.jks      binary
+*.keystore binary
+*.png      binary
+*.jpg      binary
+*.jpeg     binary
+*.webp     binary
+*.gif      binary
+*.ico      binary
+*.ttf      binary
+*.otf      binary
+*.woff     binary
+*.woff2    binary
+*.zip      binary
+*.bak      binary
+*.db       binary
+*.sqlite   binary
+
+# ---------- 语言统计：避免文档被算进代码统计 ----------
+docs/**    linguist-documentation
