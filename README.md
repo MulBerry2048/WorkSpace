@@ -2,7 +2,7 @@
 
 > **当前版本：`v0.0.1-alpha`（versionCode `26121401`）· 可运行 alpha**
 > 交付物：源码 `android/` + 可安装包 [`输出/WorkSpace-v0.0.1-alpha-26121401-debug.apk`](输出/WorkSpace-v0.0.1-alpha-26121401-debug.apk)（14.06 MB）
-> 功能完备度与已知缺口见 [八、已知缺口](#八已知缺口)。
+> 功能完备度与已知缺口见 [七、已知缺口](#七已知缺口)。
 
 此工程由Deepseek建立，目前使用的版本是Deepseek v4.1 falsh
 vibecoding记录：
@@ -144,24 +144,7 @@ sdk.dir=/path/to/Android/Sdk
 
 ---
 
-## 五、签名说明
-
-仓库是公开的，因此**签名文件与密码一律不入库**：
-
-- `keystore.properties`、`*.jks`、`*.keystore` 均已在 `.gitignore` 中排除。
-- 未提供签名配置时，Gradle 会回退到 debug 签名，本地构建不受影响。
-- 若需发布签名包，请在本机自行创建 keystore，并在 `android/keystore.properties` 填写（该文件不会进入版本库）。
-
-```properties
-storeFile=keystore/your-release.jks
-storePassword=******
-keyAlias=******
-keyPassword=******
-```
-
----
-
-## 六、开发约定
+## 五、开发约定
 
 - 提交粒度：**每完成一个可编译的小目标提交一次**，提交信息写清本次做了什么。
 - 提交前必须保证 `assembleDebug` 通过，不提交编译不过的代码。
@@ -176,12 +159,12 @@ keyPassword=******
 验证: <执行的命令> -> <结果>
 ```
 
-- 不提交 `build/`、`.gradle/`、`.idea/`、`local.properties`、签名文件。
+- 不提交构建产物、IDE 配置与本机路径文件。
 - 不使用 `git push --force`。
 
 ---
 
-## 七、自检与验证
+## 六、自检与验证
 
 本工程把「架构约束」和「交付标准」写成了**会失败的检查脚本**，而不是写在文档里靠自觉。
 检查脚本由开发方维护、随源码迭代，覆盖分层架构、依赖注入、数据库外键、假数据、
@@ -221,7 +204,7 @@ keyPassword=******
 
 ---
 
-## 八、已知缺口
+## 七、已知缺口
 
 **本版本是可运行的 alpha，不是功能完备版。** 以下缺口如实申报，避免把「未实现」误判成 bug。
 
@@ -256,7 +239,7 @@ keyPassword=******
 
 ---
 
-## 九、许可证
+## 八、许可证
 
 本项目采用 **GNU Affero General Public License v3.0**，详见 [LICENSE](LICENSE)。
 
