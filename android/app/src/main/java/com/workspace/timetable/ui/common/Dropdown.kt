@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -345,7 +346,7 @@ private fun DayCell(
 ) {
     Box(
         modifier = Modifier
-            .size(Tokens.Dim.calendarCellSize)
+            .size(Tokens.Dim.calendarCell)
             .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
             .background(
                 if (selected) Tokens.Color.primary else androidx.compose.ui.graphics.Color.Transparent,
@@ -359,7 +360,7 @@ private fun DayCell(
             // 今天：主色文字 + 1dp 主色描边圆圈
             Box(
                 modifier = Modifier
-                    .size(Tokens.Dim.calendarCellSize)
+                    .size(Tokens.Dim.calendarCell)
                     .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
                     .border(
                         width = Tokens.Dim.borderWidth,
