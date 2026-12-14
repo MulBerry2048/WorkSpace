@@ -19,16 +19,26 @@ import org.junit.jupiter.api.Test
  * 报障时给出的版本号会让排查直接跑偏；同时迁移校验也会拿错的终点版本去比对导出 schema。
  *
  * 源码用一条测试同时比对「注解 / 常量 / 转发」三处，本测试等价复现该约束。
+ *
+ * ### 方法名一律 ASCII（重要，别改回中文反引号）
+ *
+ * 原先方法名是 Kotlin 反引号中文，在 Windows + GBK 区域设置下会让 JUnit 5 装载测试类失败：
+ * ```
+ * Could not execute test class 'com.workspace.timetable.AppDatabaseVersionTest'
+ * Caused by: java.lang.ClassNotFoundException: com.workspace.timetable.AppDatabaseVersionTest
+ * ```
+ * `javap` 一照即知：`public final void 数据库版本常量等于 8()` 里的中文成了乱码，
+ * JUnit 5 按名字反射时失配。**中文说明写进注释或断言消息，方法名保持 ASCII。**
  */
 class AppDatabaseVersionTest {
 
     @Test
-    fun `数据库版本常量等于 8`() {
+    fun dbVersionConstant_is8() {
         assertEquals(8, AppInfo.DB_VERSION)
     }
 
     @Test
-    fun `AppDatabase 的 DB_VERSION 与 AppInfo 的 DB_VERSION 必须相等`() {
+    fun appDatabaseDbVersion_equalsAppInfoDbVersion() {
         assertEquals(
             AppInfo.DB_VERSION,
             AppDatabase.DB_VERSION,
@@ -37,13 +47,13 @@ class AppDatabaseVersionTest {
     }
 
     @Test
-    fun `库名同源转发，全项目只有一处定义`() {
+    fun dbName_isForwardedFromSingleDefinition() {
         assertEquals(AppInfo.DB_NAME, AppDatabase.DB_NAME)
         assertEquals("workspace.db", AppDatabase.DB_NAME)
     }
 
     @Test
-    fun `迁移链 7 段齐全，从 1 到 8 无缺口`() {
+    fun migrationChain_has7Segments_from1To8WithoutGap() {
         assertEquals(AppDatabase.MIGRATION_SEGMENT_COUNT, Migrations.ALL.size)
 
         // 逐段首尾相接：1→2、2→3 … 7→8
@@ -68,7 +78,7 @@ class AppDatabaseVersionTest {
     }
 
     @Test
-    fun `DAO 访问器数量与业务 DAO 数量一致（10 个）`() {
+    fun daoAccessorCount_is10_andMatchesReflection() {
         assertEquals(10, AppDatabase.DAO_ACCESSOR_COUNT)
 
         val accessorCount = AppDatabase::class.java.declaredMethods.count { method ->
@@ -83,7 +93,7 @@ class AppDatabaseVersionTest {
     }
 
     @Test
-    fun `出厂种子是 33 个键，且无重复键`() {
+    fun seedSettings_are33Keys_withoutDuplicates() {
         assertEquals(AppSeed.SEED_KEY_COUNT, AppSeed.entries.size)
 
         val keys = AppSeed.entries.map { it.first }
@@ -99,32 +109,32 @@ class AppDatabaseVersionTest {
     }
 
     @Test
-    fun `外键开关 SQL 用 PRAGMA 且经 Callback 执行`() {
+    fun foreignKeySql_usesPragma() {
         assertEquals("PRAGMA foreign_keys = ON", AppDatabase.SQL_ENABLE_FOREIGN_KEYS)
     }
 
     /**
      * 常量本身被真的用上（「留了常量却没人用，等于没钉住」）。
      *
-     * 下面三条断言同时做两件事：① 把常量值钉死在文档要求的数字上；
+     * 下面两条断言同时做两件事：① 把常量值钉死在文档要求的数字上；
      * ② 用断言证明这两个常量确实被测试消费，而不是写完就没人引用的死代码。
      */
     @Test
-    fun `DAO 访问器常量被断言消费且等于 10`() {
+    fun daoAccessorConstant_isConsumed_andEquals10() {
         assertEquals(10, AppDatabase.DAO_ACCESSOR_COUNT)
         // 与迁移链常量互不为同一个量，避免两者被误改成一个值
         assertTrue(AppDatabase.DAO_ACCESSOR_COUNT != AppDatabase.MIGRATION_SEGMENT_COUNT)
     }
 
     @Test
-    fun `迁移段数常量被断言消费且等于 7`() {
+    fun migrationSegmentConstant_isConsumed_andEquals7() {
         assertEquals(7, AppDatabase.MIGRATION_SEGMENT_COUNT)
         // 段数 + 1 == 终点版本：7 段覆盖 1→8
         assertEquals(AppInfo.DB_VERSION, AppDatabase.MIGRATION_SEGMENT_COUNT + 1)
     }
 
     @Test
-    fun `表数量为 14，与 03 号文档实体总数一致`() {
+    fun tableCount_is14() {
         // @Database 注解的 Retention 是 CLASS，运行时反射读不到，故用显式常量钉住。
         // 常量值必须与 @Database(entities = [...]) 的数组长度人工保持一致，
         // 加表/删表时两处一起改，改漏会被这条断言抓住。

@@ -17,22 +17,36 @@ import org.junit.jupiter.api.Test
  *    改动必须经用户审批，本测试是防止「顺手改一版」的闸门；
  * 2. 完整版本串的末段形状 `_<阶段>` 可被关于页正则 `_([A-Za-z]+)$` 收尾匹配；
  * 3. 数据库 schema 版本常量等于 8，且实体默认值与文档默认值一致。
+ *
+ * ### 为什么方法名全用 ASCII，不用中文反引号
+ *
+ * 原先方法名是 Kotlin 的反引号中文（例如 `` `versionCode 是日期码 26121401` ``），
+ * 在 Windows + 默认 GBK 区域设置下会导致 JUnit 5 装载测试类失败，症状是：
+ * ```
+ * Could not execute test class 'com.workspace.timetable.AppInfoVersionTest'
+ * Caused by: java.lang.ClassNotFoundException: com.workspace.timetable.AppInfoVersionTest
+ * ```
+ * 极具误导性——类明明编译出来了（`javap` 能看到全部方法），却在运行期「找不到」。
+ * 用 `javap` 一照就露馅：方法签名里的中文是乱码，JUnit 5 按名字反射时失配。
+ *
+ * 结论：**测试方法名一律 ASCII**，中文说明写进 `@DisplayName` 或注释里。
+ * 断言消息可以用中文（那是运行时字符串，不参与装载）。
  */
 class AppInfoVersionTest {
 
     @Test
-    fun `versionCode 是日期码 26121401，不是语义公式 101`() {
+    fun versionCode_isDateCode_26121401_notSemanticFormula101() {
         assertEquals(26121401, BuildConfig.VERSION_CODE)
     }
 
     @Test
-    fun `versionName 严格为 0_0_1_alpha 短形`() {
+    fun versionName_isStrictly_0_0_1_alpha() {
         assertEquals("0.0.1-alpha", BuildConfig.VERSION_NAME)
         assertEquals("v0.0.1-alpha", AppInfo.VERSION_DISPLAY)
     }
 
     @Test
-    fun `完整版本串末尾是下划线加阶段，可被关于页正则收尾匹配`() {
+    fun versionFull_endsWithUnderscoreStage_andMatchesAboutPageRegex() {
         val full = AppInfo.VERSION_FULL
         assertEquals("261214_v0.0.1_alpha", full)
 
@@ -44,24 +58,24 @@ class AppInfoVersionTest {
     }
 
     @Test
-    fun `BUILD_STAGE 与完整串末段一致，BUILD_NO 为 0`() {
+    fun buildStage_matchesFullSuffix_andBuildNoIsZero() {
         assertEquals("alpha", AppInfo.BUILD_STAGE)
         assertEquals(0, AppInfo.BUILD_NO)
         assertTrue(AppInfo.VERSION_FULL.endsWith("_${AppInfo.BUILD_STAGE}"))
     }
 
     @Test
-    fun `数据库 schema 版本常量为 8`() {
+    fun dbVersionConstant_is8() {
         assertEquals(8, AppInfo.DB_VERSION)
     }
 
     @Test
-    fun `数据库文件名是 workspace_db`() {
+    fun dbName_is_workspace_db() {
         assertEquals("workspace.db", AppInfo.DB_NAME)
     }
 
     @Test
-    fun `时间表默认值与文档一致`() {
+    fun timetableDefaults_matchDocument() {
         val timetable = TimetableEntity(name = "默认时间表", createdAt = 0L)
         assertEquals(13, timetable.periodCount)
         assertEquals(45, timetable.periodDurationMin)
@@ -70,14 +84,14 @@ class AppInfoVersionTest {
     }
 
     @Test
-    fun `课表默认值与文档一致`() {
+    fun scheduleDefaults_matchDocument() {
         val schedule = ScheduleEntity(name = "我的课表", timetableId = 1L, createdAt = 0L)
         assertEquals(19, schedule.semesterWeeks)
         assertEquals(1, schedule.weekStartDay)
     }
 
     @Test
-    fun `课程默认颜色是 blue，且提醒默认关闭`() {
+    fun courseDefaults_blueColor_andReminderOff() {
         val course = CourseEntity(
             scheduleId = 1L,
             name = "高等数学",

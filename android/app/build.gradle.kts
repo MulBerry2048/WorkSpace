@@ -91,8 +91,39 @@ android {
     // 单测走 JUnit 5（Jupiter）：需要显式打开 useJUnitPlatform，否则 test 任务找不到用例
     testOptions {
         unitTests {
-            isIncludeAndroidResources = true
+            // 本工程单测只断言纯常量与实体默认值，不读 android resources；
+            // 置 false 可少一层 classloader 转换，减少与 JUnit5 launcher 的冲突面。
+            isIncludeAndroidResources = false
             all { it.useJUnitPlatform() }
+        }
+    }
+
+    // ★ 中文项目路径 + GBK 系统的必需修复（否则单测一律 ClassNotFoundException）
+    //
+    // 症状：
+    //   Could not execute test class 'com.workspace.timetable.AppInfoVersionTest'
+    //   Caused by: java.lang.ClassNotFoundException: com.workspace.timetable.AppInfoVersionTest
+    // 而 javap 能正常读出该类、class 文件也确实在 build 目录里。
+    //
+    // 真因：JVM 用 `sun.jnu.encoding` 解码 classpath 里的文件路径，不是 `file.encoding`。
+    // 本机默认 `file.encoding = GBK` / `sun.jnu.encoding = GBK`（code page 936），
+    // 而项目路径含中文（E:\软件输出\...\261213_课程表软件需求文档编写\仓库\android），
+    // Gradle 传给 test worker 的 classpath 是 UTF-8，worker 按 GBK 解码后路径全成乱码：
+    //   E:\\杞欢杈撳嚭\\DSHN\\261213_璇剧▼琛ㄨ蒋浠堕渶姹傛枃妗ｇ紪鍐橽\\浠撳簱\\android\\...
+    // 于是 JVM 在这些不存在的路径下找不到任何 class。
+    //
+    // 修复：显式把 `sun.jnu.encoding` 与 `file.encoding` 都设为 UTF-8 后 fork 测试 JVM。
+    // 注意 **不能** 只设 file.encoding —— 那只影响字符流，不影响路径解码。
+    tasks.withType<Test>().configureEach {
+        // 中文路径必需：两个都要设，缺一个仍会乱码
+        jvmArgs(
+            "-Dfile.encoding=UTF-8",
+            "-Dsun.jnu.encoding=UTF-8",
+        )
+        // 失败时把异常栈完整打出来，便于区分「装载失败」与「断言失败」
+        testLogging {
+            events("failed")
+            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }
     }
 }
@@ -135,5 +166,8 @@ dependencies {
     ksp(libs.androidx.hilt.compiler)
 
     testImplementation(libs.junit.jupiter)
+    // JUnit 5 在 Gradle test worker 里的装载器；缺它会报
+    // ClassNotFoundException: <测试类>（类已编译、已在 classpath，只是 launcher 找不到）
+    testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.kotlinx.coroutines.test)
 }
