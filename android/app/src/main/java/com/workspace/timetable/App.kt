@@ -6,10 +6,17 @@ import androidx.work.Configuration
 import com.workspace.timetable.core.AppInfo
 import com.workspace.timetable.core.log.AppLogger
 import com.workspace.timetable.core.log.installCrashHandler
+import com.workspace.timetable.data.db.entity.SettingKeys
+import com.workspace.timetable.data.settings.SettingsStore
 import com.workspace.timetable.system.reminder.ReminderBootstrap
 import com.workspace.timetable.system.worker.MaintenanceScheduler
+import com.workspace.timetable.ui.tokens.AppearanceRuntime
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * 应用入口。
@@ -46,6 +53,27 @@ class App : Application(), Configuration.Provider {
      */
     @Inject
     lateinit var reminderBootstrap: ReminderBootstrap
+
+    /**
+     * 外观三项的应用级状态源（42 §6.3 三级来源）。
+     *
+     * 本类负责层级 1 与层级 2：
+     * - 层级 1（`onCreate` 同步、**早于任何 Activity**）：从同步缓存灌初值，定下首帧主题；
+     * - 层级 2（`onCreate` 之后异步一次）：用设置表（库）纠正缓存与进程内状态。
+     *
+     * 层级 3（用户在本页改）由外观页经 `AppearanceApplier` 调用同一实例完成。
+     */
+    @Inject
+    lateinit var appearanceRuntime: AppearanceRuntime
+
+    /**
+     * 读设置表用的存储（层级 2 的真相源）。
+     *
+     * 用 [SettingsStore] 而不是直接读 DAO：它是全工程唯一设置读写入口，
+     * 自带「读不到返回 null」语义，不会因键缺失抛异常。
+     */
+    @Inject
+    lateinit var settingsStore: SettingsStore
 
     /**
      * WorkManager 配置。
@@ -110,7 +138,55 @@ class App : Application(), Configuration.Provider {
                 android.util.Log.e(LOG_TAG, "REMINDER_BOOTSTRAP failed", t)
                 AppLogger.w(this, "REMINDER_BOOTSTRAP_FAILED", t)
             }
+
+        // ⑥ 外观层级 1：从同步缓存灌首帧主题（42 §6.3）。
+        //    必须在**任何 Activity 的 setContent 之前**完成，否则首帧会先渲染成默认档再跳变。
+        //    Application.onCreate 早于 Activity 创建，是唯一满足这个时序的挂点。
+        runCatching { appearanceRuntime.seedFromCache() }
+            .onSuccess {
+                android.util.Log.i(
+                    LOG_TAG,
+                    "APPEARANCE_SEED mode=${appearanceRuntime.themeMode.value} " +
+                        "fontFollow=${appearanceRuntime.fontFollowSystem.value} " +
+                        "vibration=${appearanceRuntime.vibrationEnabled.value}",
+                )
+            }
+            .onFailure { t ->
+                android.util.Log.e(LOG_TAG, "APPEARANCE_SEED failed", t)
+                AppLogger.w(this, "APPEARANCE_SEED_FAILED", t)
+            }
+
+        // ⑦ 外观层级 2：启动后异步用设置表（库）纠正缓存（42 §6.3 层级 2「库是真相」）。
+        //    只纠正、不写库。失败不拦启动：库不可用时界面仍按缓存档位渲染。
+        applicationScope.launch {
+            runCatching {
+                appearanceRuntime.correctFromSettings(
+                    themeStorage = settingsStore.getString(SettingKeys.APP_THEME_MODE),
+                    fontFollow = settingsStore.getBoolean(SettingKeys.UI_FONT_FOLLOW_SYSTEM, true),
+                    vibration = settingsStore.getBoolean(SettingKeys.APP_VIBRATION, true),
+                )
+            }.onSuccess {
+                android.util.Log.i(
+                    LOG_TAG,
+                    "APPEARANCE_CORRECT mode=${appearanceRuntime.themeMode.value} " +
+                        "fontFollow=${appearanceRuntime.fontFollowSystem.value} " +
+                        "vibration=${appearanceRuntime.vibrationEnabled.value}",
+                )
+            }.onFailure { t ->
+                android.util.Log.e(LOG_TAG, "APPEARANCE_CORRECT failed", t)
+                // 显式传 applicationContext：这里的 lambda 接收者是 CoroutineScope，
+                // 不是 Context（`this` 会被解析成 CoroutineScope，编译期就会报类型不匹配）。
+                AppLogger.w(this@App, "APPEARANCE_CORRECT_FAILED", t)
+            }
+        }
     }
+
+    /**
+     * 应用级协程作用域：只承载「启动后的一次性纠正」这类无 UI 归属的任务。
+     *
+     * 用 `SupervisorJob` 而不是 `Job`：某一项纠正失败不许把整个作用域取消掉。
+     */
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     companion object {
         /** 全项目统一的 logcat tag，与 `AppDatabase.LOG_TAG` 同值。 */

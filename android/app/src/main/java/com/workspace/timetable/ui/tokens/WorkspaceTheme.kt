@@ -1,7 +1,6 @@
 package com.workspace.timetable.ui.tokens
 
 import android.app.Activity
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -32,20 +31,26 @@ import androidx.core.view.WindowCompat
  * - `04_设计规范.md` §8.2「字号跟随系统」（关闭时只锁字体缩放系数 1.0×，**不改密度**）；
  * - `42_外观设置.md` §3.1 三档存储值 `follow_system` / `light` / `dark`。
  *
- * 主题档位状态由外观设置页（ui/screens 侧）持有，本组件**只接收求值后的布尔**，
- * 不读设置库、不持状态、不做持久化——「主题档位」这件事只允许有一个真相源。
+ * ## 两个参数**没有默认值**，这是修复 B1 时特意去掉的
  *
- * ## 三档怎么用
+ * 修复前的签名是 `darkTheme: Boolean = isSystemInDarkTheme()`，而 `MainActivity` 调用处
+ * 写的是 `WorkspaceTheme { WorkspaceApp() }`——**不传参**。于是三档里只有「跟随系统」
+ * 碰巧正确：用户选「始终深色」后库里 `app.themeMode=dark` 可查，界面却完全不动，
+ * 冷启动也不动。根因不是求值写错，而是「默认值让漏传参数这件事编译期看不出来」。
+ *
+ * 所以现在两个参数都**必需**：漏传即编译失败，不可能再出现「界面读的是系统的深浅色、
+ * 用户选的是库里的档位」这种两套真相。
+ *
+ * 求值口径（42 §5.1 / §3.2 表）由 [ThemeEvaluation.isDark] 唯一实现，调用方写成：
  *
  * ```kotlin
- * // 跟随系统（默认，也是 42 §3.1 的出厂值 follow_system）
- * WorkspaceTheme { WorkspaceApp() }
- *
- * // 始终浅色 / 始终深色
- * WorkspaceTheme(darkTheme = themeMode == ThemeMode.Dark) { WorkspaceApp() }
+ * val mode by runtime.themeMode.collectAsState()          // app.themeMode 的进程内镜像
+ * WorkspaceTheme(
+ *     darkTheme = ThemeEvaluation.isDark(mode, isSystemInDarkTheme()),
+ *     fontFollowSystem = fontFollow,
+ * ) { WorkspaceApp() }
  * ```
  *
- * 求值口径（42 §5.1）：`follow_system` → `isSystemInDarkTheme()`；`light` → false；`dark` → true。
  * 存储值认不出时按 `follow_system` 处理（42 §8「主题存储值是不认识的串」一行：按跟随系统处理和显示）。
  *
  * ## 首帧为什么不会闪白
@@ -67,14 +72,14 @@ import androidx.core.view.WindowCompat
  * 关闭时把字体缩放系数锁到 1.0，**只锁字号、不改密度**——改密度会让所有 dp 一起变，等于换了台设备
  * （04 §8.2、42 §6 第 5 条）。
  *
- * @param darkTheme 是否使用暗色令牌集。默认跟随系统；外观设置页按三档求值后传入。
- * @param fontFollowSystem 字号是否跟随系统。默认 `true`；关掉时锁 1.0×。
+ * @param darkTheme 是否使用暗色令牌集。**必需参数**，由 `ThemeEvaluation.isDark(app.themeMode 的当前值, isSystemInDarkTheme())` 求值后传入。
+ * @param fontFollowSystem 字号是否跟随系统。**必需参数**。关掉时锁 1.0×。
  * @param content 页面内容。
  */
 @Composable
 fun WorkspaceTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    fontFollowSystem: Boolean = true,
+    darkTheme: Boolean,
+    fontFollowSystem: Boolean,
     content: @Composable () -> Unit,
 ) {
     // ① 同步选令牌：没有动画、没有异步、没有第二帧。这是「首帧不闪白」的关键一步。

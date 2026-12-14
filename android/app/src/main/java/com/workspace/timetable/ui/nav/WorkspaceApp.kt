@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.workspace.timetable.system.haptic.Haptics
+import com.workspace.timetable.system.haptic.HapticsGate
+import com.workspace.timetable.system.haptic.LocalHaptics
+import com.workspace.timetable.ui.common.HapticTier
 import com.workspace.timetable.ui.tokens.Tokens
 import kotlinx.coroutines.delay
 
@@ -107,6 +112,23 @@ fun WorkspaceApp() {
     // **必须传**：页面的数据面参数默认值是 Fake，不传等于生产在用假数据。
     val profileSources = remember(context) { ProfileSourcesHolder.of(context) }
 
+    // 「振动反馈」总开关的值（42 §5.3 / 05 §881）。
+    // 修复前全工程**一处发震都没有**（`HapticTier` 定义了五档却没人用），
+    // 于是这个开关拨来拨去界面没有任何可观测差异。现在由它门控全应用的触觉反馈。
+    val appearanceRuntime = remember(context) { AppearanceRuntimeHolder.of(context) }
+    val vibrationEnabled by appearanceRuntime.vibrationEnabled.collectAsStateWithLifecycle()
+
+    /**
+     * 已门控的触觉入口：总开关为关时 `fire()` 什么也不做（42 §5.3「关 → 一次都不发」）。
+     *
+     * **门控放在这里、不放在每个调用点**：调用点各判一遍，迟早漏一处，
+     * 后果就是「用户明确关掉振动后仍被震」（05 §881 明写了这个后果）。
+     * `remember` 的键包含 `vibrationEnabled`，拨开关后整棵树立刻拿到新的门控实例。
+     */
+    val hapticsGate: HapticsGate = remember(vibrationEnabled, context) {
+        HapticsGate { tier -> Haptics.vibrate(context, tier, vibrationEnabled) }
+    }
+
     // 深链：冷启动与热启动共用 DeepLinkBus，通道「保留最后一个值」。
     val pendingDeepLink by DeepLinkBus.pending.collectAsStateWithLifecycle()
     LaunchedEffect(pendingDeepLink) {
@@ -157,65 +179,74 @@ fun WorkspaceApp() {
     val visibleTabs = hostState.visibleTabs()
     val overdueCount by hostState.overdueTodoCount.collectAsStateWithLifecycle()
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // ── 底栏层（z=20）：恒常驻，无条件参与组合，画在最底层 ──────────────
-        val barModifier = when (form) {
-            // 竖轨占满高度、贴左侧（01 §4 规则 1：宽屏留左侧 80dp、底部不留）
-            NavForm.Rail -> Modifier
-                .fillMaxHeight()
-                .align(Alignment.CenterStart)
-
-            // 底部横条贴底（内容高另加手势区，见 BottomBarScaffold）
-            else -> Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-        }
-        BottomBarScaffold(
-            form = form,
-            visibleTabs = visibleTabs,
-            selected = currentTab,
-            badgeCount = overdueCount,
-            onTabClick = { tab ->
-                if (tab == currentTab) {
-                    // 点已选中页签：不发路由、不压栈，只发一次「回顶」信号（02 §2.4）。
-                    // 计数器而非布尔开关——连续点两次要回顶两次。
-                    reselect.fire()
-                } else {
-                    navController.switchToTab(tab)
-                }
-            },
-            modifier = barModifier,
-        )
-
-        // ── 一级内容层 + 二级页（z=30）：NavHost 盖在底栏之上 ──────────────
-        NavHost(
-            navController = navController,
-            // 必须传**路由对象**，不能传字符串短名（02 §3.1 第 2 条、§9 第 2 条）。
-            startDestination = CourseTableRoute(),
-            modifier = Modifier
-                .fillMaxSize()
-                // 主标签页主动让出底栏；二级页占满整屏（02 §1 规则 1）。
-                .navBarAwarePadding(form = form, atTabRoot = atTabRoot),
-            enterTransition = { NavTransitions.pushEnter() },
-            exitTransition = { NavTransitions.pushExit() },
-            popEnterTransition = { NavTransitions.popEnter() },
-            popExitTransition = { NavTransitions.popExit() },
-        ) {
-            bindAllScreens(
-                navController = navController,
-                reselect = reselect,
-                onBack = { navController.popBackStack() },
-                profileSources = profileSources,
-            )
-        }
-
-        // ── 退出提示条（z=40）：底部自绘胶囊，贴底居中 ────────────────────
-        if (showExitHint) {
-            ExitHintBar(
-                text = TabBackExit.EXIT_HINT,
+    // 把已门控的触觉入口注入整棵界面树（42 §5.3：底栏、列表组件、课表页都读同一个总开关）。
+    // 用 CompositionLocalProvider 而不是逐层穿参：触觉是「整棵树的横切关注点」，
+    // 穿参会污染每一个中间组件的签名；而门控实例本身仍然是显式构造、可预览替换的。
+    CompositionLocalProvider(LocalHaptics provides hapticsGate) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // ── 底栏层（z=20）：恒常驻，无条件参与组合，画在最底层 ──────────────
+            val barModifier = when (form) {
+                // 竖轨占满高度、贴左侧（01 §4 规则 1：宽屏留左侧 80dp、底部不留）
+                NavForm.Rail -> Modifier
+                    .fillMaxHeight()
+                    .align(Alignment.CenterStart)
+    
+                // 底部横条贴底（内容高另加手势区，见 BottomBarScaffold）
+                else -> Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+            }
+            BottomBarScaffold(
                 form = form,
-                modifier = Modifier.align(Alignment.BottomCenter),
+                visibleTabs = visibleTabs,
+                selected = currentTab,
+                badgeCount = overdueCount,
+                onTabClick = { tab ->
+                    // 点任意页签发一次 45ms / 满振幅短震（02 §135、05 §702）。
+                    // 已选中页签也发——规格说的是「点任意页签」，不是「切到别的页签才发」。
+                    // 总开关关时 hapticsGate 内部直接返回，一次都不发（42 §5.3）。
+                    hapticsGate.fire(HapticTier.Navigation)
+                    if (tab == currentTab) {
+                        // 点已选中页签：不发路由、不压栈，只发一次「回顶」信号（02 §2.4）。
+                        // 计数器而非布尔开关——连续点两次要回顶两次。
+                        reselect.fire()
+                    } else {
+                        navController.switchToTab(tab)
+                    }
+                },
+                modifier = barModifier,
             )
+    
+            // ── 一级内容层 + 二级页（z=30）：NavHost 盖在底栏之上 ──────────────
+            NavHost(
+                navController = navController,
+                // 必须传**路由对象**，不能传字符串短名（02 §3.1 第 2 条、§9 第 2 条）。
+                startDestination = CourseTableRoute(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    // 主标签页主动让出底栏；二级页占满整屏（02 §1 规则 1）。
+                    .navBarAwarePadding(form = form, atTabRoot = atTabRoot),
+                enterTransition = { NavTransitions.pushEnter() },
+                exitTransition = { NavTransitions.pushExit() },
+                popEnterTransition = { NavTransitions.popEnter() },
+                popExitTransition = { NavTransitions.popExit() },
+            ) {
+                bindAllScreens(
+                    navController = navController,
+                    reselect = reselect,
+                    onBack = { navController.popBackStack() },
+                    profileSources = profileSources,
+                )
+            }
+    
+            // ── 退出提示条（z=40）：底部自绘胶囊，贴底居中 ────────────────────
+            if (showExitHint) {
+                ExitHintBar(
+                    text = TabBackExit.EXIT_HINT,
+                    form = form,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
     }
 }
