@@ -1,0 +1,446 @@
+package com.workspace.timetable.ui.screens.course
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import com.workspace.timetable.ui.screens.course.state.TimetableListState
+import com.workspace.timetable.ui.screens.course.state.TimetableRowUi
+import com.workspace.timetable.ui.screens.course.uikit.SecBottomSheet
+import com.workspace.timetable.ui.screens.course.uikit.SecCard
+import com.workspace.timetable.ui.screens.course.uikit.SecDialog
+import com.workspace.timetable.ui.screens.course.uikit.SecDivider
+import com.workspace.timetable.ui.screens.course.uikit.SecEmptyState
+import com.workspace.timetable.ui.screens.course.uikit.SecScaffold
+import com.workspace.timetable.ui.screens.course.uikit.SecSkeleton
+import com.workspace.timetable.ui.screens.course.uikit.SecTextField
+import com.workspace.timetable.ui.screens.course.uikit.SecToast
+import com.workspace.timetable.ui.screens.course.uikit.SecTopBar
+import com.workspace.timetable.ui.tokens.Tokens
+
+/**
+ * 15 第一部分：时间表列表页（TimetableListRoute）。
+ *
+ * 六件事：列出全部时间表、标出当前在用哪一张、新建、重命名、复制、删除；点行进编辑页。
+ *
+ * **不做**（15 §1）：不切换当前课表、不编辑节次时间、不搜索、不折叠分组、不侧滑删除、
+ * 不显示节次摘要（副行是「N 节课」）。
+ *
+ * 参数：`timetableId`（> 0 选中该行 / 0 自动落到当前在用行）。
+ *
+ * 只剩 1 条时：菜单「删除」置灰**并且**页尾出现「至少保留一个时间表」，两道防线同时存在。
+ * 无引用的表删除走 5 秒撤销窗口（窗口内不写库）；被引用的表**不走**撤销窗口。
+ */
+@Composable
+fun TimetableListScreen(
+    timetableId: Long = 0L,
+    onNavigate: (Any) -> Unit = {},
+    onClose: () -> Unit = {},
+    data: TimetableListData = rememberTimetableListData(),
+) {
+    var state by remember { mutableStateOf(TimetableListState(loading = true)) }
+
+    // 回到本页必须重读（15 §9 第 11 条）；id 变化也重读
+    LaunchedEffect(timetableId) {
+        state = data.load(timetableId)
+    }
+
+    SecScaffold {
+        SecTopBar(
+            title = "设置时间表",
+            onBack = onClose,
+            actionText = "新建",
+            actionEnabled = state.canCreate,
+            showDivider = true,
+            onAction = { state = state.copy(createDraft = "", createError = null) },
+        )
+
+        when {
+            state.loading -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(Tokens.Dim.pagePadding),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space3),
+                ) {
+                    repeat(3) { SecSkeleton(Tokens.Dim.listrowHeight3line) }
+                }
+            }
+
+            state.loadFailed -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    SecEmptyState(
+                        title = "时间表读取失败",
+                        desc = "请重试",
+                        actionText = "重试",
+                        onAction = { state = state.copy(loading = true, loadFailed = false) },
+                    )
+                }
+            }
+
+            state.isEmpty -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    SecEmptyState(
+                        title = "没有找到时间表数据",
+                        desc = "重建一张默认时间表即可继续使用\n默认 8 节，08:00 开始，每节 45 分钟",
+                        actionText = "重建默认时间表",
+                        onAction = {
+                            val ok = data.rebuildDefault()
+                            state = data.load(timetableId).copy(
+                                toast = if (ok) "已重建默认时间表" else "重建失败，请重试",
+                            )
+                        },
+                    )
+                }
+            }
+
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = Tokens.Dim.pagePadding, vertical = Tokens.Dim.space3),
+                ) {
+                    // 单张卡片包住全部行，行间分割线左右内缩 16
+                    SecCard(padding = Tokens.Dim.space0) {
+                        state.rows.forEachIndexed { index, row ->
+                            if (index > 0) SecDivider()
+                            TimetableListRow(
+                                row = row,
+                                onClick = {
+                                    // 点行：带 id、edit 模式、当时名称跳编辑页
+                                    onNavigate(
+                                        CourseSecRoutes.timetableEdit(
+                                            timetableId = row.id,
+                                            mode = "edit",
+                                            name = row.name,
+                                        ),
+                                    )
+                                },
+                                onLongClick = { state = state.copy(menuForId = row.id) },
+                            )
+                        }
+                    }
+
+                    // 仅 1 条时的页尾提示（与菜单置灰构成双防线）
+                    if (state.onlyOne) {
+                        Spacer(Modifier.height(Tokens.Dim.space3))
+                        Text(
+                            text = com.workspace.timetable.ui.screens.course.logic.TimetableText.LAST_ONE_HINT,
+                            style = Tokens.Type.caption,
+                            color = Tokens.Color.textTertiary,
+                            modifier = Modifier.padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space2),
+                        )
+                    }
+                }
+            }
+        }
+
+        SecToast(
+            text = state.toast,
+            durationMs = 2500L,
+            onDismiss = { state = state.copy(toast = null) },
+        )
+    }
+
+    // ── 长按菜单（底部面板四行）────────────────────────────────────────────
+    state.menuForId?.let { id ->
+        val row = state.rows.firstOrNull { it.id == id }
+        SecBottomSheet(onDismiss = { state = state.copy(menuForId = null) }) {
+            Text(
+                text = row?.name.orEmpty(),
+                style = Tokens.Type.caption,
+                color = Tokens.Color.textTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(Tokens.Dim.space2))
+            MenuRow("编辑") {
+                state = state.copy(menuForId = null)
+                if (row != null) {
+                    onNavigate(
+                        CourseSecRoutes.timetableEdit(
+                            timetableId = row.id,
+                            mode = "edit",
+                            name = row.name,
+                        ),
+                    )
+                }
+            }
+            MenuRow("重命名") {
+                state = state.copy(
+                    menuForId = null,
+                    renameTargetId = id,
+                    renameDraft = row?.name.orEmpty(),
+                    renameError = null,
+                )
+            }
+            MenuRow("复制") {
+                state = state.copy(menuForId = null)
+                val ok = data.copyTimetable(id)
+                state = data.load(timetableId).copy(toast = if (ok) "已复制" else "复制失败，请重试")
+            }
+            // 时间表数为 1 时置灰；即便被强行触发也只提示，不打开确认（15 §5）
+            MenuRow(
+                text = "删除",
+                danger = state.rows.size > 1,
+                enabled = state.rows.size > 1,
+            ) {
+                if (state.rows.size <= 1) {
+                    state = state.copy(menuForId = null, toast = "至少保留一个时间表")
+                } else {
+                    state = state.copy(menuForId = null, deleteTargetId = id)
+                }
+            }
+        }
+    }
+
+    // ── 新建对话框（名称经路由带到编辑页，本页不建库）─────────────────────
+    state.createDraft?.let { draft ->
+        SecDialog(
+            title = "新建时间表",
+            body = state.createError ?: "新建后进入上课时间设置（默认 8 节，08:00 起）",
+            leftText = "取消",
+            onLeft = { state = state.copy(createDraft = null, createError = null) },
+            rightText = "下一步",
+            onRight = {
+                val trimmed = draft.trim()
+                val existing = state.rows.map { it.name }.toSet()
+                when {
+                    trimmed.isEmpty() -> state = state.copy(createError = "请填写名称")
+                    trimmed in existing -> state = state.copy(createError = "已有同名时间表")
+                    else -> {
+                        state = state.copy(createDraft = null, createError = null)
+                        // 新建直接进编辑页，名称经路由带过去（15 §9 第 1 条）
+                        onNavigate(
+                            CourseSecRoutes.timetableEdit(
+                                timetableId = 0L,
+                                mode = "create",
+                                name = trimmed,
+                            ),
+                        )
+                    }
+                }
+            },
+            onDismiss = { state = state.copy(createDraft = null, createError = null) },
+        )
+    }
+
+    // ── 重命名对话框 ────────────────────────────────────────────────────────
+    state.renameDraft?.let { draft ->
+        SecDialog(
+            title = "重命名",
+            body = state.renameError,
+            leftText = "取消",
+            onLeft = { state = state.copy(renameDraft = null, renameError = null, renameTargetId = 0L) },
+            rightText = "确定",
+            onRight = {
+                val trimmed = draft.trim()
+                when {
+                    trimmed.isEmpty() -> state = state.copy(renameError = "请填写名称")
+                    trimmed.length > 24 -> state = state.copy(renameError = "名称最长 24 个字")
+                    else -> {
+                        val ok = data.rename(state.renameTargetId, trimmed)
+                        state = data.load(timetableId).copy(
+                            renameDraft = null,
+                            renameError = null,
+                            renameTargetId = 0L,
+                            toast = if (ok) "已重命名" else "重命名失败，请重试",
+                        )
+                    }
+                }
+            },
+            onDismiss = { state = state.copy(renameDraft = null, renameError = null, renameTargetId = 0L) },
+        )
+    }
+
+    // ── 删除确认（危险样式，遮罩不可点关闭）───────────────────────────────
+    state.deleteTargetId?.let { id ->
+        SecDialog(
+            title = "删除「${state.deleteTargetName}」？",
+            body = state.deleteBody,
+            leftText = "取消",
+            onLeft = { state = state.copy(deleteTargetId = null) },
+            rightText = "删除",
+            onRight = {
+                val refCount = state.rows.firstOrNull { it.id == id }?.refCount ?: 0
+                state = data.delete(id, refCount).let { result ->
+                    data.load(timetableId).copy(
+                        deleteTargetId = null,
+                        pendingUndoId = result.undoableId,
+                        undoToastVisible = result.undoableId != null,
+                        toast = result.message,
+                    )
+                }
+            },
+            onDismiss = { state = state.copy(deleteTargetId = null) },
+            danger = true,
+            dismissOnOutside = false,
+        )
+    }
+
+    // ── 撤销窗口提示条（正文「已删除」+ 动作「撤销」，停留 5 秒）───────────
+    if (state.undoToastVisible) {
+        UndoToast(
+            onUndo = {
+                val id = state.pendingUndoId
+                if (id != null) data.cancelUndo()
+                state = data.load(timetableId).copy(pendingUndoId = null, undoToastVisible = false)
+            },
+            onTimeout = {
+                // 5 秒到期才真正删库（窗口内不写库，15 §9 第 7 条）
+                data.commitUndo()
+                state = data.load(timetableId).copy(pendingUndoId = null, undoToastVisible = false)
+            },
+        )
+    }
+}
+
+@Composable
+private fun TimetableListRow(
+    row: TimetableRowUi,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.Dim.listrowHeight3line)
+            .combinedClickableCompat(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = Tokens.Dim.space5),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = row.name,
+                style = Tokens.Type.title,
+                color = Tokens.Color.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(Tokens.Dim.space1))
+            Text(
+                text = row.periodText,
+                style = Tokens.Type.caption,
+                color = Tokens.Color.textTertiary,
+            )
+            Spacer(Modifier.height(Tokens.Dim.space1))
+            Text(
+                text = row.statusText,
+                style = if (row.isUsing) Tokens.Type.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) else Tokens.Type.caption,
+                color = if (row.isUsing) Tokens.Color.primary else Tokens.Color.textTertiary,
+            )
+        }
+        // 在用标记：20dp，两态外径相等（15 §9 第 10 条：不等会让整行文字左右跳动）
+        Box(
+            modifier = Modifier
+                .size(USING_MARK_SIZE)
+                .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
+                .background(if (row.isUsing) Tokens.Color.primary else androidx.compose.ui.graphics.Color.Transparent)
+                .then(
+                    if (row.isUsing) {
+                        Modifier
+                    } else {
+                        Modifier.border(
+                            Tokens.Dim.borderWidth,
+                            Tokens.Color.border,
+                            RoundedCornerShape(Tokens.Dim.radiusFull),
+                        )
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (row.isUsing) {
+                Text(text = "✓", style = Tokens.Type.captionXs, color = Tokens.Color.onAccent)
+            }
+        }
+        Spacer(Modifier.width(Tokens.Dim.space2))
+        Text(text = "›", style = Tokens.Type.body, color = Tokens.Color.iconSecondary)
+    }
+}
+
+@Composable
+private fun MenuRow(
+    text: String,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.Dim.listrowMin)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = Tokens.Dim.space4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = Tokens.Type.body,
+            color = when {
+                !enabled -> Tokens.Color.textDisabled
+                danger -> Tokens.Color.danger
+                else -> Tokens.Color.textPrimary
+            },
+        )
+    }
+}
+
+/** 撤销提示条：5 秒后自动提交删除。 */
+@Composable
+private fun UndoToast(onUndo: () -> Unit, onTimeout: () -> Unit) {
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(5000L)
+        onTimeout()
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space4)
+            .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+            .background(Tokens.Color.textPrimary.copy(alpha = 0.92f))
+            .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = "已删除", style = Tokens.Type.body, color = Tokens.Color.bgPage)
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = "撤销",
+            style = Tokens.Type.body,
+            color = Tokens.Color.bgPage,
+            modifier = Modifier.clickable(onClick = onUndo),
+        )
+    }
+}
+
+/** 点击 + 长按组合手势。 */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun Modifier.combinedClickableCompat(onClick: () -> Unit, onLongClick: () -> Unit): Modifier =
+    this.then(Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick))
+
+private val USING_MARK_SIZE = 20.dp
