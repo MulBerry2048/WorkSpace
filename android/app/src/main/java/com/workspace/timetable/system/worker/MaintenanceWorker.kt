@@ -138,27 +138,45 @@ data class AutoBackupResult(
 }
 
 /**
- * 自动备份执行入口（**接口先于实现**）。
+ * 自动备份执行入口（**接口先于实现**，保持最小）。
  *
- * 实现由 `system/backup` 提供（51 号文档归属 eng-e-plan）。本接口刻意保持最小：
- * Worker 只关心「备了没备成、失败原因是什么」。
+ * Worker 只关心「备了没备成、失败原因是什么」，不关心备份怎么生成、存哪、保留几份。
  *
- * 默认实现 [NoopAutoBackupRunner] 恒返回失败并说明「自动备份未接入」，
- * 保证在备份模块落地前**整树可编译、任务可运行、失败原因可诊断**，
- * 而不是让 `App.kt` 卡在一个不存在的类上。
+ * **生产绑定**：`di/DomainModule.bindAutoBackupRunner`
+ * → [com.workspace.timetable.system.backup.AutoBackupRunnerImpl]
+ * → 内部调 `BackupRepository.autoBackup(dir)`（51 §4.8）。
+ *
+ * **历史**：本接口曾绑 [NoopAutoBackupRunner]（恒失败），使「自动备份从未执行」而日志无异常。
+ * 该类现标 `@Deprecated` 仅作可诊断兜底，不再进入生产绑定。
  */
 fun interface AutoBackupRunner {
     suspend fun run(): AutoBackupResult
 }
 
 /**
- * 占位实现：备份模块未接入时的默认绑定。
+ * 占位实现：`system/backup` 不可用时的可诊断兜底。
  *
- * TODO(S14-51): 由 `system/backup` 提供真实实现后，在 `di/DomainModule.kt`
- *   或备份模块自己的 Hilt Module 中 `@Binds` 替换本类。
- *   登记处：`临时/契约/placeholder-audit.md`。
+ * **已不再被 Hilt 绑定**。生产绑定见 `di/DomainModule.bindAutoBackupRunner`
+ * → [com.workspace.timetable.system.backup.AutoBackupRunnerImpl]。
+ *
+ * 保留本类的原因（而不是删除）：
+ * 1. 它仍是「备份模块缺失」场景下的**可诊断兜底**——恒返回失败并给出明确原因，
+ *    比让 DI 图直接缺失绑定要好；
+ * 2. 单测与 `@Preview` 需要一个不发 IO 的替身；
+ * 3. 删除会让 diff 变大，且可能打断他人对该符号的引用。
+ *
+ * ⚠️ **若哪天有人把它绑回去，自动备份会再次静默失效**——这正是「孤儿接线」第 4 类。
+ * 回归检查：`di-check.ps1` 之外，可 `grep NoopAutoBackupRunner` 确认它不再出现在
+ * `@Binds` 的实参位置。
  */
+@Deprecated(
+    message = "已被 system/backup/AutoBackupRunnerImpl 取代，不再绑定到 Hilt 图。生产路径请勿使用。",
+    replaceWith = ReplaceWith(
+        "AutoBackupRunnerImpl",
+        "com.workspace.timetable.system.backup.AutoBackupRunnerImpl",
+    ),
+)
 class NoopAutoBackupRunner @javax.inject.Inject constructor() : AutoBackupRunner {
     override suspend fun run(): AutoBackupResult =
-        AutoBackupResult.failure("自动备份尚未接入（system/backup 未落地）")
+        AutoBackupResult.failure("自动备份实现不可用（NoopAutoBackupRunner 是兜底占位，不应出现在生产绑定中）")
 }

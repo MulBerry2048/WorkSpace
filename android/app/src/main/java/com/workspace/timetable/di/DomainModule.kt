@@ -15,10 +15,10 @@ import com.workspace.timetable.domain.repository.impl.SettingsRepositoryImpl
 import com.workspace.timetable.domain.repository.impl.TimetableConfigRepositoryImpl
 import com.workspace.timetable.domain.repository.impl.TimetableRepositoryImpl
 import com.workspace.timetable.domain.repository.impl.TodoRepositoryImpl
+import com.workspace.timetable.system.backup.AutoBackupRunnerImpl
 import com.workspace.timetable.system.backup.BackupRepository
 import com.workspace.timetable.system.reminder.ReminderAlarmCanceller
 import com.workspace.timetable.system.worker.AutoBackupRunner
-import com.workspace.timetable.system.worker.NoopAutoBackupRunner
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -87,14 +87,21 @@ abstract class DomainModule {
     /**
      * 自动备份执行入口。
      *
-     * 当前绑定占位实现（恒失败并给出可诊断原因），保证 `MaintenanceWorker` 在
-     * `system/backup` 落地前可编译、可运行。备份模块就绪后在此替换为真实实现。
+     * 绑定 `system/backup` 的真实实现 [AutoBackupRunnerImpl]，它把
+     * [com.workspace.timetable.system.backup.BackupRepository.autoBackup]（`BackupRepository.kt:627`）
+     * 接进每日维护任务：私有目录 `filesDir/backup`、保留最近 7 份、按文件名倒序裁剪（51 §4.8）。
      *
-     * TODO(S14-51): 由 `system/backup` 提供实现后替换本绑定。
+     * ### 这里曾经绑的是占位实现（已修复的「孤儿接线」第 4 类）
+     * 此前绑的是 `NoopAutoBackupRunner`，它恒返回失败。后果是：每日维护任务照常运行、
+     * 日志无异常，但**自动备份从未真正执行**，用户以为有 7 份滚动备份、实际一份都没有。
+     * 这类缺陷不报错、不崩溃、不影响界面，只在「真正要恢复数据」时才暴露。
+     *
+     * `NoopAutoBackupRunner` 保留（标 `@Deprecated`）而不是删除：它仍是「备份模块不可用时的
+     * 可诊断兜底」，单测与 `@Preview` 场景也用得上；直接删会让 diff 变大且可能打断他人引用。
      */
     @Binds
     @Singleton
-    abstract fun bindAutoBackupRunner(impl: NoopAutoBackupRunner): AutoBackupRunner
+    abstract fun bindAutoBackupRunner(impl: AutoBackupRunnerImpl): AutoBackupRunner
 
     /**
      * 「取消全部系统闹钟」端口在提醒侧的实现（51 §3.2 第 11 步）。
