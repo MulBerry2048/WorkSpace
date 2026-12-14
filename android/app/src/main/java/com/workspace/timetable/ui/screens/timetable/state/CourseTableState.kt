@@ -115,8 +115,15 @@ class CourseTableState {
     var semesterAnchor: java.time.LocalDate? by mutableStateOf(null)
         private set
 
-    /** 写入学期锚点（第 1 周第一天）。 */
-    fun setSemesterAnchor(anchor: java.time.LocalDate?) {
+    /**
+     * 写入学期锚点（第 1 周第一天的绝对日期）。
+     *
+     * **函数名必须避开 `set` 前缀**：`var semesterAnchor by mutableStateOf(...)` 在 JVM 层
+     * 已生成 `setSemesterAnchor(LocalDate;)V`（属性私有 setter 同样占签名），
+     * 再写一个 `fun setSemesterAnchor(...)` 会触发 `Platform declaration clash`。
+     * 语义上也更准确：这是「带归一化的写入」，不是裸 setter。
+     */
+    fun applySemesterAnchor(anchor: java.time.LocalDate?) {
         semesterAnchor = anchor
     }
 
@@ -656,16 +663,25 @@ class CourseTableState {
         periodSchedule = table
     }
 
-    /** 学期周数（从课表设置读）。 */
-    fun setSemesterWeeks(weeks: Int) {
+    /**
+     * 写入学期周数（从课表设置读），并把已有的三个周号夹进新范围。
+     *
+     * **函数名必须避开 `set` 前缀**：`var semesterWeeks` 在 JVM 层已占用
+     * `setSemesterWeeks(I)V`，同名函数会触发 `Platform declaration clash`。
+     */
+    fun applySemesterWeeks(weeks: Int) {
         semesterWeeks = weeks.coerceIn(1, 30)
         syncBaseWeek = syncBaseWeek.coerceIn(1, semesterWeeks)
         systemWeek = systemWeek.coerceIn(1, semesterWeeks)
         currentWeek = currentWeek.coerceIn(1, semesterWeeks)
     }
 
-    /** 每周起始日（1 = 周一，7 = 周日）。 */
-    fun setWeekStartDay(day: Int) {
+    /**
+     * 写入每周起始日：只有 7 按周日，其余一律按周一（`WeekMath.normalizeWeekStartDay` 同口径）。
+     *
+     * **函数名必须避开 `set` 前缀**（同 [applySemesterWeeks] 的理由）。
+     */
+    fun applyWeekStartDay(day: Int) {
         weekStartDay = if (day == 7) 7 else 1
     }
 

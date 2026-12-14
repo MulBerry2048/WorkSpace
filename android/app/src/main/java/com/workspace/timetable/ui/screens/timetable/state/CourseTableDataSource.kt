@@ -59,7 +59,7 @@ fun BindCourseTableData(
             systemWeekday = snapshot.systemWeekday,
         )
         state.applyPeriodSchedule(dataSource.periodSchedule(week))
-        state.setSemesterAnchor(dataSource.semesterAnchor())
+        state.applySemesterAnchor(dataSource.semesterAnchor())
     }
 }
 
