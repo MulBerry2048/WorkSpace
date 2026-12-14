@@ -4,6 +4,7 @@ import com.workspace.timetable.data.db.entity.CourseEntity
 import com.workspace.timetable.data.db.entity.PeriodEntity
 import com.workspace.timetable.data.db.entity.ScheduleEntity
 import com.workspace.timetable.data.db.entity.TimetableEntity
+import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -108,6 +109,31 @@ interface TimetableRepository {
 
     /** 数某课表课程行数（软删为空口径，渲染与课程清单用）。（03 §6.1 补充） */
     suspend fun countCourses(scheduleId: Long): Int
+
+    /**
+     * 取**某一天**实际要上的课（待办页「当天课程块」与课表页共用）。
+     *
+     * 这是「按日期取课」的唯一权威实现，调用方**不必**自己理解换算规则。
+     *
+     * ### 换算链（依据 03 §5.4 / 50 §6.1 / 15 号文档）
+     * 1. `app.currentTimetableId` 取当前时间表；取不到则取 id 最小的一张 → 再取其下 id 最小的课表；
+     * 2. 该课表的 `startDate`（键 `timetable.<timetableId>.startDate`）为锚点，
+     *    按 `weekStartDay` 归一到当周首日，算出该日期是第几周；
+     * 3. 该课表的 `semesterWeeks` 限制周次上界；周次位掩码不含该周 → 不算这天上；
+     * 4. 课程 `dayOfWeek` 必须等于该日期的 ISO 星期（1 = 周一 … 7 = 周日）；
+     * 5. 单周例外优先：该周被标记「不上」→ 该课程这天不上；否则用例外的星期与节次替换主表，
+     *    例外改到别的星期 → 这天不上；
+     * 6. 软删行（`deletedAt` 非空）一律排除。
+     *
+     * ### 三条边界（宁可多显示，不静默丢失）
+     * - **开学日未设置**（`startDate` 缺失）：不判周次，凡星期命中即算当天上（50 §6.1 同口径）；
+     * - 周次算出小于 1（日期早于开学日）：按第 1 周处理（03 §5.4「负数按第 1 周」）；
+     * - `semesterWeeks ≤ 0`：不限制周次上界。
+     *
+     * @param date 目标日期（本地时区语义，不含时分）
+     * @return 当天要上的课，按「起始节次升序、再按课程名升序」；无课返回空表
+     */
+    suspend fun coursesOnDate(date: LocalDate): List<CourseEntity>
 
     // ───────────────────────────────────────────── 节次
 

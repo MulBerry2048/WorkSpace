@@ -54,6 +54,10 @@ class SettingsRepositoryImpl @Inject constructor(
         return if (raw == 7) 7 else 1
     }
 
+    /** 依据 03 §10.4 第 59、60 条：读的是**时间表** id；缺失或解析失败返回 0。 */
+    override suspend fun currentTimetableId(): Long =
+        settingDao.getValue(SettingKeys.APP_CURRENT_TIMETABLE_ID)?.toLongOrNull() ?: 0L
+
     /** 依据 51 §5：值为 0 视为从未备份。 */
     override suspend fun lastBackupAt(): Long =
         settingDao.getValue(SettingKeys.APP_LAST_BACKUP_AT)?.toLongOrNull() ?: 0L

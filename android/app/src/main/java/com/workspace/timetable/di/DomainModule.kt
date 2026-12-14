@@ -15,6 +15,8 @@ import com.workspace.timetable.domain.repository.impl.SettingsRepositoryImpl
 import com.workspace.timetable.domain.repository.impl.TimetableConfigRepositoryImpl
 import com.workspace.timetable.domain.repository.impl.TimetableRepositoryImpl
 import com.workspace.timetable.domain.repository.impl.TodoRepositoryImpl
+import com.workspace.timetable.system.backup.BackupRepository
+import com.workspace.timetable.system.reminder.ReminderAlarmCanceller
 import com.workspace.timetable.system.worker.AutoBackupRunner
 import com.workspace.timetable.system.worker.NoopAutoBackupRunner
 import dagger.Binds
@@ -93,6 +95,20 @@ abstract class DomainModule {
     @Binds
     @Singleton
     abstract fun bindAutoBackupRunner(impl: NoopAutoBackupRunner): AutoBackupRunner
+
+    /**
+     * 「取消全部系统闹钟」端口在提醒侧的实现（51 §3.2 第 11 步）。
+     *
+     * 端口由 `system/backup/BackupRepository` 定义、由本模块提供实现，
+     * 使备份模块不依赖提醒调度器，两个模块可各自编译。
+     *
+     * 顺序硬约束：恢复与清空路径必须**先取消闹钟、再清空注册表**。
+     */
+    @Binds
+    @Singleton
+    abstract fun bindAlarmCanceller(
+        impl: ReminderAlarmCanceller,
+    ): BackupRepository.AlarmCanceller
 
     /** 时间来源：仓储实现的 `clock: () -> Long` 由此提供，测试可替换为固定时刻。 */
     companion object {

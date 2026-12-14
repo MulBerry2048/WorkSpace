@@ -1,14 +1,20 @@
 package com.workspace.timetable.domain.repository.impl
 
+import com.workspace.timetable.data.db.dao.CourseExceptionDao
 import com.workspace.timetable.data.db.dao.PeriodDao
 import com.workspace.timetable.data.db.dao.TimetableDao
 import com.workspace.timetable.data.db.entity.CourseEntity
 import com.workspace.timetable.data.db.entity.PeriodEntity
 import com.workspace.timetable.data.db.entity.ScheduleEntity
+import com.workspace.timetable.data.db.entity.SettingKeys
 import com.workspace.timetable.data.db.entity.TimetableEntity
 import com.workspace.timetable.data.settings.SettingsStore
 import com.workspace.timetable.domain.repository.TimetableRepository
 import com.workspace.timetable.domain.repository.TransactionRunner
+import com.workspace.timetable.domain.time.TimeFormats
+import com.workspace.timetable.domain.time.WeekMath
+import com.workspace.timetable.domain.timetable.DayCourseFilter
+import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,6 +39,7 @@ import javax.inject.Singleton
 class TimetableRepositoryImpl @Inject constructor(
     private val timetableDao: TimetableDao,
     private val periodDao: PeriodDao,
+    private val courseExceptionDao: CourseExceptionDao,
     private val settings: SettingsStore,
     private val tx: TransactionRunner,
     private val clock: () -> Long,
@@ -209,6 +216,62 @@ class TimetableRepositoryImpl @Inject constructor(
 
     /** 依据 03 §6.1「数某课表的课程行数，软删列为空」。 */
     override suspend fun countCourses(scheduleId: Long): Int = timetableDao.countCourses(scheduleId)
+
+    /**
+     * 依据 03 §5.4 / 50 §6.1 / 15 号文档：按日期取当天实际要上的课。
+     *
+     * 换算链逐条对应接口 KDoc 的六步；边界三态（无开学日 / 周次小于 1 / 学期周数非正）按
+     * 「宁可多显示，不静默丢失」处理。
+     *
+     * 为什么不把这段放进页面：eng-f（待办页）与 eng-d1（课表页）都要用，
+     * 两处各写一遍必然在「单周例外改星期」「开学日缺失」这类分支上分叉。
+     */
+    override suspend fun coursesOnDate(date: LocalDate): List<CourseEntity> {
+        // ① 当前时间表 → 其下 id 最小的课表
+        val currentTimetableId = settings.currentTimetableId()
+        val timetable = timetableDao.getTimetable(currentTimetableId)
+            ?: timetableDao.getAllTimetablesSnapshot().firstOrNull()
+            ?: return emptyList()
+        val schedule = timetableDao.getSchedulesByTimetable(timetable.id).minByOrNull { it.id }
+            ?: return emptyList()
+
+        // ② 周次换算所需的开学日与每周起始日（判定本身在 DayCourseFilter 里，只有一份实现）
+        val startDateText = settings.getString(SettingKeys.timetableStartDate(timetable.id))
+
+        // ③ 课程与例外
+        val courses = timetableDao.getCourses(schedule.id)
+        val exceptions = courseExceptionDao.getBySchedule(schedule.id)
+            .groupBy { it.courseId }
+        // 例外按周次索引（同课同周只有一条，03 §4.2）
+        val weekIndexForLookup = startDateText
+            ?.let { TimeFormats.parseDate(it) }
+            ?.let { WeekMath.anchorOf(it, WeekMath.normalizeWeekStartDay(schedule.weekStartDay)) }
+            ?.let { WeekMath.weekIndexOf(it, date) }
+            ?.coerceAtLeast(1)
+
+        return courses.filter { course ->
+            val exception = weekIndexForLookup?.let { wk ->
+                exceptions[course.id]?.firstOrNull { it.weekIndex == wk }
+            }
+            val decision = DayCourseFilter.decide(
+                input = DayCourseFilter.Input(
+                    dayOfWeek = course.dayOfWeek,
+                    weekBits = course.weekBits,
+                    deletedAt = course.deletedAt,
+                    semesterWeeks = schedule.semesterWeeks,
+                    weekStartDay = schedule.weekStartDay,
+                    startDate = startDateText,
+                    exception = exception?.let {
+                        DayCourseFilter.Exception(skipped = it.skipped, dayOfWeek = it.dayOfWeek)
+                    },
+                ),
+                date = date,
+            )
+            decision is DayCourseFilter.Decision.Take
+        }
+            // 返回顺序：起始节次升序，再按课程名升序（稳定可复现）
+            .sortedWith(compareBy({ it.startPeriod }, { it.name }))
+    }
 
     // ───────────────────────────────────────────── 节次
 

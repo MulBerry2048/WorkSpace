@@ -6,7 +6,6 @@ import android.content.Intent
 import android.util.Log
 import com.workspace.timetable.data.db.entity.ReminderRegistryEntity
 import com.workspace.timetable.domain.reminder.ReminderPolicy
-import com.workspace.timetable.domain.reminder.ReminderTargetKind
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.runBlocking

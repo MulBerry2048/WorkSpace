@@ -29,6 +29,13 @@ interface SettingsRepository {
     /** 某时间表的每周起始日；只有 7 按周日，其余一律按周一（50 §6.1）。 */
     suspend fun timetableWeekStartDay(timetableId: Long): Int
 
+    /**
+     * 当前选中的**时间表** id；键不存在或解析失败返回 0（0 = 没给）。
+     *
+     * 注意是**时间表** id，不是课表 id（03 §10.4 第 59、60 条：两个 id 空间不得混用）。
+     */
+    suspend fun currentTimetableId(): Long
+
     // ───────────────────────────────────────────── 备份域（51 §4.10 / §2.3）
 
     /** 上次备份时刻（epoch 毫秒）；0 视为从未备份（51 §5）。 */
