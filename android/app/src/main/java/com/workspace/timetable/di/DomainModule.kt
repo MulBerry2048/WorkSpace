@@ -1,0 +1,88 @@
+package com.workspace.timetable.di
+
+import com.workspace.timetable.domain.repository.PlanRepository
+import com.workspace.timetable.domain.repository.ProjectRepository
+import com.workspace.timetable.domain.repository.ReminderRegistryRepository
+import com.workspace.timetable.domain.repository.SettingsRepository
+import com.workspace.timetable.domain.repository.TimetableConfigRepository
+import com.workspace.timetable.domain.repository.TimetableRepository
+import com.workspace.timetable.domain.repository.TodoRepository
+import com.workspace.timetable.domain.repository.TransactionRunner
+import com.workspace.timetable.domain.repository.impl.PlanRepositoryImpl
+import com.workspace.timetable.domain.repository.impl.ProjectRepositoryImpl
+import com.workspace.timetable.domain.repository.impl.ReminderRegistryRepositoryImpl
+import com.workspace.timetable.domain.repository.impl.SettingsRepositoryImpl
+import com.workspace.timetable.domain.repository.impl.TimetableConfigRepositoryImpl
+import com.workspace.timetable.domain.repository.impl.TimetableRepositoryImpl
+import com.workspace.timetable.domain.repository.impl.TodoRepositoryImpl
+import dagger.Binds
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+/**
+ * domain 层注入（B1）。
+ *
+ * 只做两件事：
+ * 1. 把 7 个 Repository 抽象绑定到 `domain/repository/impl/` 的实现；
+ * 2. 提供 [TransactionRunner] 的绑定（实现是 `di/RoomTransactionRunner`）。
+ *
+ * ### 分层边界
+ * 本文件位于 `di/`，可以 import data 层；`domain/` 下的**纯逻辑包**零 DAO 依赖，
+ * 因此纯逻辑可脱离 Android 独立编译与断言（已用 190 条断言验证）。
+ *
+ * ### 时间来源
+ * 仓储实现的时间来源统一用 [System::currentTimeMillis]，通过构造参数注入以便断言；
+ * 这里用 `@Provides` 提供 `() -> Long`，避免每个实现各自调系统时钟
+ * （50 源码依据第 36 条：时间来源必须注入、时区取系统默认）。
+ */
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class DomainModule {
+
+    // ───────────────────────────────────────────── Repository 绑定
+
+    @Binds
+    @Singleton
+    abstract fun bindTimetableRepository(impl: TimetableRepositoryImpl): TimetableRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTimetableConfigRepository(
+        impl: TimetableConfigRepositoryImpl,
+    ): TimetableConfigRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindPlanRepository(impl: PlanRepositoryImpl): PlanRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTodoRepository(impl: TodoRepositoryImpl): TodoRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindProjectRepository(impl: ProjectRepositoryImpl): ProjectRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindSettingsRepository(impl: SettingsRepositoryImpl): SettingsRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindReminderRegistryRepository(
+        impl: ReminderRegistryRepositoryImpl,
+    ): ReminderRegistryRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTransactionRunner(impl: RoomTransactionRunner): TransactionRunner
+
+    /** 时间来源：仓储实现的 `clock: () -> Long` 由此提供，测试可替换为固定时刻。 */
+    companion object {
+        @Provides
+        fun provideClock(): () -> Long = System::currentTimeMillis
+    }
+}
