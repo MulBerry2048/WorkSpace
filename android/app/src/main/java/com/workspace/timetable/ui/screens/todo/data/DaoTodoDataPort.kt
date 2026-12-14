@@ -33,12 +33,13 @@ import kotlinx.coroutines.flow.flow
  * [SettingsStore] 直接提供」。本簇要读写的是通用键（`todo.*` / `reminder.master` 等），
  * 按该口径应走 [SettingsStore]。
  *
- * ## 两处「端口有、仓储没有」的能力
+ * ## Flow 能力现状（两处已真订阅，两处仍是快照）
  *
- * `observeDayList` / `observeOverdueCount` / `observeDoneCount` 在 `TodoRepository` 里没有
- * Flow 版本（接口无 Flow 成员）。当前实现退化为**按需快照流**（[flowOf]），
- * 配合页面侧每次写入后主动 `reload()`，行为等价；待 eng-b 补上 Flow 观察方法后
- * 换成真正的数据库订阅即可（只需改本文件两行）。
+ * - **真订阅**：`observeOverdueCount` 委托 `TodoRepository.observeOverdueCount`（eng-b `72a8c97` 已补），
+ *   底栏角标随数据自动刷新。**口径只有一个来源，本类不再自己算一遍。**
+ * - **仍是快照**：`observeDayList` / `observeDoneCount` 在 `TodoRepository` 里还没有对应 Flow 成员，
+ *   当前实现是「订阅时取一次」的快照流，配合页面每次写入后 `reload()`，行为等价。
+ *   待 eng-b 补 Flow 观察方法后，本文件改三行即可换成真订阅。
  *
  * ## 无假数据
  *
@@ -68,27 +69,11 @@ class DaoTodoDataPort @Inject constructor(
     /**
      * 「未完成且已逾期」条数（底栏角标口径，02 §2.4 / 00 §8）。
      *
-     * 逾期判据与 [com.workspace.timetable.ui.screens.todo.logic.TodoBadge.counts] 完全一致：
-     * 未完成 + 未软删 + `ownerDate <= today`。**零填充 yyyy-MM-dd 的字符串序即日期序**，
-     * 但这里仍走日期解析，非法日期不计入（与逻辑层同口径，避免两套判据）。
+     * 直接委托 [TodoRepository.observeOverdueCount]（eng-b 提供真数据库订阅），
+     * 底栏角标因此会随数据变化自动刷新，无需页面手动重算。
      */
-    override fun observeOverdueCount(today: String): Flow<Int> = flow {
-        emit(countOverdue(today))
-    }
-
-    /**
-     * 主动计算逾期条数（供页面在写入后直接调用，不依赖 Flow 重新订阅）。
-     */
-    suspend fun countOverdue(today: String): Int {
-        val now = com.workspace.timetable.ui.screens.todo.logic.TodoViewDate.parse(today) ?: return 0
-        return todoRepository.getAllTodos().count { todo ->
-            if (todo.done) return@count false
-            if (todo.deletedAt != null) return@count false
-            val owner = com.workspace.timetable.ui.screens.todo.logic.TodoViewDate
-                .parse(todo.ownerDate) ?: return@count false
-            !owner.isAfter(now)
-        }
-    }
+    override fun observeOverdueCount(today: String): Flow<Int> =
+        todoRepository.observeOverdueCount(today)
 
     override fun observeDoneCount(date: String): Flow<Int> = flow {
         emit(todoRepository.getDayTodos(date).count { it.done })
