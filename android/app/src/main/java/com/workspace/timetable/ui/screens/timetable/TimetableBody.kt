@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -26,10 +27,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.workspace.timetable.ui.screens.timetable.geometry.GridGeometry
+import com.workspace.timetable.ui.screens.timetable.gesture.WeekPagerMath
+import com.workspace.timetable.ui.screens.timetable.gesture.rememberTimetableGestures
+import com.workspace.timetable.ui.screens.timetable.gesture.timetableWeekGestures
 import com.workspace.timetable.ui.screens.timetable.logic.PeriodMath
 import com.workspace.timetable.ui.screens.timetable.model.PageStateLogic
 import com.workspace.timetable.ui.screens.timetable.render.CenterEmptyHint
 import com.workspace.timetable.ui.screens.timetable.render.CourseBlockCard
+import com.workspace.timetable.ui.screens.timetable.render.NowTimeLine
 import com.workspace.timetable.ui.screens.timetable.render.PeriodAxisCell
 import com.workspace.timetable.ui.screens.timetable.render.SkeletonGrid
 import com.workspace.timetable.ui.screens.timetable.render.TodayColumnStrip
@@ -153,10 +158,10 @@ private fun WeekHeader(
                     maxLines = 1,
                 )
             }
-            columns.forEach { day ->
+            columns.forEachIndexed { index, day ->
                 WeekDayCell(
                     dayOfWeek = day,
-                    dayNumber = weekendDayNumber(state, day),
+                    dayNumber = dayNumberFor(state, index),
                     isToday = day == state.systemWeekday,
                     sameWeekdayMarker = false,
                     dimmed = false,
@@ -194,7 +199,44 @@ private fun GridBody(
     val contentWidth = columnWidth * columns.size.coerceAtLeast(1)
     val contentHeight = rowHeight * state.periodCount
 
-    Box(modifier = modifier.fillMaxWidth()) {
+    // 横向换周手势（11 号文档）：死区取系统 touchSlop，1:1 跟手，松手走真出界判定
+    val gestureHandler = rememberTimetableGestures(state)
+
+    // 惯性帧循环：只在惯性在跑时启动（11 §4.4）
+    LaunchedEffect(state.inertiaRunning) {
+        if (!state.inertiaRunning) return@LaunchedEffect
+        val tier = WeekPagerMath.tierFor(state.inertiaSpeed)
+        var lastNanos = 0L
+        while (state.inertiaRunning) {
+            withFrameNanos { now ->
+                val dtMs = if (lastNanos == 0L) 16f else (now - lastNanos) / 1_000_000f
+                lastNanos = now
+                state.stepFlingFrame(dtMs, tier.decayPerMs, tier.stopPxS)
+            }
+        }
+    }
+
+    // 回弹到 0（真出界，11 §5.2）：弹簧结束后归零
+    LaunchedEffect(state.springRunning) {
+        if (!state.springRunning) return@LaunchedEffect
+        var elapsed = 0L
+        var lastNanos = 0L
+        while (state.springRunning && elapsed < WeekPagerMath.SPRING_TIMEOUT_MS) {
+            withFrameNanos { now ->
+                if (lastNanos == 0L) lastNanos = now
+                elapsed = (now - lastNanos) / 1_000_000L
+            }
+        }
+        state.finishSpringBack()
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            // 手势挂在视口而不是内容层：内容层自己会平移，
+            // 挂上去会让手势坐标随自身位移反向变化，形成稳定振荡（10 §9 第 19 条）
+            .timetableWeekGestures(gestureHandler),
+    ) {
         Row(modifier = Modifier.fillMaxSize().verticalScroll(scroll)) {
             // ── 节次轴：整条一起抬到课程块之上（z = 5，10 §9 第 10 条）──
             Column(modifier = Modifier.width(axisWidth)) {
@@ -207,7 +249,7 @@ private fun GridBody(
                     )
                     val (start, end) = axisTextsFor(
                         indexNum = p,
-                        table = emptyList(),
+                        table = state.periodSchedule,
                         periodMinutes = PeriodMath.FALLBACK_PERIOD_MINUTES,
                         breakMinutes = PeriodMath.FALLBACK_BREAK_MINUTES,
                     )
@@ -292,10 +334,29 @@ private fun GridBody(
 
                     // 中央无课提示（10 §2.8 第 7 层）
                     if (state.showCenterEmptyHint) {
-                        CenterEmptyHint(modifier = Modifier.matchParentSize())
+                        CenterEmptyHint(modifier = Modifier.fillMaxSize())
                     }
                 }
             }
+        }
+
+        // 当前时间红线（10 §2.8 第 9 层 / 10 §9 第 12 条）：
+        // **视口级装饰**，挂在最外层 Box 上，不随七列区的横向平移而移动。
+        // 只有「正在看本周」且今天在可见列里才画（10 §2.8）。
+        val nowRow = PeriodMath.nowLineRow(
+            nowMinuteOfDay = state.nowMinuteOfDay,
+            table = state.periodSchedule,
+            periodCount = state.periodCount,
+        )
+        val todayVisible = GridGeometry.columnIndexOfDay(columns, state.systemWeekday) != null
+        if (todayVisible &&
+            state.visualWeek == state.systemWeek &&
+            PeriodMath.shouldDrawNowLine(nowRow, state.periodCount)
+        ) {
+            NowTimeLine(
+                axisWidth = axisWidth,
+                rowOffset = rowHeight * nowRow,
+            )
         }
     }
 }
@@ -334,10 +395,16 @@ private fun GridLines(
 private const val SKELETON_ROWS: Int = 13
 
 /**
- * 某列在「本周 7 天」中的日号（1~7）。
+ * 某列日期格的日号（10 §2.6）。
  *
- * 真实日历映射需要「开学时间 + 当前周」算绝对日期，属课表设置（eng-a-core）的契约；
- * 未就位前用「周内第几天」占位，且**不影响周次、网格与课程块定位**。
- * TODO(eng-a-core): 开学时间契约到位后替换为绝对日期。
+ * 有学期锚点时按**真实日历**算：`第 1 周第一天 + (视觉周 − 1) × 7 + 列内偏移`，
+ * 取 `dayOfMonth`；锚点缺失时退化为「周内第几天」，
+ * 且**不影响**周次、网格与课程块定位（只是日期数字退化为 1~7）。
+ *
+ * @param columnIndex 该列在可见列序中的下标（0 起）
  */
-private fun weekendDayNumber(state: CourseTableState, dayOfWeek: Int): Int = dayOfWeek
+private fun dayNumberFor(state: CourseTableState, columnIndex: Int): Int {
+    val anchor = state.semesterAnchor ?: return columnIndex + 1
+    val weekOffset = (state.visualWeek - 1).coerceAtLeast(0) * 7L
+    return anchor.plusDays(weekOffset + columnIndex).dayOfMonth
+}

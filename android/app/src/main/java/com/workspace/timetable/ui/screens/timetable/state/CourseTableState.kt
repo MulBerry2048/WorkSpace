@@ -107,10 +107,10 @@ class CourseTableState {
         private set
 
     /**
-     * 第 1 周第一天的绝对日期（由 ViewModel 按「开学日 + 每周起始日」算出）。
+     * 第 1 周第一天的绝对日期（由数据源按「开学日 + 每周起始日」算出）。
      *
      * 为 null 时日期格退化为「周内第几天」，**不影响**周次、网格与课程块定位。
-     * 见 `CourseTableViewModel.resolveAnchor`。
+     * 写入点见 `DaoCourseTableDataSource.semesterAnchor()`。
      */
     var semesterAnchor: java.time.LocalDate? by mutableStateOf(null)
         private set
