@@ -519,8 +519,7 @@ fun DataManageScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(Tokens.Dim.space6))
-                // 「确定」改为动词「选好了」以外的语义化文案会偏离文档；此处动作是「确认当前勾选」，
-                // 文档 43 §3.6 原文即「确定」——保留原文，但按钮几何与样式统一走 ui/common。
+                // 备份范围是**非破坏性**弹框：43 §3.6 表逐字给出按钮文案「确定」，恒可点。
                 DialogButtons(
                     confirmText = "确定",
                     onConfirm = { scopeDialogOpen = false },

@@ -295,7 +295,9 @@ fun ProfileScreen(
                 hint = ProfileText.NAME_DIALOG_HINT,
                 counter = nameCounter(nameDraft),
                 singleLine = true,
-                confirmVerb = "保存",
+                // 昵称框是**非破坏性**动作：40 §5.3 第 3 步明文写「点『确定』」，
+                // 故此处用「确定」。05 §0 约定 5 的「写动词、不写确定」只约束破坏性动作。
+                confirmVerb = "确定",
                 onConfirm = {
                     // 去空格后为空 → 不写库、不关框（40 §5.3 第 3 步 / §9 第 14 条）。
                     val committed = commitName(nameDraft)
@@ -319,7 +321,8 @@ fun ProfileScreen(
                 hint = ProfileText.SIGNATURE_DIALOG_HINT,
                 counter = signatureCounter(signatureDraft),
                 singleLine = false,
-                confirmVerb = "保存",
+                // 签名框同样非破坏性；与昵称框一致用「确定」（40 §5.3 同族口径）。
+                confirmVerb = "确定",
                 onConfirm = {
                     signatureDialogOpen = false
                     val committed = commitSignature(signatureDraft)
