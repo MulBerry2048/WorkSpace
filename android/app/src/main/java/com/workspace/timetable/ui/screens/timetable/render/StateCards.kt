@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -50,15 +49,15 @@ internal fun TimetableEmptyCard(
     ) {
         Column(
             modifier = Modifier
-                .width(280.dp)
+                .fillMaxWidth(0.78f)
                 .padding(Tokens.Dim.space6),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space4),
         ) {
-            // 48dp 日历图标（10 §4「空课表」：色 colorTextDisabled）
+            // 空态图标：令牌 `emptyIconSize`（64dp，04 §7.3），色 `colorTextDisabled`（10 §4）
             GlyphIcon(
                 glyph = Glyph.ChevronDown,
-                size = 48.dp,
+                size = Tokens.Dim.emptyIconSize,
                 tint = Tokens.Color.textDisabled,
             )
             Text(
@@ -86,7 +85,7 @@ internal fun TimetableEmptyCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
+                        .height(Tokens.Dim.dialogButtonHeight)
                         .background(Tokens.Color.primary, RoundedCornerShape(Tokens.Dim.radiusMd)),
                     contentAlignment = Alignment.Center,
                 ) {

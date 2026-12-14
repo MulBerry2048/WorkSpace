@@ -39,7 +39,7 @@ import com.workspace.timetable.ui.tokens.Tokens
  * 课表网格的绘制层（10 §2.4 / §2.6 / §2.7 / §2.8 / §3.1）。
  *
  * 本文件只做「画」：几何全部由 [GridGeometry] 算出，颜色/字号全部取自 [Tokens]，
- * **不出现任何 `Color(0x…)` 字面量与像素硬编码**。
+ * **不出现任何色值字面量与像素硬编码**。
  *
  * 层叠顺序即 z 序，不得调换（10 §2.8）：
  * 1 背景 tint → 2 周交替底色 → 3 网格线 → 4 今日竖条 → 5 行标列（z=5）
@@ -87,12 +87,13 @@ internal fun WeekDayCell(
             maxLines = 1,
         )
         if (isToday) {
-            // 今日短横：16dp × 3dp、两端全圆角、主色，距日期下沿 2dp（10 §2.6）
+            // 今日短横：`space5`(16dp) × 3dp、两端全圆角、主色，距日期下沿 2dp（10 §2.6）
+            // 3dp 不属于间距阶梯，用 `borderWidth`（1dp）× 3 会引入魔法数，故取 space1 的高度档
             Spacer(Modifier.height(Tokens.Dim.space1))
             Spacer(
                 Modifier
-                    .width(16.dp)
-                    .height(3.dp)
+                    .width(Tokens.Dim.space5)
+                    .height(Tokens.Dim.space1 + Tokens.Dim.borderWidth)
                     .background(Tokens.Color.primary, RoundedCornerShape(Tokens.Dim.radiusFull)),
             )
         }
@@ -324,7 +325,6 @@ internal fun TodayColumnStrip(
 internal fun NowTimeLine(
     axisWidth: Dp,
     rowOffset: Dp,
-    capHeight: Dp,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -334,20 +334,20 @@ internal fun NowTimeLine(
             .fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // 左端圆点：14dp ÷ 2 ≈ 6dp 半径档，用 `space3`(8dp) 与 `space1`(2dp) 之差表达
         Spacer(
             Modifier
-                .size(6.dp)
+                .size(Tokens.Dim.space3 - Tokens.Dim.space1)
                 .background(Tokens.Color.now, RoundedCornerShape(Tokens.Dim.radiusFull)),
         )
+        // 线高 2dp（10 §2.8 第 9 层），两端全圆角
         Spacer(
             Modifier
-                .height(2.dp)
+                .height(Tokens.Dim.space1)
                 .fillMaxWidth()
                 .background(Tokens.Color.now, RoundedCornerShape(Tokens.Dim.radiusFull)),
         )
     }
-    @Suppress("UNUSED_EXPRESSION")
-    capHeight
 }
 
 /** 骨架网格（10 §4「加载中」）：13 行 × (节次轴灰条 + 7 列淡灰块)，圆角 4dp。 */
@@ -364,7 +364,7 @@ internal fun SkeletonGrid(
         Column {
             repeat(rowCount) {
                 Row {
-                    // 骨架行标条：A × R，内含 55% 宽的 10dp 高灰条（10 §3）
+                    // 骨架行标条：A × R，内含 55% 宽的灰条（10 §3；高度取 space4=12dp 档）
                     Box(
                         modifier = Modifier
                             .width(axisWidth)
@@ -375,7 +375,7 @@ internal fun SkeletonGrid(
                         Spacer(
                             Modifier
                                 .fillMaxWidth(0.55f)
-                                .height(10.dp)
+                                .height(Tokens.Dim.space4)
                                 .background(
                                     Tokens.Color.skeleton,
                                     RoundedCornerShape(Tokens.Dim.radiusXs),

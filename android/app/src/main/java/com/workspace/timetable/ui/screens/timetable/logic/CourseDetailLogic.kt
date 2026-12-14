@@ -27,6 +27,7 @@ object CourseDetailLogic {
     const val TEXT_EDIT: String = "编辑"
     const val TEXT_COPY: String = "复制"
     const val TEXT_DELETE: String = "删除"
+    const val TEXT_CANCEL: String = "取消"
     const val TEXT_DELETED: String = "已删除"
     const val TEXT_THIS_WEEK_SAVED: String = "已调整本周"
     const val TEXT_WEEK_UNSET: String = "未设置周次"
@@ -212,14 +213,12 @@ object CourseDetailLogic {
      * - 画面还在动（手势 / 惯性 / 吸附）或拖拽中 → 一律丢弃（10 §9 第 22 条）。
      */
     fun canOpenSheet(
-        viewWeekIsSystemWeek: Boolean,
         isGhostPane: Boolean,
         gestureInProgress: Boolean,
         dragging: Boolean,
     ): Boolean {
-        // viewWeekIsSystemWeek 不参与判定：非本周同样可点（12 §9.7 硬约束）
-        @Suppress("UNUSED_EXPRESSION")
-        viewWeekIsSystemWeek
+        // 「视图周是否等于系统本周」**刻意不参与判定**：非本周的课程块淡化只表达语义，
+        // 不是禁用（12 §9.7 硬约束）。因此该参数根本不需要传进来。
         if (isGhostPane) return false
         if (gestureInProgress) return false
         if (dragging) return false
