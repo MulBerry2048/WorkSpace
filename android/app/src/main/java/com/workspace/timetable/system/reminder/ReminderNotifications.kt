@@ -174,11 +174,29 @@ object ReminderNotifications {
     ): PendingIntent = buildRouteIntent(context, row.routeUri, notificationId)
 
     private fun buildRouteIntent(context: Context, routeUri: String, notificationId: Int): PendingIntent {
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            data = Uri.parse(routeUri)
-            // 单顶启动模式下再次点通知不会重建界面（02 §6 / 50 §5.2）
-            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            setPackage(context.packageName)
+        // ── 无深链时的降级：打开 App 主界面，而不是发一个必然被解析为 null 的地址 ──
+        //
+        // 02 §6 L450：深链是「通知点击回流」的**唯一通道**。解析端对
+        // courseId/planId/todoId <= 0 一律 return null（DeepLinks.kt L123/L129/L138）。
+        // 若这里仍发 `workspace://course?courseId=0`，用户点通知**什么都不会发生**，
+        // 而且**连崩溃日志都没有** —— 这类静默失效比崩溃更难排查。
+        // 因此：空串 → 不设 data、不带 scheme，直接拉起 MainActivity 的默认入口。
+        val hasDeepLink = routeUri.isNotBlank()
+        val intent = if (hasDeepLink) {
+            Log.i(TAG, "REMINDER_DEEPLINK_BUILT $routeUri")
+            Intent(Intent.ACTION_VIEW).apply {
+                data = Uri.parse(routeUri)
+                // 单顶启动模式下再次点通知不会重建界面（02 §6 / 50 §5.2）
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                setPackage(context.packageName)
+            }
+        } else {
+            Log.i(TAG, "REMINDER_DEEPLINK_SKIPPED 无有效 id，改为打开主界面")
+            Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                setPackage(context.packageName)
+            }
         }
         return PendingIntent.getActivity(
             context,

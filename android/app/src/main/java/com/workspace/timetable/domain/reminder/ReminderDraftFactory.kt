@@ -369,14 +369,46 @@ object ReminderDraftFactory {
         return if (trimmed.isNullOrEmpty()) timeText else "$timeText$BODY_SEPARATOR$trimmed"
     }
 
-    /** 课程深链（02 §6 / 50 §5.2）：`workspace://course?courseId=<id>&date=<yyyy-MM-dd>`。 */
+    /**
+     * 课程深链（02 §6 L454 / 50 §5.2）：`workspace://course?courseId=<正整数>&date=<yyyy-MM-dd>`。
+     *
+     * ### id 非法时返回空串，**不拼一个必然被拒的地址**
+     * 解析端（`ui/nav/DeepLinks.kt` L123）对 `courseId <= 0` 一律 `return null`，
+     * 而深链是「通知点击回流」的唯一通道（02 §6 L450）。
+     * 若这里拼出 `workspace://course?courseId=0&date=...`，用户点通知**什么都不会发生**，
+     * 且**连崩溃日志都没有**——比崩溃更难发现。
+     *
+     * 空串是「无深链」的约定值：通知端见空串就不设 data，改为直接打开 App 主界面，
+     * 用户至少能到达应用，而不是「点了没反应」。
+     */
     fun deepLinkCourse(courseId: Long, date: LocalDate): String =
-        "workspace://course?courseId=$courseId&date=${TimeFormats.formatDate(date)}"
+        if (courseId <= 0L) {
+            ""
+        } else {
+            "workspace://course?courseId=$courseId&date=${TimeFormats.formatDate(date)}"
+        }
 
-    /** 计划深链：`workspace://plan?planId=<id>&date=<yyyy-MM-dd>`。 */
+    /**
+     * 计划深链（02 §6 L455）：`workspace://plan?planId=<正整数>&date=<yyyy-MM-dd>`。
+     *
+     * ⚠️ **落到「待办页」，不是计划页**（02 §6 L455 明确如此）。
+     * 计划项在待办页的时间轴上呈现，用户点计划通知是要看它在时间轴上的位置，
+     * 因此 `planId` 本身不进路由，只用于「聚焦该计划」的一次性事件。
+     *
+     * `planId <= 0` → 返回空串（解析端 L129 会 `return null`，理由同 [deepLinkCourse]）。
+     */
     fun deepLinkPlan(planId: Long, date: LocalDate): String =
-        "workspace://plan?planId=$planId&date=${TimeFormats.formatDate(date)}"
+        if (planId <= 0L) {
+            ""
+        } else {
+            "workspace://plan?planId=$planId&date=${TimeFormats.formatDate(date)}"
+        }
 
-    /** 待办深链：`workspace://todo?todoId=<id>`。 */
-    fun deepLinkTodo(todoId: Long): String = "workspace://todo?todoId=$todoId"
+    /**
+     * 待办深链（02 §6 L456）：`workspace://todo?todoId=<正整数>` → 待办编辑页。
+     *
+     * `todoId <= 0` → 返回空串（解析端 L138 会 `return null`，理由同 [deepLinkCourse]）。
+     */
+    fun deepLinkTodo(todoId: Long): String =
+        if (todoId <= 0L) "" else "workspace://todo?todoId=$todoId"
 }
