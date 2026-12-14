@@ -75,16 +75,33 @@ abstract class ProfileSourcesModule {
     @Binds
     @Singleton
     abstract fun bindAboutSource(impl: AppInfoAboutSource): AboutSource
+
+    /**
+     * 文件系统探针：**真实实现**（D3/D4 接线的一部分）。
+     *
+     * 曾经的绑定是 [NoOpBackupDirectoryProbe]（恒 0 B / 无日志 / 空路径），后果是数据管理页
+     * 的「占用空间」「缓存」「备份文件位置」三处恒显示 0 与空串，
+     * 且「导出日志」行因为 `hasLogs=false` **永远禁用**——三处都是用户可见的假象。
+     *
+     * [ContextBackupDirectoryProbe] 带 `@Inject constructor(@ApplicationContext context)`，
+     * 是可注入的具体类型，所以用 `@Binds`。（`@Binds` 是抽象方法，只能写在
+     * `abstract class` 里，不能写进下面的 `object`。）
+     */
+    @Binds
+    @Singleton
+    abstract fun bindBackupDirectoryProbe(impl: ContextBackupDirectoryProbe): BackupDirectoryProbe
 }
 
 /**
- * 六、三个探针的 NoOp 绑定。
+ * 六、两个外观探针的 NoOp 绑定。
  *
  * 单独成 `object` Module 的原因见 [ProfileSourcesModule] 的 KDoc。
  *
  * 注意：`@Binds` **不能**用来绑 `object` 单例——`@Binds` 要求参数是「可注入的具体类型实例」，
- * 而 `object` 没有公开构造器。所以这三个（加上 [AppInfoAboutSource] 也可以选择走
- * `@Inject constructor` 而不用 `@Provides`）必须用 `@Provides` 手写返回。
+ * 而 `object` 没有公开构造器。所以这两个必须用 `@Provides` 手写返回。
+ *
+ * 本 Module 原来还提供 `BackupDirectoryProbe` 的 NoOp 绑定，D3/D4 接线时已换成
+ * [ContextBackupDirectoryProbe] 的真实绑定（见 [ProfileSourcesModule.bindBackupDirectoryProbe]）。
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -99,9 +116,4 @@ object ProfileNoOpModule {
     @Provides
     @Singleton
     fun provideAppearanceApplier(): AppearanceApplier = NoOpAppearanceApplier
-
-    /** 文件系统探针；拿到 `Context` 后替换这一条。 */
-    @Provides
-    @Singleton
-    fun provideBackupDirectoryProbe(): BackupDirectoryProbe = NoOpBackupDirectoryProbe
 }
