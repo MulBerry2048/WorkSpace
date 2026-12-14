@@ -1,0 +1,191 @@
+# 自检工具（tools/）
+
+本目录是「里程碑持久性检查」的实现。**任一检查退步，即代表对应里程碑被破坏。**
+
+本工程已发生过 4 次「提交污染 / 里程碑静默回退」。问题从来不是「没人检查」，而是「检查过，但结果散在十几个脚本里，没人每次都全跑」。本目录把每个里程碑绑到一个可复跑的检查上。
+
+---
+
+## 一、快速开始
+
+```powershell
+# 全量（含构建 + 单测，约 3-5 分钟）
+powershell -ExecutionPolicy Bypass -File tools\check\check-all.ps1
+
+# 仅静态检查（跳过构建与单测，约 10-30 秒）
+powershell -ExecutionPolicy Bypass -File tools\check\check-all.ps1 -SkipBuild
+
+# 无模拟器时（跳过读设备库的外键检查）
+powershell -ExecutionPolicy Bypass -File tools\check\check-all.ps1 -SkipBuild -SkipDevice
+
+# 单个脚本
+powershell -ExecutionPolicy Bypass -File tools\check\fake-data-check.ps1
+powershell -ExecutionPolicy Bypass -File tools\check\arch-check.ps1
+```
+
+**从任何目录调用都可以**——所有脚本会自动向上探测仓库根（见第四节）。
+
+---
+
+## 二、脚本清单与退出码语义
+
+| 脚本 | 检查什么 | 退出码语义 | 阻断交付 |
+|---|---|---|---|
+| `arch-check` | 架构分层：ui 不得 import `data.db.dao` / `AppDatabase` | 0 通过 / 1 违规 | 是 |
+| `dao-call-check` | DAO 调用一致性、表数与访问器数 | 0 / 1 | 是 |
+| `di-check` | 裸 `Context` 注入、`@Inject` 参数可解析 | 0 / 1 | 是 |
+| `deeplink-check` | 深链解析（三合法 + 一非法） | 0 / 1 | 是 |
+| `delete-semantics-check` | 软删 / 硬删 / 级联语义顺序 | 0 / 1 | 是 |
+| `system-hint-check` | 三条系统事实 → 提示行是否真能显示 | 0 / 1 | 是 |
+| `placeholder-check` | 23/23 路由无占位页（对照 `contracts/placeholder-audit.md`） | 0 / 1 | 是 |
+| `todo-check` | `TODO` / `FIXME` 与台账一致（对照 `contracts/todo-audit.md`） | 0 / 1 | 否（提示） |
+| `fake-data-check` | A 段生产假数据=0 / B 段已下线 Fake / C 段白名单 | 0 通过 / 1 A段>0 / 3 路径不存在 | 是 |
+| `fk-check` | 外键 CASCADE + SET_NULL 是否**真的在拦** | 0 / 1 / 3 | 是 |
+| `net-regression-check` | 净回退检测（BLOCK / WARN 分级） | 0 无 BLOCK / 1 有 BLOCK | 是（仅 BLOCK） |
+| `ref-window-check` | 破窗风险：引用方已暂存、被引用方未跟踪 | 0 / 1 / 3 | 是 |
+| `commit-guard` | 索引污染、纯删除、复活已删文件、HEAD 被推进 | 0 / 1 / 2 | 是 |
+| `build-guard` | 构建守卫（全局锁 + 内存阈值 + 日志） | **0 成功 / 1 构建失败 / 2 锁被占 / 3 内存低 / 4 环境非法** | 是 |
+| `run-tests-ascii` | 单测（在 ASCII 路径副本里跑） | **0 全绿 / 1 有失败 / 2 编译失败 / 3 环境不成立** | 是 |
+| `fire-flow-check` | 到点触发十步流程 + 顺序 | **2 = 结构通过但有待规格裁定项**（已裁定不改） | 否（已裁定） |
+| `plan-focus-check` | 计划深链聚焦链路 | **1 = 已知缺口，已裁定保留** | 否（已裁定） |
+| `check-all` | 汇总上面全部，出总表 | 0 全 BLOCK 通过 / 1 有 BLOCK 退步 / 3 环境不成立 | — |
+
+### 退出码通用约定
+
+| 码 | 含义 |
+|---|---|
+| `0` | 通过 |
+| `1` | 检查发现问题（或构建失败） |
+| `2` | 语义分歧 / 规格空白，需人裁定（或锁被占） |
+| `3` | 环境不成立（路径不存在、设备不在线、内存不足） |
+| `4` | 环境非法（`build-guard` 专用：找不到工程 / gradlew / 日志不可写） |
+
+**「已裁定保留」的项非 0 不算失败**：`fire-flow-check` 的 exit 2 与 `plan-focus-check` 的 exit 1 是**已知并已裁定**的规格空白，`check-all.ps1` 会把它们列在「已裁定」类别下，不影响总 EXIT。
+
+---
+
+## 三、契约台账（contracts/）
+
+| 文件 | 内容 |
+|---|---|
+| `data-api.md` | 数据层接口台账：14 表逐表字段、10 个 DAO 全签名、SettingsStore、SettingKeys、迁移与取证七坑 |
+| `s14-api.md` | 备份恢复 / 导入导出接口契约 |
+| `system-api.md` | 系统能力接口（提醒、通知渠道、闹钟） |
+| `tokens-audit.md` | 设计令牌清单 |
+| `ui-kit.md` | UI 组件契约 |
+| `placeholder-audit.md` | 占位页审计台账（23 路由 / 0 占位） |
+| `todo-audit.md` | `TODO` / `FIXME` 台账 |
+| `todo-cluster-audit.md` | 待办簇验收台账 |
+| `pending-audits.md` | 待审清单 |
+| `smoke-audit.md` | 冒烟验证记录 |
+| `build-lock.md` | 构建锁协议 |
+| `commit-lock.md` | 提交协议（A+C+E）与 7 条禁止命令 |
+| `portal-pattern.md` | 装配模式（Holder / EntryPoint 三块模板） |
+
+### 台账的双路径回退机制（重要）
+
+`placeholder-check.ps1` 与 `todo-check.ps1` 需要读台账，它们按这个顺序找：
+
+```
+① <仓库根>\tools\contracts\<台账>.md      ← 永久位置（本目录），优先
+② <仓库根>\..\临时\契约\<台账>.md          ← 会话期位置，回退
+```
+
+**所以：只拿到仓库（没有 `临时/` 目录）也能跑通。** 两个都找不到时抛 `exit 3` 并打印全部尝试过的路径。
+
+---
+
+## 四、路径定位：为什么脚本能从任何目录运行
+
+本工程有两种目录布局，脚本必须都能适应：
+
+| 布局 | 脚本位置 | `.git` 在哪 |
+|---|---|---|
+| 交付后 | `<仓库根>\tools\check\` | 祖先链上（`<仓库根>\.git`） |
+| 会话期 | `<对话目录>\临时\检查\` | **兄弟目录**（`<对话目录>\仓库\.git`） |
+
+**注意第二行**：`.git` 不在祖先链上，而是当前目录的**兄弟目录**里。所以「只向上探测 `.git`」在会话期必然失败。
+
+正确做法是每层同时查两个位置：
+
+```powershell
+$probe = $PSScriptRoot
+$repoRootFound = $null
+while ($probe) {
+    if (Test-Path (Join-Path $probe ".git")) { $repoRootFound = $probe; break }
+    $sibling = Join-Path $probe "仓库"
+    if (Test-Path (Join-Path $sibling ".git")) { $repoRootFound = $sibling; break }
+    $parent = Split-Path $probe -Parent
+    if ($parent -eq $probe) { break }
+    $probe = $parent
+}
+```
+
+### 变量命名规范（强制）
+
+历史上同一个 `$RepoRoot` 在不同脚本里指不同目录，已造成 3 次错误传递。**不许再用裸 `$RepoRoot`**：
+
+| 变量 | 指向 | 判定 |
+|---|---|---|
+| `$RepoDir` | 仓库根（含 `.git` 的那层） | `Test-Path "$RepoDir\.git"` |
+| `$AndroidDir` | `android/`（含 `gradlew.bat` 的那层） | `Test-Path "$AndroidDir\gradlew.bat"` |
+| `$SessionDir` | 会话目录（`临时/` 所在的那层） | `Split-Path $RepoDir -Parent` |
+| `$PkgDir` | 包根 | `Join-Path $AndroidDir "app\src\main\java\com\workspace\timetable"` |
+
+---
+
+## 五、几个检查背后的「为什么」
+
+### `fake-data-check` 为什么分三段
+
+```
+A 段 = 生产假数据点（必须修）
+B 段 = 已下线 Fake 类（带 IS_FAKE 自证，保留供 @Preview / 单测，不删）
+C 段 = 白名单合法例外
+```
+把三者混成一个数字会导致「以为还有 16 处要改，实际只有 8 处」，浪费人力。**行动清单只看 A 段。**
+
+B 段带 `[已下线]` / `[⚠ 仍有生产引用]` 标记，是**防回退钩子**：将来有人把某个 `FakeXxx` 接回生产，B 段会立刻标出。
+
+### `fk-check` 为什么不查 `PRAGMA foreign_keys` 的返回值
+
+`PRAGMA foreign_keys` 是**每连接**的，每个新建连接默认 `OFF`。`sqlite3` 命令行是一个全新连接，与 App 的连接无关。
+
+```
+$ sqlite3 workspace.db 'PRAGMA foreign_keys'
+0                       ← 这不代表 App 没启用外键！
+```
+
+`FK_ENABLED` 日志只证明「执行了 `PRAGMA foreign_keys = ON`」，**不证明约束真的在拦**。所以 `fk-check` 的做法是：在自己开了外键的连接里造测试行 → 删父表 → 验子表行数变化与关联列是否变 NULL。
+
+### `net-regression-check` 为什么分 BLOCK / WARN
+
+用真实回退事故 `dfa0b94` 反向验证时，「净减少就报」会报出 11 个文件，其中 8 个是**正常的页面替换**（占位页被真实页取代），真阳性只有 1 个（`App.kt` 删掉 `MaintenanceScheduler.schedule()` 接线）。
+
+误报率 73% 的 gate 会被绕过——人会习惯性忽略告警，比没有 gate 更糟。
+
+```
+BLOCK（exit 1）：关键标记丢失（@Upsert / PRAGMA / @Inject / MaintenanceScheduler…）
+                  + 接线代码被删（Log.* / execSQL / addCallback…）
+WARN （不阻断） ：净减少 —— 正常重构/替换也会命中，打印但不拦
+```
+
+### `run-tests-ascii` 为什么要在别的目录跑
+
+本工程路径含中文，JDK 的 `sun.jnu.encoding=GBK` 会让 Gradle 写入 test worker 的 classpath 文件里的中文路径乱码，JVM 因此报**假性** `ClassNotFoundException`（类其实已编译好）。
+
+所以脚本先 `robocopy` 到纯 ASCII 路径的副本，在副本里跑测试，再把 XML 证据回拷。
+
+摘要日志会记录「验证时刻 + 当时 HEAD + 被测源码 mtime 最大值」，**若 mtime 晚于构建开始会自报「结果可能过期」**——这是对「曾经通过被当成现在通过」的机器化防御。
+
+---
+
+## 六、维护约定
+
+1. 新增检查脚本时，**必须**：
+   - UTF-8 **with BOM** 保存（本机只有 PowerShell 5.1，无 BOM 会按 GBK 解析中文导致语法错误）
+   - 用第四节的「双探测」定位仓库根
+   - 退出码遵守第二节的通用约定
+   - 在 `check-all.ps1` 的 `$items` 里登记（含 `Kind = 'BLOCK'` 或 `'ADJUDGED'`）
+2. 任何检查脚本**必须做反向验证**：造一个已知违规的样本，确认它真的报错；再删掉，确认回到 0。**不做反向验证的检查，等于没有检查。**
+3. 台账只做**追加式**变更。改名 / 删字段属于破坏性变更，须先通知全组。

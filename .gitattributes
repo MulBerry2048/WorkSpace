@@ -25,10 +25,23 @@
 *.gitignore    text eol=lf
 *.gitattributes text eol=lf
 
-# ---------- Windows 专有脚本保留 CRLF ----------
+# ---------- Windows 专有脚本 ----------
 *.bat      text eol=crlf
 *.cmd      text eol=crlf
-*.ps1      text eol=crlf
+#
+# ⚠ .ps1 必须走 `-text`（禁止 git 做任何换行/编码规范化），原因是一个实测出来的坑：
+#
+#   本目录的脚本全部是「UTF-8 with BOM」。BOM 不是可选的装饰：
+#   本机只有 PowerShell 5.1，它读 .ps1 时若没有 BOM 就按系统 ANSI 代码页（GBK）解析，
+#   而脚本里有大量中文注释与中文输出 → 直接报一堆「意外的标记」「字符串缺少终止符」。
+#
+#   原先写的是 `*.ps1 text eol=crlf`，git 视其为文本并做 normalize，
+#   **normalize 会连 BOM 一起剥掉**。实测：索引里的 blob 首字符是 `#`（0x23）而不是
+#   BOM（0xEF 0xBB 0xBF），于是别人 clone 出来的 .ps1 一跑就语法错误。
+#
+#   所以这里用 `-text` 保留原始字节。代价是换行不再被统一 —— 但 .ps1 只在 Windows 上跑，
+#   而 PS 5.1 对 CRLF/LF 都能解析，所以这个代价可以接受，BOM 保真更重要。
+*.ps1      -text
 
 # ---------- 二进制文件：禁止做任何换行转换与文本差异 ----------
 *.jar      binary
