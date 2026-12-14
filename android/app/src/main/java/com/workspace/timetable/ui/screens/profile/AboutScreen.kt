@@ -77,8 +77,8 @@ import javax.inject.Inject
 fun AboutScreen(
     onNavigate: (Any) -> Unit,
     onBack: () -> Unit,
+    aboutSource: AboutSource,
     modifier: Modifier = Modifier,
-    aboutSource: AboutSource = remember { AppInfoAboutSource() },
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density

@@ -65,9 +65,17 @@ import kotlinx.coroutines.launch
 fun AppearanceSettingsScreen(
     onNavigate: (Any) -> Unit,
     onBack: () -> Unit,
+    /**
+     * 设置读写面。**必需参数，无默认值**——默认参数指向 Fake 会让装配点不可见，
+     * 漏传即编译失败。由 Hilt 提供 `DaoProfileSettings`。
+     */
+    settings: ProfileSettingsSource,
+    /**
+     * 外观事实与三项写入。**必需参数，无默认值**，理由同上。
+     * 由 Hilt 提供 `DaoAppearanceSource`。
+     */
+    appearanceSource: AppearanceSource,
     modifier: Modifier = Modifier,
-    settings: ProfileSettingsSource = remember { FakeProfileSettings() },
-    appearanceSource: AppearanceSource = remember { FakeAppearanceSource() },
 ) {
     val scope = rememberCoroutineScope()
 

@@ -78,9 +78,17 @@ import kotlinx.coroutines.launch
 fun SettingsHomeScreen(
     onNavigate: (Any) -> Unit,
     onBack: () -> Unit,
+    /**
+     * 设置读写面。**必需参数，无默认值**——默认参数指向 Fake 会让装配点不可见，
+     * 漏传即编译失败。由 Hilt 提供 `DaoProfileSettings`。
+     */
+    settings: ProfileSettingsSource,
+    /**
+     * 七行摘要的来源。**必需参数，无默认值**，理由同上。
+     * 由 Hilt 提供 `DaoSettingsSummary`。
+     */
+    summarySource: SettingsSummarySource,
     modifier: Modifier = Modifier,
-    settings: ProfileSettingsSource = remember { FakeProfileSettings() },
-    summarySource: SettingsSummarySource = remember { FakeSettingsSummary() },
 ) {
     val scope = rememberCoroutineScope()
 

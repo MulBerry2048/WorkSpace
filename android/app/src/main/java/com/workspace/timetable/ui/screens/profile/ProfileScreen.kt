@@ -78,10 +78,19 @@ import kotlinx.coroutines.launch
 @Composable
 fun ProfileScreen(
     onNavigate: (Any) -> Unit,
+    /**
+     * 设置读写面。**必需参数，无默认值**——默认参数指向 Fake 会让「生产实际跑假数据」
+     * 这件事在调用点不可见；改成必需后，装配层（`ui/nav/ScreenBindings.kt`）漏传即编译失败。
+     * 由 Hilt 提供 `DaoProfileSettings`（见 `ProfileSourcesModule`）。
+     */
+    settings: ProfileSettingsSource,
+    /**
+     * 统计六项数字的来源。**必需参数，无默认值**，理由同上。
+     * 由 Hilt 提供 `DaoProfileStats`。
+     */
+    statsProvider: ProfileStatsProvider,
     modifier: Modifier = Modifier,
     scrollToTopSignal: Int = 0,
-    settings: ProfileSettingsSource = remember { FakeProfileSettings() },
-    statsProvider: ProfileStatsProvider = remember { FakeProfileStats() },
 ) {
     val scope = rememberCoroutineScope()
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
