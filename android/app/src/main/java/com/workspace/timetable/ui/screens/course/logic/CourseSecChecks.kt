@@ -147,7 +147,7 @@ object CourseSecChecks {
         }
         expect("同组兄弟行全部排除") {
             val a = course(id = 1, day = 1, start = 1, end = 3, weeks = listOf(1))
-            val b = a.copy(id = 2, day = 3)
+            val b = a.copy(id = 2, dayOfWeek = 3)
             ConflictFinder.find(a, listOf(a, b), excludeIds = setOf(1L, 2L)) == null
         }
 

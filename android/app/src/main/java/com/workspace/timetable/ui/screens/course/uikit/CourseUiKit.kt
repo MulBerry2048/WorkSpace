@@ -1,0 +1,657 @@
+package com.workspace.timetable.ui.screens.course.uikit
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.workspace.timetable.ui.tokens.Tokens
+import kotlinx.coroutines.delay
+
+/**
+ * 课表簇二级页的自包含组件库。
+ *
+ * 为什么放在 `ui/screens/course/uikit` 而不是 `ui/common`：`ui/common` 归 eng-c-design，
+ * 本任务**不得**触碰；同批其它成员（plan/profile）也各自建了 `PlanUiKit` / `ProfileUiKit`。
+ * 因此这里只放本簇 8 个页面共用的部分，不追求跨簇通用。
+ *
+ * 硬规则：**不使用任何 `Color(0x...)` 字面量**，所有色/字号/尺寸/圆角/时长取自 [Tokens]。
+ */
+
+/** 页面骨架：页面底色 + 状态栏避让 + 全屏容器。 */
+@Composable
+fun SecScaffold(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Tokens.Color.bgPage)
+            .statusBarsPadding(),
+        content = content,
+    )
+}
+
+/**
+ * 二级页顶栏：左返回 / 居中标题 / 右文字按钮，高 [Tokens.Dim.topbarHeight]。
+ *
+ * @param actionText 传 null 表示右侧不放按钮（仍占位，保证标题真正居中）。
+ */
+@Composable
+fun SecTopBar(
+    title: String,
+    onBack: () -> Unit,
+    actionText: String? = null,
+    actionEnabled: Boolean = true,
+    backGlyph: String = "‹",
+    showDivider: Boolean = false,
+    onAction: () -> Unit = {},
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(Tokens.Dim.topbarHeight),
+    ) {
+        // 左侧返回热区 48dp
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = Tokens.Dim.space2)
+                .size(Tokens.Dim.touchMin)
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = backGlyph,
+                style = Tokens.Type.title,
+                color = Tokens.Color.icon,
+            )
+        }
+
+        Text(
+            text = title,
+            style = Tokens.Type.title,
+            color = Tokens.Color.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .padding(horizontal = Tokens.Dim.touchMin * 2),
+        )
+
+        if (actionText != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = Tokens.Dim.space3)
+                    .heightIn(min = Tokens.Dim.touchMin)
+                    .clickable(enabled = actionEnabled, onClick = onAction)
+                    .padding(horizontal = Tokens.Dim.space3),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = actionText,
+                    style = Tokens.Type.bodyMedium,
+                    color = if (actionEnabled) Tokens.Color.primary else Tokens.Color.textDisabled,
+                )
+            }
+        }
+
+        if (showDivider) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(Tokens.Dim.borderWidth)
+                    .background(Tokens.Color.divider),
+            )
+        }
+    }
+}
+
+/** 白卡：底 surface + 1dp 描边 + 圆角 md。 */
+@Composable
+fun SecCard(
+    modifier: Modifier = Modifier,
+    padding: androidx.compose.ui.unit.Dp = Tokens.Dim.space5,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
+            .background(Tokens.Color.bgSurface)
+            .border(Tokens.Dim.borderWidth, Tokens.Color.divider, RoundedCornerShape(Tokens.Dim.radiusMd))
+            .padding(padding),
+        content = content,
+    )
+}
+
+/** 分组标签（12sp 三级色）。 */
+@Composable
+fun SecGroupLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = Tokens.Type.caption,
+        color = Tokens.Color.textTertiary,
+        modifier = modifier.padding(vertical = Tokens.Dim.space3),
+    )
+}
+
+/** 字段级红字：12sp、上 2 下 4、无左边距（13 §源码依据 1028–1042）。 */
+@Composable
+fun SecFieldError(text: String) {
+    Text(
+        text = text,
+        style = Tokens.Type.caption,
+        color = Tokens.Color.danger,
+        modifier = Modifier.padding(top = Tokens.Dim.space1, bottom = Tokens.Dim.space2),
+    )
+}
+
+/** 单行 / 多行输入框（表单用）。 */
+@Composable
+fun SecTextField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String = "",
+    singleLine: Boolean = true,
+    maxLength: Int = Int.MAX_VALUE,
+    error: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            style = Tokens.Type.caption,
+            color = Tokens.Color.textTertiary,
+            modifier = Modifier.padding(bottom = Tokens.Dim.space1),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = if (singleLine) Tokens.Dim.fieldHeight else Tokens.Dim.fieldHeightMultiline)
+                .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                .background(Tokens.Color.bgSubtle)
+                .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space3),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            androidx.compose.foundation.text.BasicTextField(
+                value = value,
+                onValueChange = { raw ->
+                    onValueChange(if (raw.length > maxLength) raw.substring(0, maxLength) else raw)
+                },
+                singleLine = singleLine,
+                textStyle = Tokens.Type.input.copy(color = Tokens.Color.textPrimary),
+                modifier = Modifier.fillMaxWidth(),
+                decorationBox = { inner ->
+                    if (value.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = Tokens.Type.input,
+                            color = Tokens.Color.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    inner()
+                },
+            )
+        }
+        if (error != null) SecFieldError(error)
+    }
+}
+
+/** 设置行：标题 + 值 + `›`。值可为只读摘要。 */
+@Composable
+fun SecSettingRow(
+    title: String,
+    value: String,
+    onClick: () -> Unit,
+    valueColor: Color = Tokens.Color.textSecondary,
+    showDot: Boolean = false,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.Dim.listrowMin)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = Tokens.Dim.space3),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = Tokens.Type.bodyMedium,
+            color = if (enabled) Tokens.Color.textPrimary else Tokens.Color.textDisabled,
+            modifier = Modifier.weight(1f),
+        )
+        if (showDot) {
+            Box(
+                modifier = Modifier
+                    .size(Tokens.Dim.tagDotSize * 0.6f)
+                    .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
+                    .background(Tokens.Color.warning),
+            )
+            Spacer(Modifier.width(Tokens.Dim.space2))
+        }
+        if (value.isNotEmpty()) {
+            Text(
+                text = value,
+                style = Tokens.Type.body,
+                color = if (enabled) valueColor else Tokens.Color.textDisabled,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.heightIn(max = Tokens.Dim.listrowMin),
+            )
+            Spacer(Modifier.width(Tokens.Dim.space2))
+        }
+        Text(text = "›", style = Tokens.Type.body, color = Tokens.Color.iconSecondary)
+    }
+}
+
+/** 开关行：标题 + 可选副说明 + 右侧开关。 */
+@Composable
+fun SecSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    desc: String? = null,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = if (desc != null) Tokens.Dim.listrowHeight2line else Tokens.Dim.listrowMin)
+            .padding(vertical = Tokens.Dim.space3),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = Tokens.Type.bodyMedium,
+                color = if (enabled) Tokens.Color.textPrimary else Tokens.Color.textDisabled,
+            )
+            if (desc != null) {
+                Text(
+                    text = desc,
+                    style = Tokens.Type.captionXs,
+                    color = Tokens.Color.textTertiary,
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = { if (enabled) onCheckedChange(it) },
+            enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Tokens.Color.onAccent,
+                checkedTrackColor = Tokens.Color.primary,
+                uncheckedThumbColor = Tokens.Color.bgSurface,
+                uncheckedTrackColor = Tokens.Color.switchOff,
+            ),
+        )
+    }
+}
+
+/** 1dp 行间分割线，左右各内缩 [inset]。 */
+@Composable
+fun SecDivider(inset: androidx.compose.ui.unit.Dp = Tokens.Dim.space5, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = inset)
+            .height(Tokens.Dim.borderWidth)
+            .background(Tokens.Color.divider),
+    )
+}
+
+/** 列表/交互行（可点，带按下态）。 */
+@Composable
+fun SecRow(
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    height: androidx.compose.ui.unit.Dp = Tokens.Dim.listrowMin,
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = height)
+            .then(
+                if (onClick != null || onLongClick != null) {
+                    Modifier.combinedClickableCompat(onClick = onClick, onLongClick = onLongClick)
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = Tokens.Dim.space5),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+/** 长按 + 点击：用 combinedClickable 一次接管两种手势。 */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.combinedClickableCompat(
+    onClick: (() -> Unit)?,
+    onLongClick: (() -> Unit)?,
+): Modifier = this.then(
+    Modifier.combinedClickable(
+        onClick = { onClick?.invoke() },
+        onLongClick = onLongClick?.let { { it() } },
+    ),
+)
+
+/** 纯文本一次性提示条（底对齐，2 秒自动消失）。 */
+@Composable
+fun SecToast(
+    text: String?,
+    modifier: Modifier = Modifier,
+    durationMs: Long = 2000L,
+    onDismiss: () -> Unit = {},
+) {
+    if (text.isNullOrEmpty()) return
+    LaunchedEffect(text) {
+        delay(durationMs)
+        onDismiss()
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = Tokens.Dim.space5)
+            .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
+            .background(Tokens.Color.textPrimary.copy(alpha = 0.92f))
+            .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space4),
+    ) {
+        Text(
+            text = text,
+            style = Tokens.Type.body,
+            color = Tokens.Color.bgPage,
+        )
+    }
+}
+
+/**
+ * 居中对话框（统一规格：宽 [Tokens.Dim.dialogWidth]、圆角 lg、内边距 24）。
+ *
+ * @param danger 确认按钮用危险色（删除类）
+ * @param dismissOnOutside 危险对话框传 false：遮罩不可点关闭
+ * @param rightEnabled 确认按钮置灰（放弃修改的「保存并返回」不满足条件时）
+ * @param leftText 传 null 表示单按钮
+ */
+@Composable
+fun SecDialog(
+    title: String,
+    body: String?,
+    rightText: String,
+    onRight: () -> Unit,
+    onDismiss: () -> Unit,
+    leftText: String? = null,
+    onLeft: () -> Unit = {},
+    danger: Boolean = false,
+    dismissOnOutside: Boolean = true,
+    rightEnabled: Boolean = true,
+) {
+    Dialog(
+        onDismissRequest = { if (dismissOnOutside) onDismiss() },
+        properties = DialogProperties(
+            dismissOnClickOutside = dismissOnOutside,
+            dismissOnBackPress = dismissOnOutside,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .width(Tokens.Dim.dialogWidth)
+                .clip(RoundedCornerShape(Tokens.Dim.radiusLg))
+                .background(Tokens.Color.bgSurface)
+                .padding(Tokens.Dim.space7),
+        ) {
+            Text(text = title, style = Tokens.Type.dialogTitle, color = Tokens.Color.textPrimary)
+            if (!body.isNullOrEmpty()) {
+                Spacer(Modifier.height(Tokens.Dim.space4))
+                Text(text = body, style = Tokens.Type.body, color = Tokens.Color.textSecondary)
+            }
+            Spacer(Modifier.height(Tokens.Dim.space6))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (leftText != null) {
+                    DialogTextButton(text = leftText, enabled = true, danger = danger, onClick = onLeft)
+                    Spacer(Modifier.width(Tokens.Dim.space2))
+                }
+                DialogTextButton(
+                    text = rightText,
+                    enabled = rightEnabled,
+                    danger = danger,
+                    primary = !danger,
+                    onClick = onRight,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogTextButton(
+    text: String,
+    enabled: Boolean,
+    danger: Boolean,
+    onClick: () -> Unit,
+    primary: Boolean = false,
+) {
+    val color = when {
+        !enabled -> Tokens.Color.textDisabled
+        danger -> Tokens.Color.danger
+        primary -> Tokens.Color.primary
+        else -> Tokens.Color.textSecondary
+    }
+    Box(
+        modifier = Modifier
+            .heightIn(min = Tokens.Dim.dialogButtonHeight)
+            .widthInCompat(Tokens.Dim.dialogButtonHeight)
+            .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space2),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = text, style = Tokens.Type.bodyMedium, color = color)
+    }
+}
+
+private fun Modifier.widthInCompat(min: androidx.compose.ui.unit.Dp): Modifier =
+    this.then(Modifier.widthIn(min = min))
+
+/** 空态三件套：图标位 + 标题 + 说明 + 可选动作按钮。 */
+@Composable
+fun SecEmptyState(
+    title: String,
+    desc: String,
+    actionText: String? = null,
+    onAction: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    actionTinted: Boolean = false,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(Tokens.Dim.space8),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(Tokens.Dim.emptyIconSize)
+                .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
+                .background(Tokens.Color.bgSubtle),
+        )
+        Spacer(Modifier.height(Tokens.Dim.space4))
+        Text(
+            text = title,
+            style = Tokens.Type.body,
+            color = Tokens.Color.textPrimary,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(Tokens.Dim.space2))
+        Text(
+            text = desc,
+            style = Tokens.Type.caption,
+            color = Tokens.Color.textTertiary,
+            textAlign = TextAlign.Center,
+        )
+        if (actionText != null) {
+            Spacer(Modifier.height(Tokens.Dim.space4))
+            val bg = if (actionTinted) Tokens.Color.primarySoft else Color.Transparent
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                    .background(bg)
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space3),
+            ) {
+                Text(
+                    text = actionText,
+                    style = Tokens.Type.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Tokens.Color.primary,
+                )
+            }
+        }
+    }
+}
+
+/** 骨架块。 */
+@Composable
+fun SecSkeleton(height: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
+            .background(Tokens.Color.skeleton),
+    )
+}
+
+/** 实底主按钮。 */
+@Composable
+fun SecPrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .heightIn(min = Tokens.Dim.touchMin)
+            .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+            .background(if (enabled) Tokens.Color.primary else Tokens.Color.bgSubtle)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space3),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = Tokens.Type.bodyMedium,
+            color = if (enabled) Tokens.Color.onAccent else Tokens.Color.textDisabled,
+        )
+    }
+}
+
+/** 描边次按钮。 */
+@Composable
+fun SecOutlineButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .heightIn(min = Tokens.Dim.touchMin)
+            .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+            .border(Tokens.Dim.borderWidth, Tokens.Color.border, RoundedCornerShape(Tokens.Dim.radiusSm))
+            .clickable(onClick = onClick)
+            .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space3),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = text, style = Tokens.Type.bodyMedium, color = Tokens.Color.textSecondary)
+    }
+}
+
+/** 底部弹层（带遮罩、点遮罩关闭）。 */
+@Composable
+fun SecBottomSheet(
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxSize(),
+            verticalArrangement = Arrangement.Bottom,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(
+                        RoundedCornerShape(
+                            topStart = Tokens.Dim.radiusLg,
+                            topEnd = Tokens.Dim.radiusLg,
+                        ),
+                    )
+                    .background(Tokens.Color.bgSurface)
+                    .padding(Tokens.Dim.space5),
+            ) {
+                Column(content = content)
+            }
+        }
+    }
+}
+
+/** 竖排小标题 + 内容的分组容器。 */
+@Composable
+fun SecFieldGroup(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space4),
+        content = content,
+    )
+}
