@@ -1,6 +1,7 @@
 package com.workspace.timetable.ui.common
 
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,6 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,16 +22,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.workspace.timetable.ui.tokens.Tokens
+import kotlin.math.roundToInt
 
 /**
  * 分段控件（05 §5.4）。
@@ -81,7 +91,7 @@ fun SegmentedControl(
     val trackRadius = RoundedCornerShape(Tokens.Dim.radiusSm)
     val innerRadius = RoundedCornerShape(6.dp)
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = Tokens.Dim.touchMin)
@@ -89,72 +99,90 @@ fun SegmentedControl(
             .then(if (enabled) Modifier else Modifier.alpha(0.4f)),
         contentAlignment = Alignment.Center,
     ) {
-        val segmentWidth = maxWidth / options.size
-        Row(
+        // 段宽必须由**扣掉 2dp 内边距之后**的实测宽度算出来。
+        //
+        // 原来写的是 `BoxWithConstraints { val segmentWidth = maxWidth / options.size }`，
+        // 而 `maxWidth` 是**含内边距**的外层宽。滑块又画在 `padding(2.dp)` 之内，
+        // 于是滑块每段比格子宽 `4dp / 段数`，四段时宽约 1dp——边界上会看到滑块
+        // 左右各探出一点、最后一格向右溢出。原项目用
+        // `Box(...padding(2.dp).onSizeChanged { trackWidth = it.width })` 取的是
+        // 内边距之后的值，段宽自然贴合。这里照做：`onSizeChanged` 记 `trackWidth`。
+        val density = LocalDensity.current
+        var trackWidth by remember { mutableStateOf(0) }
+        val segWidthPx = if (trackWidth > 0) trackWidth.toFloat() / options.size else 0f
+
+        // 滑块位移：段宽 × 索引，160ms 标准缓动（05 §5.4 必须·绝对定位平移）。
+        val targetOffset = if (trackWidth > 0) trackWidth.toFloat() * selectedIndex / options.size else 0f
+        val animatedOffset by animateFloatAsState(
+            targetValue = targetOffset,
+            animationSpec = tween(
+                durationMillis = Tokens.Motion.durationFastMs, // 160ms，与原项目 durationFast 一致
+                easing = Tokens.Motion.easeStandard,
+            ),
+            label = "segment-slider",
+        )
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(trackHeight)
                 .clip(trackRadius)
                 .background(Tokens.Color.bgSubtle)
-                .padding(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(2.dp)
+                .onSizeChanged { trackWidth = it.width },
         ) {
-            // 选中滑块：绝对定位，按「段宽 × 索引」平移（05 §5.4 必须）
-            val targetOffset = segmentWidth * selectedIndex
-            val offset by animateDpAsState(
-                targetValue = targetOffset,
-                animationSpec = tween(
-                    durationMillis = Tokens.Motion.durationFastMs,
-                    easing = Tokens.Motion.easeStandard,
-                ),
-                label = "segment-slider",
-            )
-            Box(Modifier.fillMaxWidth()) {
+            // ── 底层：滑块（绝对定位、随索引平移）────────────────────────
+            // 原项目 L293「滑块在下层、文字在上层：滑块是背景，不能让 shadow 盖住文字」。
+            if (segWidthPx > 0f) {
                 Box(
                     modifier = Modifier
-                        .offset(x = offset)
-                        .width(segmentWidth)
-                        .height(innerHeight)
+                        .offset { IntOffset(animatedOffset.roundToInt(), 0) }
+                        .width(with(density) { segWidthPx.toDp() })
+                        .fillMaxHeight()
+                        // 选中段必须有 1dp 阴影（05 §5.4 必须二）：
+                        // 白底压在 bgSubtle 上几乎看不出浮起。
                         .shadow(elevation = 1.dp, shape = innerRadius, clip = false)
+                        // 滑块圆角 **6dp**，与轨道圆角（radiusSm=8dp）**不同**，不要统一
                         .clip(innerRadius)
                         .background(Tokens.Color.bgSurface),
                 )
-                Row(Modifier.fillMaxWidth().height(innerHeight)) {
-                    options.forEachIndexed { index, label ->
-                        val selected = index == selectedIndex
-                        Box(
-                            modifier = Modifier
-                                .width(segmentWidth)
-                                .height(innerHeight)
-                                .then(
-                                    if (enabled) {
-                                        Modifier.clickable(role = Role.Tab) { onSelect(index) }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .padding(horizontal = innerPadding),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                style = textStyle,
-                                color = if (selected) {
-                                    Tokens.Color.textPrimary
+            }
+            // ── 上层：文字（每段等宽、整段可点）──────────────────────────
+            Row(Modifier.fillMaxSize()) {
+                options.forEachIndexed { index, label ->
+                    val selected = index == selectedIndex
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .then(
+                                if (enabled) {
+                                    Modifier.clickable(role = Role.Tab) { onSelect(index) }
                                 } else {
-                                    Tokens.Color.textSecondary
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                // 选中 600 / 未选中 400（05 §5.4）
-                                fontWeight = if (selected) {
-                                    androidx.compose.ui.text.font.FontWeight.W600
-                                } else {
-                                    androidx.compose.ui.text.font.FontWeight.W400
+                                    Modifier
                                 },
                             )
-                        }
+                            .padding(horizontal = innerPadding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = textStyle,
+                            color = if (selected) {
+                                Tokens.Color.textPrimary
+                            } else {
+                                Tokens.Color.textSecondary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            // 选中 600 / 未选中 400（05 §5.4）
+                            fontWeight = if (selected) {
+                                androidx.compose.ui.text.font.FontWeight.W600
+                            } else {
+                                androidx.compose.ui.text.font.FontWeight.W400
+                            },
+                        )
                     }
                 }
             }

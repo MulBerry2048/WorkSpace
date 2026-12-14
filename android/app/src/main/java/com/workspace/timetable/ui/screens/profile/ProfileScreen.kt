@@ -50,6 +50,7 @@ import com.workspace.timetable.core.AppInfo
 import com.workspace.timetable.domain.event.DataRestoredEvent
 import com.workspace.timetable.ui.common.DialogButtonStyle
 import com.workspace.timetable.ui.common.DialogCard
+import com.workspace.timetable.ui.common.SegmentedControl
 import com.workspace.timetable.ui.nav.AboutRoute
 import com.workspace.timetable.ui.nav.DataManageRoute
 import com.workspace.timetable.ui.nav.SettingsHomeRoute
@@ -985,57 +986,52 @@ private fun StatCell(value: String, label: String, modifier: Modifier = Modifier
 }
 
 /**
- * 周期四段：整条 32dp、圆角 8dp、四段等宽，直接可见不做下拉（40 §2.5）。
+ * 周期四段：直接复用共用组件 [SegmentedControl]（05 §5.4），不自己实现一份。
  *
- * ## 为什么外面还套一层 `heightIn(min = touchMin)`
+ * ## 为什么不是自己画（这版改动的全部理由）
  *
- * 视觉上胶囊只有 32dp，但 Android 的触控下限是 48dp。原项目的实现是
- * **外层 48dp 透明容器承载手势、内层 32dp 胶囊保持视觉不变**（`C-19:99/:114`
- * 「视觉 32dp，但整条热区外扩到 48dp」）。
+ * 原来这里是手写实现，有两处与规格/原项目不符：
  *
- * 新工程此前直接把 32dp 当容器，少了上下各 8dp 的空白，后果有两个：
- * ① 分段控件的点击热区只有 32dp，低于 48dp 下限；
- * ② 统计卡内从此处往下的所有内容整体上移 16dp（实测环形图偏 -21px、
- *    六项第一行偏 -40px、菜单组偏 -43px，都是这一处连带）。
+ * **① 选中文字用了主色（蓝），应为主文字色（近黑）**
+ * 原项目 `FormComponents.kt:323` 是
+ * `color = if (selected) t.colorTextPrimary else t.colorTextSecondary`。
+ * 手写版写成 `Tokens.Color.primary`，实测分段区颜色直方图里
+ * 原项目出现 `25,29,30`（近黑 611 点）、新工程出现 `68,125,238`（蓝 561 点）。
+ *
+ * **② 选中态是「每段自己变白」= 淡入淡出，规格明令禁止**
+ * 原项目 `FormComponents.kt:260-262` 的注释逐字写着：
+ * 「选中滑块必须**绝对定位并随选中索引平移**（160ms ease-standard），
+ * 不是『选中段自己变色 + 从别处冒出来』」「原来三段各自画白底，切换时视觉上是
+ * 『旧段的白块原地消失、新段的白块原地出现』= 淡入淡出，**规格明令禁止**」。
+ * 手写版给每段挂 `.background(if (isSelected) bgSurface else Transparent)`，
+ * 正是被禁的那种。
+ *
+ * ## 为什么是「复用」而不是「照原项目再抄一遍」
+ *
+ * `ui/common/Segmented.kt` 的 [SegmentedControl] 已经把这套结构写全了：
+ * 绝对定位滑块 + `animateFloatAsState` 160ms 平移 + `textPrimary` 选中色 +
+ * 32dp 视觉 / 48dp 热区 + 轨道 `radiusSm(8dp)` / 滑块 `6dp` 两个不同圆角 +
+ * 滑块 1dp 阴影 + 段数非法回落。**它此前没有任何调用方**（全工程 grep 只命中定义处），
+ * 所以正确做法是让用户页用上它，而不是在用户页再写一份平行实现
+ * ——否则同一个规格会有两份代码，下次改规格必然只改一处。
+ *
+ * 本次同时修了 `SegmentedControl` 自身一处偏差：段宽原用
+ * `BoxWithConstraints.maxWidth / 段数`（含 2dp 内边距的外层宽），
+ * 改为 `onSizeChanged` 取内边距之后的 `trackWidth`，与原项目一致。
+ *
+ * 段数 4 需要显式放宽 `maxSegments`：组件默认上限 3，
+ * 超过上限会**整条不渲染**（05 §5.4「非法段数 → 不渲染」），
+ * 周期四档必须传 4，否则分段控件直接消失。
  */
 @Composable
 private fun PeriodSegment(selected: StatPeriod, onSelect: (StatPeriod) -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = Tokens.Dim.touchMin),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(Tokens.Dim.capsuleHeight)
-                .background(Tokens.Color.bgSubtle, RoundedCornerShape(Tokens.Dim.radiusSm)),
-        ) {
-            StatPeriod.entries.forEach { entry ->
-                val isSelected = entry == selected
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .background(
-                            color = if (isSelected) Tokens.Color.bgSurface else Color.Transparent,
-                            shape = RoundedCornerShape(Tokens.Dim.radiusSm),
-                        )
-                        .clickable(role = Role.Tab) { onSelect(entry) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = entry.label,
-                        style = if (isSelected) Tokens.Type.bodyMedium else Tokens.Type.body,
-                        color = if (isSelected) Tokens.Color.primary else Tokens.Color.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
+    SegmentedControl(
+        options = StatPeriod.entries.map { it.label },
+        selectedIndex = StatPeriod.entries.indexOf(selected),
+        onSelect = { index -> onSelect(StatPeriod.entries[index]) },
+        // 四段：必须显式放宽，否则组件按「段数超上限」整条不画。
+        maxSegments = 4,
+    )
 }
 
 /**
