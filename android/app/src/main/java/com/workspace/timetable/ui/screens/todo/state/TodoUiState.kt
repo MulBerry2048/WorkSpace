@@ -41,6 +41,10 @@ data class TodoUiState(
     val toast: TodoToast? = null,
     /** 列表是否滚到顶（页签重击时置一次，页面侧消费）。 */
     val listScrollToTopSignal: Int = 0,
+    /** 长按菜单：被长按的那一行（null = 未打开）。 */
+    val longPressRow: AgendaItem.TodoRow? = null,
+    /** 课程详情浮层：被点的课程行（null = 未打开）。 */
+    val courseSheet: AgendaItem.CourseRow? = null,
 ) {
     /** 顶栏第 2 行日期文字。 */
     val dateText: String get() = com.workspace.timetable.ui.screens.todo.logic.TodoViewDate.dateText(viewDate)

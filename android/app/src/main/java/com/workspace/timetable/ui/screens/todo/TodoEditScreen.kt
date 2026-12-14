@@ -110,6 +110,111 @@ fun TodoEditScreen(
             Spacer(Modifier.height(Tokens.Dim.space6))
         }
     }
+
+    TodoEditOverlays(
+        state = state,
+        viewModel = viewModel,
+    )
+}
+
+/**
+ * 六类浮层的挂载点（§3.3–§3.9）。
+ *
+ * 单独成函数而不是铺在主体里：主体负责表单，这里负责二级交互，
+ * 两者生命周期独立（浮层开合不应引起表单重组重建）。
+ */
+@Composable
+private fun TodoEditOverlays(state: TodoEditUiState, viewModel: TodoEditViewModel) {
+    val overlays = state.overlays
+
+    // 日期选择
+    overlays.datePickerFor?.let { end ->
+        TodoEditDatePicker(
+            anchorDate = if (end == TimeEnd.START) state.times.startDate else state.times.endDate,
+            today = state.times.startDate.ifEmpty { "" },
+            title = "选择${timeEndLabel(end)}日期",
+            onPick = { date ->
+                if (end == TimeEnd.START) viewModel.onPickStartDate(date) else viewModel.onPickEndDate(date)
+            },
+            onDismiss = viewModel::onCloseOverlay,
+        )
+    }
+
+    // 时间滚轮
+    overlays.timePickerFor?.let {
+        TodoEditTimePicker(
+            hour = overlays.wheelHour,
+            minute = overlays.wheelMinute,
+            onWheelChange = viewModel::onWheelChange,
+            onConfirm = viewModel::onConfirmWheel,
+            onDismiss = viewModel::onCloseOverlay,
+        )
+    }
+
+    // 提醒档位
+    if (overlays.remindPicker) {
+        TodoEditRemindPicker(
+            selectedMinutes = state.reminder.aheadMinutes,
+            onPick = viewModel::onPickRemindAhead,
+            onDismiss = viewModel::onCloseRemindPicker,
+        )
+    }
+
+    // 添加交付物
+    if (overlays.addDeliverable) {
+        TodoEditAddDeliverable(
+            overlays = overlays,
+            onNameChange = viewModel::onDeliverableNameChange,
+            onKindChange = viewModel::onDeliverableKindChange,
+            onConfirm = viewModel::onConfirmAddDeliverable,
+            onCancel = viewModel::onCancelAddDeliverable,
+        )
+    }
+
+    // 删除交付物确认（仅 id > 0 才弹）
+    overlays.confirmDeleteDeliverableIndex?.let { index ->
+        val draft = state.deliverables.getOrNull(index)
+        TodoEditConfirmDialog(
+            title = "删除这条交付物？",
+            message = draft?.title,
+            confirmText = "删除",
+            confirmIsDanger = true,
+            onConfirm = viewModel::onConfirmDeleteDeliverable,
+            onCancel = viewModel::onCancelDeleteDeliverable,
+        )
+    }
+
+    // 删除待办确认
+    if (overlays.confirmDeleteTodo) {
+        TodoEditConfirmDialog(
+            title = "删除这条待办？",
+            message = "删除后 5 秒内可撤销。",
+            confirmText = "删除",
+            confirmIsDanger = true,
+            onConfirm = viewModel::onConfirmDeleteTodo,
+            onCancel = viewModel::onCancelDeleteTodo,
+        )
+    }
+
+    // 放弃未保存修改（三选一：保存 / 不保存 / 取消）
+    if (overlays.discardConfirm) {
+        TodoEditConfirmDialog(
+            title = "放弃未保存的修改？",
+            message = null,
+            confirmText = "不保存",
+            confirmIsDanger = true,
+            onConfirm = viewModel::onDiscardChanges,
+            onCancel = viewModel::onDismissDiscardConfirm,
+            extraAction = "保存" to viewModel::onSaveAndReturn,
+        )
+    }
+
+    // 删除后的撤销条
+    if (state.undoBarVisible) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            TodoEditUndoBar(text = "已删除待办", onUndo = viewModel::onUndoDelete)
+        }
+    }
 }
 
 /** 顶栏：✕ + 居中标题 + 保存（可保存主色 / 不可保存禁用色）。 */
@@ -415,33 +520,7 @@ private fun TimeCapsule(text: String, enabled: Boolean, width: androidx.compose.
     }
 }
 
-/** 开关：轨道 40×22dp、圆点 18dp、热区 48dp。 */
-@Composable
-fun TodoSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(Tokens.Dim.touchMin)
-            .clickable { onCheckedChange(!checked) },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(40.dp)
-                .height(22.dp)
-                .clip(CircleShape)
-                .background(if (checked) Tokens.Color.primary else Tokens.Color.switchOff),
-            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 2.dp)
-                    .size(18.dp)
-                    .clip(CircleShape)
-                    .background(Tokens.Color.bgSurface),
-            )
-        }
-    }
-}
+/** 开关：轨道 40×22dp、圆点 18dp、热区 48dp。定义在 TodoComponents.kt，三页共用。 */
 
 // ═════════════════════════════ 卡 3：所属 ═════════════════════════════════
 

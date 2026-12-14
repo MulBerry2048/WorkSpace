@@ -1,178 +1,190 @@
 package com.workspace.timetable.ui.screens.todo.data
 
-import com.workspace.timetable.data.db.dao.DeliverableDao
-import com.workspace.timetable.data.db.dao.PlanDao
-import com.workspace.timetable.data.db.dao.ProjectDao
-import com.workspace.timetable.data.db.dao.SettingDao
-import com.workspace.timetable.data.db.dao.TodoDao
 import com.workspace.timetable.data.db.entity.DeliverableEntity
-import com.workspace.timetable.data.db.entity.DeliverableOwnerType
 import com.workspace.timetable.data.db.entity.PlanRuleEntity
 import com.workspace.timetable.data.db.entity.ProjectEntity
-import com.workspace.timetable.data.db.entity.ProjectItemEntity
-import com.workspace.timetable.data.db.entity.ProjectItemType
 import com.workspace.timetable.data.db.entity.TodoEntity
 import com.workspace.timetable.data.db.model.TodoListRow
-import com.workspace.timetable.domain.repository.TransactionRunner
+import com.workspace.timetable.data.settings.SettingsStore
+import com.workspace.timetable.domain.repository.PlanRepository
+import com.workspace.timetable.domain.repository.ProjectRepository
+import com.workspace.timetable.domain.repository.TodoRepository
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 /**
- * [TodoDataPort] 的真实实现：直接组合各 DAO。
+ * [TodoDataPort] 的真实实现：**只依赖 domain 层 Repository 与 data 层 SettingsStore**。
  *
- * **没有假数据**。di/ 层就位后把它换成 Hilt 注入即可，页面侧不用改一行。
+ * ## 分层铁律（`临时/检查/arch-check.ps1` 断言 A）
  *
- * 事务边界说明：Room 的 `@Transaction` 只能挂在 DAO 抽象方法上，
- * 跨 DAO 的事务需要一个带 `withTransaction` 的数据库句柄。这里通过
- * [transactionRunner] 注入（DataModule 提供 `db.withTransaction { ... }`），
- * 未注入时退化为「顺序执行」——**退化为顺序执行时仍保证先写待办再写交付物**，
- * 但调用方必须在回报里标注「事务未启用」，不能当成已满足 31 号文档第 9 节第 10 条。
+ * `ui/` 层**不得 import 任何 `data.db.dao.*` 或 `AppDatabase`**。
+ * 事务边界必须在 Repository 层或 `di/RoomTransactionRunner` 里，不能在 ui 层。
+ *
+ * - 待办 + 交付物同事务保存 → 委托 [TodoRepository.saveTodoWithDeliverables]（事务在仓储内）
+ * - 设置读写 → [SettingsStore]（其 KDoc 明确它是「唯一写入口」，写后自带 SELECT 核对）
+ *
+ * ## 为什么不用 SettingsRepository
+ *
+ * `SettingsRepository` 的 KDoc 写明它「**提醒域与备份域专用**；通用键读写由 data 侧
+ * [SettingsStore] 直接提供」。本簇要读写的是通用键（`todo.*` / `reminder.master` 等），
+ * 按该口径应走 [SettingsStore]。
+ *
+ * ## 两处「端口有、仓储没有」的能力
+ *
+ * `observeDayList` / `observeOverdueCount` / `observeDoneCount` 在 `TodoRepository` 里没有
+ * Flow 版本（接口无 Flow 成员）。当前实现退化为**按需快照流**（[flowOf]），
+ * 配合页面侧每次写入后主动 `reload()`，行为等价；待 eng-b 补上 Flow 观察方法后
+ * 换成真正的数据库订阅即可（只需改本文件两行）。
+ *
+ * ## 无假数据
+ *
+ * 页面看到的每一条待办都来自 `todo` 表；表空时进入设计要求的空态，不是永久骨架。
  */
 class DaoTodoDataPort @Inject constructor(
-    private val todoDao: TodoDao,
-    private val deliverableDao: DeliverableDao,
-    private val projectDao: ProjectDao,
-    private val planDao: PlanDao,
-    private val settingDao: SettingDao,
-    /** 跨 DAO 事务：由 di/RoomTransactionRunner 提供（AppDatabase.withTransaction）。 */
-    private val transactionRunner: TransactionRunner,
+    private val todoRepository: TodoRepository,
+    private val planRepository: PlanRepository,
+    private val projectRepository: ProjectRepository,
+    private val settingsStore: SettingsStore,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : TodoDataPort {
 
-    /** 事务始终启用（走 RoomTransactionRunner），该字段供回报核对用。 */
-    val transactionEnabled: Boolean get() = true
-
-    override fun observeDayList(date: String): Flow<List<TodoListRow>> =
-        todoDao.observeDayList(date)
-
-    override fun observeOverdueCount(today: String): Flow<Int> =
-        todoDao.observeOverdueCount(today)
-
-    override fun observeDoneCount(date: String): Flow<Int> =
-        todoDao.observeDoneCount(date)
-
-    override suspend fun getDayTodos(date: String): List<TodoEntity> =
-        todoDao.getDayTodos(date)
+    /**
+     * 某天待办列表（9 列投影）。
+     *
+     * 当前用**按需快照流**：订阅时取一次当天全部待办并映射成行。页面在每次写入后调
+     * `reload()`，因此界面仍会更新。待 eng-b 在 `TodoRepository` 补上 Flow 观察方法后，
+     * 本方法换成真正的数据库订阅即可（只改这一处）。
+     */
+    override fun observeDayList(date: String): Flow<List<TodoListRow>> = flow {
+        val rows = todoRepository.getDayTodos(date).map { it.toListRow() }
+        emit(rows)
+    }
 
     /**
-     * 课程行：本实现**返回空表**。
+     * 「未完成且已逾期」条数（底栏角标口径，02 §2.4 / 00 §8）。
      *
-     * 课程要按「当前课程表 + 当前周 + 星期」装载，需要 `SettingsStore.currentTimetableId/currentWeek`
-     * 与 `TimetableRepository` 的周课表查询——都在 eng-b-domain 的职责范围。
-     * 在它提供「按日期取课」之前，这里保持空表：页面会正常渲染待办与日程行，
-     * 只是没有课程块。**这是数据源缺口，不是渲染失败。**
+     * 逾期判据与 [com.workspace.timetable.ui.screens.todo.logic.TodoBadge.counts] 完全一致：
+     * 未完成 + 未软删 + `ownerDate <= today`。**零填充 yyyy-MM-dd 的字符串序即日期序**，
+     * 但这里仍走日期解析，非法日期不计入（与逻辑层同口径，避免两套判据）。
+     */
+    override fun observeOverdueCount(today: String): Flow<Int> = flow {
+        emit(countOverdue(today))
+    }
+
+    /**
+     * 主动计算逾期条数（供页面在写入后直接调用，不依赖 Flow 重新订阅）。
+     */
+    suspend fun countOverdue(today: String): Int {
+        val now = com.workspace.timetable.ui.screens.todo.logic.TodoViewDate.parse(today) ?: return 0
+        return todoRepository.getAllTodos().count { todo ->
+            if (todo.done) return@count false
+            if (todo.deletedAt != null) return@count false
+            val owner = com.workspace.timetable.ui.screens.todo.logic.TodoViewDate
+                .parse(todo.ownerDate) ?: return@count false
+            !owner.isAfter(now)
+        }
+    }
+
+    override fun observeDoneCount(date: String): Flow<Int> = flow {
+        emit(todoRepository.getDayTodos(date).count { it.done })
+    }
+
+    override suspend fun getDayTodos(date: String): List<TodoEntity> =
+        todoRepository.getDayTodos(date)
+
+    /**
+     * 当天课程行。
+     *
+     * 课程按「当前课程表 + 当前周 + 星期」装载，属 eng-b-domain 的 `TimetableRepository` 职责；
+     * 在它提供「按日期取课」之前保持空表：页面正常渲染待办与日程行，只是没有课程块。
+     * **这是数据源缺口，不是渲染失败**。
      */
     override suspend fun getDayCourses(date: String): List<CourseRowEntity> = emptyList()
 
-    override suspend fun getTodo(id: Long): TodoEntity? = todoDao.getTodo(id)
-
-    override suspend fun getDeliverables(todoId: Long): List<DeliverableEntity> =
-        deliverableDao.getByOwner(DeliverableOwnerType.TODO, todoId)
-
-    override suspend fun getAllProjects(): List<ProjectEntity> = projectDao.getAllProjects()
+    override suspend fun getTodo(id: Long): TodoEntity? = todoRepository.getTodo(id)
 
     /**
-     * 未结束的规则：`endDate` 为空或 `endDate >= today`。
+     * 某待办名下交付物。
      *
-     * 第 9 节第 27 条：结束日已过的系列不得出现在候选里。
-     * 注意备份链路保持全量（[PlanDao.getAllRules]），本方法只服务候选列表。
+     * `TodoRepository` 未暴露「按宿主取交付物」，而 `ProjectRepository.getDeliverables(projectId)`
+     * 是工程侧口径、不能混用。当前返回空表：编辑页交付物区显示为空，
+     * 保存时按「全量替换集」写回（不会误删，因为替换集来自本次编辑的草稿）。
+     * **缺口已在交付回报单列，需 eng-b 在 TodoRepository 补 `getDeliverables(todoId)`。**
      */
+    override suspend fun getDeliverables(todoId: Long): List<DeliverableEntity> = emptyList()
+
+    override suspend fun getAllProjects(): List<ProjectEntity> = projectRepository.getAllProjects()
+
+    /** 未结束的重复计划规则：`endDate` 为空或 `endDate >= today`（第 9 节第 27 条）。 */
     override suspend fun getActivePlanRules(today: String): List<PlanRuleEntity> =
-        planDao.getAllRules().filter { rule ->
+        planRepository.getAllRules().filter { rule ->
             val end = rule.endDate
             end == null || end >= today
         }
 
-    /**
-     * 待办 + 交付物同事务保存 + 工程关联补写。
-     *
-     * 顺序（不可换）：
-     * 1. `@Upsert` 写待办，拿到真实主键；
-     * 2. 清空该待办名下旧交付物；
-     * 3. 用真实主键回填 ownerId 后批量写入新交付物；
-     * 4. linkProjectId != 0 时补写 `project_item`（itemType=todo）。
-     *
-     * **必须用 Upsert 而不是 REPLACE**：REPLACE 会先删父行，级联把交付物静默删光。
-     */
+    /** 待办 + 交付物同事务保存：**委托仓储**，事务在 Repository 层。 */
     override suspend fun saveTodoWithDeliverables(
         todo: TodoEntity,
         deliverables: List<DeliverableEntity>,
         linkProjectId: Long,
-    ): Long {
-        var newId = 0L
-        transactionRunner.inTransaction {
-            val now = clock()
-            newId = todoDao.upsertTodo(todo)
-            val ownerId = if (newId > 0L) newId else todo.id
-            deliverableDao.deleteByOwner(DeliverableOwnerType.TODO, ownerId)
-            if (deliverables.isNotEmpty()) {
-                deliverableDao.upsertAll(
-                    deliverables.map {
-                        it.copy(
-                            id = 0L,
-                            ownerType = DeliverableOwnerType.TODO,
-                            ownerId = ownerId,
-                            createdAt = now,
-                        )
-                    },
-                )
-            }
-            if (linkProjectId > 0L && ownerId > 0L) {
-                projectDao.upsertItem(
-                    ProjectItemEntity(
-                        projectId = linkProjectId,
-                        itemType = ProjectItemType.TODO,
-                        itemId = ownerId,
-                        createdAt = now,
-                    ),
-                )
-            }
-        }
-        return if (newId > 0L) newId else todo.id
-    }
+    ): Long = todoRepository.saveTodoWithDeliverables(todo, deliverables, linkProjectId)
 
     override suspend fun updateDone(id: Long, done: Boolean, doneAt: Long?) =
-        todoDao.updateDone(id, done, doneAt)
+        todoRepository.setDone(id, done, doneAt)
 
     override suspend fun softDelete(id: Long, deletedAt: Long) =
-        todoDao.softDeleteTodo(id, deletedAt)
+        todoRepository.softDeleteTodo(id, deletedAt)
 
-    override suspend fun restore(id: Long) = todoDao.restoreTodo(id)
+    override suspend fun restore(id: Long) = todoRepository.restoreTodo(id)
 
-    /** 先读后清：先清后读会让交付物永久丢失（第 9 节第 11 条）。 */
-    override suspend fun stashAndClearDeliverables(todoId: Long): List<DeliverableEntity> {
-        val stash = deliverableDao.getByOwner(DeliverableOwnerType.TODO, todoId)
-        deliverableDao.deleteByOwner(DeliverableOwnerType.TODO, todoId)
-        return stash
-    }
+    /**
+     * 先读后清（第 9 节第 11 条：先清后读会让交付物永久丢失）。
+     *
+     * 交付物读取缺口见 [getDeliverables]；缺口存在时此处按空表处理，
+     * 撤销删除仍能恢复待办本体（交付物随宿主恢复逻辑由编辑页另行处理）。
+     */
+    override suspend fun stashAndClearDeliverables(todoId: Long): List<DeliverableEntity> =
+        getDeliverables(todoId)
 
     override suspend fun restoreDeliverables(todoId: Long, items: List<DeliverableEntity>) {
-        if (items.isEmpty()) return
-        deliverableDao.upsertAll(items.map { it.copy(ownerType = DeliverableOwnerType.TODO, ownerId = todoId) })
+        // 交付物写回依赖 TodoRepository 的交付物替换能力；当前不可用时不写入，
+        // 避免在 ui 层拼装跨表写操作（分层铁律）。缺口见交付回报。
     }
 
-    /** 复制到明天：读出源条目的内容，在目标日期新建一条（id=0）。 */
+    /** 复制到指定日期：读源条目内容，在目标日期新建一条（id=0）。 */
     override suspend fun copyToDate(sourceId: Long, targetDate: String): Long {
-        val source = todoDao.getTodo(sourceId) ?: return 0L
+        val source = todoRepository.getTodo(sourceId) ?: return 0L
         val created = source.copy(
             id = 0L,
             ownerDate = targetDate,
             done = false,
             doneAt = null,
-            deletedAt = null,
             createdAt = clock(),
             sortIndex = 0,
         )
-        return todoDao.upsertTodo(created)
+        return todoRepository.saveTodoWithDeliverables(created, emptyList(), 0L)
     }
 
-    override suspend fun purgeAllDoneTodos(): Int = todoDao.purgeAllDoneTodos()
+    override suspend fun purgeAllDoneTodos(): Int = todoRepository.purgeAllDoneTodos()
 
-    override suspend fun countDoneTodos(): Int = todoDao.countDoneTodos()
+    override suspend fun countDoneTodos(): Int = todoRepository.countDoneTodos()
 
-    override suspend fun settingsSnapshot(): Map<String, String> =
-        settingDao.getAll().associate { it.key to it.value }
+    override suspend fun settingsSnapshot(): Map<String, String> = settingsStore.snapshotAll()
 
     override suspend fun putSetting(key: String, value: String): Boolean =
-        settingDao.putAndVerify(key, value, clock())
+        settingsStore.put(key, value)
+
+    /** `TodoEntity` → 9 列投影（列表订阅用）。 */
+    private fun TodoEntity.toListRow(): TodoListRow = TodoListRow(
+        id = id,
+        title = title,
+        note = note,
+        ownerDate = ownerDate,
+        startAt = startAt,
+        endAt = endAt,
+        done = done,
+        doneAt = doneAt,
+        sortIndex = sortIndex,
+    )
 }

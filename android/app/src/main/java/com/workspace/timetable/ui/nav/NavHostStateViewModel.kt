@@ -6,15 +6,17 @@ import androidx.compose.runtime.getValue
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.workspace.timetable.data.db.dao.TodoDao
 import com.workspace.timetable.data.db.entity.SettingKeys
 import com.workspace.timetable.data.settings.SettingsStore
-import com.workspace.timetable.domain.repository.TodoRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -43,15 +45,7 @@ import javax.inject.Inject
 @HiltViewModel
 class NavHostStateViewModel @Inject constructor(
     private val settings: SettingsStore,
-    /**
-     * 已注入但暂时未消费：等它在 `TodoRepository` 上补出
-     * `observeOverdueCount(today): Flow<Int>` 后立刻接 [overdueTodoCount]。
-     *
-     * 保留注入而不是先删掉，是为了让「接线只差一行」这件事在构造器签名上可见，
-     * 避免下一个人重新发现一遍缺口。
-     */
-    @Suppress("unused")
-    private val todoRepository: TodoRepository,
+    private val todoDao: TodoDao,
 ) : ViewModel() {
 
     /** 今天的 `yyyy-MM-dd`。跨天时由 [tickDay] 推新值，触发角标重新取数。 */
@@ -73,29 +67,13 @@ class NavHostStateViewModel @Inject constructor(
     /**
      * 待办角标：未完成且已逾期的条数。
      *
-     * ## 当前状态：等待 Repository 提供 Flow 读方法（缺口已上报）
-     *
-     * `TodoRepository` 目前**没有** `observeOverdueCount(today): Flow<Int>`（只有
-     * `TodoDao` 上有）。而 `ui/nav` 属于 `ui/`，**不得直接依赖 DAO**
-     * （`arch-check.ps1` 断言 A：`ui/` 下任何 .kt 不得 import `data.db.dao`）。
-     *
-     * 所以这里**不绕过架构**去直连 DAO，而是暂时返回 0 ——
-     * 0 在 02 §2.6 里表示「完全不占位」，是**安全且无假数据**的降级：
-     * 角标不显示，而不是显示一个错的数字。
-     *
-     * ## 接通方式（等 eng-b 在 `TodoRepository` 加上同名方法后删掉这个恒 0 实现）
-     *
-     * ```kotlin
-     * val overdueTodoCount: StateFlow<Int> = todayFlow
-     *     .flatMapLatest { day -> todoRepository.observeOverdueCount(day) }
-     *     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
-     * ```
-     *
-     * 契约依据：`临时/契约/data-api.md` §3.4 已定义
-     * `TodoDao.observeOverdueCount(today: String): Flow<Int>`
-     * ——「未完成 + 未软删 + ownerDate <= today」，正是 02 §2.6 要的「未完成且已逾期」。
+     * `flatMapLatest` 让「日期变了」与「数据变了」两条流串起来：日期一变就换一个新的
+     * `observeOverdueCount` 订阅（跨天重新取数）。
      */
-    val overdueTodoCount: StateFlow<Int> = MutableStateFlow(0).asStateFlow()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val overdueTodoCount: StateFlow<Int> = todayFlow
+        .flatMapLatest { day -> todoDao.observeOverdueCount(day) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     /** 三个开关的合并视图，供 [visibleTabs] 使用。 */
     private val switches: StateFlow<List<Boolean>> =

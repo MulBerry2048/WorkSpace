@@ -95,6 +95,25 @@ fun TodoScreen(
         onDragSplitterB = viewModel::onDragSplitterB,
         onSplitterRelease = viewModel::onSplitterRelease,
         onDoubleTapSplitter = viewModel::onDoubleTapSplitter,
+        overlays = TodoOverlayCallbacks(
+            onOpenCalendar = { viewModel.setCalendarOpen(true) },
+            onCloseCalendar = { viewModel.setCalendarOpen(false) },
+            onCloseTimelineSettings = { viewModel.setTimelineSheetOpen(false) },
+            onLongPressRow = viewModel::onLongPressRow,
+            onDismissLongPress = viewModel::onDismissLongPress,
+            onLongPressMarkDone = viewModel::onLongPressMarkDone,
+            onLongPressCopy = viewModel::onLongPressCopyToTomorrow,
+            onLongPressDelete = viewModel::onLongPressDelete,
+            onOpenCourseSheet = viewModel::onOpenCourseSheet,
+            onDismissCourseSheet = viewModel::onDismissCourseSheet,
+            onPickSpan = { hours ->
+                viewModel.onSpanChange(hours.toDouble())
+                viewModel.setTimelineSheetOpen(false)
+            },
+            onToggleNowLine = viewModel::onToggleShowNowLineLocal,
+            onToggleCourseBlock = viewModel::onToggleShowCourseBlock,
+            onOpenCourse = { courseId -> onNavigate(TodoNavTarget.OpenCourse(courseId)) },
+        ),
     )
 }
 
@@ -107,7 +126,33 @@ sealed interface TodoNavTarget {
 
     /** 编辑：携带 `todoId`。 */
     data class EditExisting(val todoId: Long) : TodoNavTarget
+
+    /** 打开课程详情（议程里点课程行 → 浮层「查看课程」）。 */
+    data class OpenCourse(val courseId: Long) : TodoNavTarget
 }
+
+/**
+ * 浮层与长按相关回调的集合。
+ *
+ * 单独成类而不是继续加形参：`TodoScreenContent` 的参数一旦超过约 40 个就没法读，
+ * 而这批回调彼此内聚（都属于「二级交互」），收在一起最自然。
+ */
+class TodoOverlayCallbacks(
+    val onOpenCalendar: () -> Unit,
+    val onCloseCalendar: () -> Unit,
+    val onCloseTimelineSettings: () -> Unit,
+    val onLongPressRow: (AgendaItem.TodoRow) -> Unit,
+    val onDismissLongPress: () -> Unit,
+    val onLongPressMarkDone: () -> Unit,
+    val onLongPressCopy: () -> Unit,
+    val onLongPressDelete: () -> Unit,
+    val onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit,
+    val onDismissCourseSheet: () -> Unit,
+    val onPickSpan: (Int) -> Unit,
+    val onToggleNowLine: (Boolean) -> Unit,
+    val onToggleCourseBlock: (Boolean) -> Unit,
+    val onOpenCourse: (Long) -> Unit,
+)
 
 @Composable
 private fun TodoScreenContent(
@@ -129,6 +174,7 @@ private fun TodoScreenContent(
     onDragSplitterB: (Double) -> Unit,
     onSplitterRelease: (TodoLayoutState.SplitterKind) -> Unit,
     onDoubleTapSplitter: (TodoLayoutState.SplitterKind) -> Unit,
+    overlays: TodoOverlayCallbacks,
 ) {
     Box(
         modifier = Modifier
@@ -141,7 +187,7 @@ private fun TodoScreenContent(
                 isToday = state.isToday,
                 onSettings = onSettings,
                 onNew = onNew,
-                onDateClick = { },
+                onDateClick = overlays.onOpenCalendar,
                 onBackToToday = onBackToToday,
                 narrow = narrow,
             )
@@ -160,6 +206,8 @@ private fun TodoScreenContent(
                     onDragSplitterB = onDragSplitterB,
                     onSplitterRelease = onSplitterRelease,
                     onDoubleTapSplitter = onDoubleTapSplitter,
+                    onLongPressRow = overlays.onLongPressRow,
+                    onOpenCourseSheet = overlays.onOpenCourseSheet,
                 )
             } else {
                 WideBody(
@@ -171,6 +219,8 @@ private fun TodoScreenContent(
                     onNew = onNew,
                     onRetry = onRetry,
                     onOpenTimelineSettings = onOpenTimelineSettings,
+                    onLongPressRow = overlays.onLongPressRow,
+                    onOpenCourseSheet = overlays.onOpenCourseSheet,
                 )
             }
         }
@@ -187,6 +237,49 @@ private fun TodoScreenContent(
                     onUndo = onUndo,
                 )
             }
+        }
+
+        // ── 浮层：日历 / 时间轴设置 / 长按菜单 / 课程详情 ──────────────────
+        if (state.layout.calendarOpen) {
+            TodoCalendarDialog(
+                anchorDate = state.viewDate,
+                today = state.today,
+                onPick = { date ->
+                    overlays.onCloseCalendar()
+                    onSelectDate(date)
+                },
+                onDismiss = overlays.onCloseCalendar,
+            )
+        }
+        if (state.layout.timelineSheetOpen) {
+            TodoTimelineSettingsSheet(
+                spanHours = state.layout.spanHours,
+                showNowLine = state.settings.showNowLine,
+                showCourseBlock = state.settings.showCourseBlock,
+                onPickSpan = overlays.onPickSpan,
+                onToggleNowLine = overlays.onToggleNowLine,
+                onToggleCourseBlock = overlays.onToggleCourseBlock,
+                onDismiss = overlays.onCloseTimelineSettings,
+            )
+        }
+        state.longPressRow?.let { row ->
+            TodoLongPressMenu(
+                rowTitle = row.title,
+                effectiveDone = state.effectiveDone(row),
+                onMarkDone = overlays.onLongPressMarkDone,
+                onCopyToTomorrow = overlays.onLongPressCopy,
+                onDelete = overlays.onLongPressDelete,
+                onDismiss = overlays.onDismissLongPress,
+            )
+        }
+        state.courseSheet?.let { course ->
+            TodoCourseDetailSheet(
+                name = course.name,
+                subtitle = course.subtitle,
+                sideTime = course.sideTime,
+                onOpenCourse = { overlays.onOpenCourse(course.courseId) },
+                onDismiss = overlays.onDismissCourseSheet,
+            )
         }
     }
 }
@@ -212,6 +305,8 @@ private fun NarrowBody(
     onDragSplitterB: (Double) -> Unit,
     onSplitterRelease: (TodoLayoutState.SplitterKind) -> Unit,
     onDoubleTapSplitter: (TodoLayoutState.SplitterKind) -> Unit,
+    onLongPressRow: (AgendaItem.TodoRow) -> Unit = {},
+    onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit = {},
 ) {
     val card = state.currentCard
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -245,6 +340,8 @@ private fun NarrowBody(
                     onToggleCompletedGroup = onToggleCompletedGroup,
                     onNew = onNew,
                     onRetry = onRetry,
+                    onLongPressRow = onLongPressRow,
+                    onOpenCourseSheet = onOpenCourseSheet,
                 )
             }
 
@@ -281,6 +378,8 @@ private fun WideBody(
     onNew: () -> Unit,
     onRetry: () -> Unit,
     onOpenTimelineSettings: () -> Unit,
+    onLongPressRow: (AgendaItem.TodoRow) -> Unit = {},
+    onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit = {},
 ) {
     Row(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -302,6 +401,8 @@ private fun WideBody(
                         onToggleCompletedGroup = onToggleCompletedGroup,
                         onNew = onNew,
                         onRetry = onRetry,
+                        onLongPressRow = onLongPressRow,
+                        onOpenCourseSheet = onOpenCourseSheet,
                     )
                 }
             }
@@ -368,6 +469,8 @@ private fun ListBody(
     onToggleCompletedGroup: () -> Unit,
     onNew: () -> Unit,
     onRetry: () -> Unit,
+    onLongPressRow: (AgendaItem.TodoRow) -> Unit = {},
+    onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit = {},
 ) {
     when {
         state.loading -> TodoSkeleton()
@@ -379,6 +482,8 @@ private fun ListBody(
             onToggle = onToggle,
             onDelete = onDelete,
             onToggleCompletedGroup = onToggleCompletedGroup,
+            onLongPressRow = onLongPressRow,
+            onOpenCourseSheet = onOpenCourseSheet,
         )
     }
 }
@@ -390,6 +495,8 @@ private fun AgendaList(
     onToggle: (AgendaItem.TodoRow) -> Unit,
     onDelete: (AgendaItem.TodoRow) -> Unit,
     onToggleCompletedGroup: () -> Unit,
+    onLongPressRow: (AgendaItem.TodoRow) -> Unit = {},
+    onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit = {},
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         items(state.agenda, key = { it.rowKey }) { item ->
@@ -401,6 +508,7 @@ private fun AgendaList(
                         sideTime = state.sideTimeOf(item),
                         onToggle = { onToggle(item) },
                         onClick = { onOpenTodo(item.id) },
+                        onLongClick = { onLongPressRow(item) },
                     )
                     TodoRowDivider()
                 }
@@ -409,8 +517,8 @@ private fun AgendaList(
                         title = item.name,
                         subtitle = item.subtitle,
                         sideTime = item.sideTime,
-                        barColor = Tokens.Color.cBlue,
-                        onClick = { onOpenTodo(item.courseId) },
+                        barColor = Tokens.palette(item.colorKey),
+                        onClick = { onOpenCourseSheet(item) },
                     )
                     TodoRowDivider()
                 }
@@ -419,7 +527,7 @@ private fun AgendaList(
                         title = item.title,
                         subtitle = item.subtitle,
                         sideTime = item.sideTime,
-                        barColor = Tokens.Color.cGreen,
+                        barColor = Tokens.palette(item.colorKey),
                         onClick = { onOpenTodo(item.planId) },
                     )
                     TodoRowDivider()

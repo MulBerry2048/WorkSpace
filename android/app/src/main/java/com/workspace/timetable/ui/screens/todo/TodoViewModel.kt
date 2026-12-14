@@ -317,6 +317,45 @@ class TodoViewModel(
         _state.value = _state.value.copy(layout = _state.value.layout.copy(calendarOpen = open))
     }
 
+    /** 长按某行打开菜单（30 号文档 §3.11）。 */
+    fun onLongPressRow(row: AgendaItem.TodoRow) {
+        _state.value = _state.value.copy(longPressRow = row)
+    }
+
+    fun onDismissLongPress() {
+        _state.value = _state.value.copy(longPressRow = null)
+    }
+
+    /** 长按菜单「标记完成 / 未完成」：改完即关菜单。 */
+    fun onLongPressMarkDone() {
+        val row = _state.value.longPressRow ?: return
+        _state.value = _state.value.copy(longPressRow = null)
+        onToggleDone(row)
+    }
+
+    /** 长按菜单「复制到明天」：复制完即关菜单。 */
+    fun onLongPressCopyToTomorrow() {
+        val row = _state.value.longPressRow ?: return
+        _state.value = _state.value.copy(longPressRow = null)
+        onCopyToTomorrow(row)
+    }
+
+    /** 长按菜单「删除」：删完即关菜单。 */
+    fun onLongPressDelete() {
+        val row = _state.value.longPressRow ?: return
+        _state.value = _state.value.copy(longPressRow = null)
+        onDelete(row)
+    }
+
+    /** 点议程里的课程行：打开只读详情浮层。 */
+    fun onOpenCourseSheet(row: AgendaItem.CourseRow) {
+        _state.value = _state.value.copy(courseSheet = row)
+    }
+
+    fun onDismissCourseSheet() {
+        _state.value = _state.value.copy(courseSheet = null)
+    }
+
     // ═════════════════════════════ 勾选 / 删除 / 撤销 ═════════════════════
 
     /**
@@ -522,6 +561,24 @@ class TodoViewModel(
         viewModelScope.launch {
             port.putSetting(TodoSettingKeys.TODO_SHOW_COURSE_BLOCK, if (enabled) "true" else "false")
             reload()
+        }
+    }
+
+    /**
+     * 弹层「显示当前时间红线」开关：**先改本地状态**（红线立刻出现/消失），再异步写设置。
+     *
+     * 与课程开关不同：红线是纯渲染层效果，不涉及数据装载，因此不需要 reload；
+     * 写库失败只弹提示条，不回滚界面（32 号文档第 9 节第 24 条同一口径）。
+     */
+    fun onToggleShowNowLineLocal(enabled: Boolean) {
+        _state.value = _state.value.copy(
+            settings = _state.value.settings.copy(showNowLine = enabled),
+        )
+        viewModelScope.launch {
+            val ok = runCatching {
+                port.putSetting(TodoSettingKeys.TODO_SHOW_NOW_LINE, if (enabled) "true" else "false")
+            }.getOrDefault(false)
+            if (!ok) showToast(TodoToggle.toastText(TodoToggle.ToastKind.FAILURE), undoable = false)
         }
     }
 

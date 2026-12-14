@@ -7,12 +7,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.platform.LocalContext
-import com.workspace.timetable.data.db.dao.DeliverableDao
-import com.workspace.timetable.data.db.dao.PlanDao
-import com.workspace.timetable.data.db.dao.ProjectDao
-import com.workspace.timetable.data.db.dao.SettingDao
-import com.workspace.timetable.data.db.dao.TodoDao
-import com.workspace.timetable.domain.repository.TransactionRunner
+import com.workspace.timetable.data.settings.SettingsStore
+import com.workspace.timetable.domain.repository.PlanRepository
+import com.workspace.timetable.domain.repository.ProjectRepository
+import com.workspace.timetable.domain.repository.TodoRepository
 import com.workspace.timetable.ui.screens.todo.data.DaoTodoDataPort
 import com.workspace.timetable.ui.screens.todo.data.TodoDataPort
 import dagger.hilt.EntryPoint
@@ -71,19 +69,19 @@ import java.time.LocalDate
  */
 
 /**
- * Hilt 入口点：只暴露本簇需要的依赖。
+ * Hilt 入口点：只暴露本簇需要的**Repository 层**依赖。
  *
- * 注意：**不暴露 AppDatabase、不暴露 Repository**，避免页面层绕过领域层。
+ * **不暴露任何 DAO、不暴露 AppDatabase**（`arch-check.ps1` 断言 A：
+ * ui/ 不得 import `data.db.dao.*`）。事务边界在 Repository 实现内或 `di/RoomTransactionRunner`，
+ * 不在 ui 层。
  */
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface TodoDiEntryPoint {
-    fun todoDao(): TodoDao
-    fun deliverableDao(): DeliverableDao
-    fun projectDao(): ProjectDao
-    fun planDao(): PlanDao
-    fun settingDao(): SettingDao
-    fun transactionRunner(): TransactionRunner
+    fun todoRepository(): TodoRepository
+    fun planRepository(): PlanRepository
+    fun projectRepository(): ProjectRepository
+    fun settingsStore(): SettingsStore
 }
 
 /** 从 Application 上下文组装端口（进程内缓存一份，避免每页各建一套）。 */
@@ -103,12 +101,10 @@ private object TodoPortHolder {
             TodoDiEntryPoint::class.java,
         )
         return DaoTodoDataPort(
-            todoDao = entry.todoDao(),
-            deliverableDao = entry.deliverableDao(),
-            projectDao = entry.projectDao(),
-            planDao = entry.planDao(),
-            settingDao = entry.settingDao(),
-            transactionRunner = entry.transactionRunner(),
+            todoRepository = entry.todoRepository(),
+            planRepository = entry.planRepository(),
+            projectRepository = entry.projectRepository(),
+            settingsStore = entry.settingsStore(),
         )
     }
 }

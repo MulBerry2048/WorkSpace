@@ -1,8 +1,10 @@
 package com.workspace.timetable.ui.screens.todo
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -173,6 +175,7 @@ fun TodoIconHit(
  * 单行 56dp、带副行 72dp；勾选框热区 48dp / 方框 24dp；右侧时间文本五种组合。
  * 已勾选：标题转三级文字色 + 删除线，勾选框绿底白勾。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TodoRow(
     row: AgendaItem.TodoRow,
@@ -180,6 +183,7 @@ fun TodoRow(
     sideTime: String?,
     onToggle: () -> Unit,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val hasSubtitle = row.subtitle != null
     val minHeight = if (hasSubtitle) Tokens.Dim.listrowHeight2line else Tokens.Dim.listrowMin
@@ -187,7 +191,10 @@ fun TodoRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = minHeight)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(end = Tokens.Dim.space4),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -539,8 +546,7 @@ fun CompletedGroupHeader(count: Int, expanded: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** 撤销 / 失败提示条（§2.4）：底部居中，圆角 8dp。 */
-@Composable
+/** 撤销 / 失败提示条（§2.4）：底部居中，圆角 8dp。 */@Composable
 fun TodoToastBar(
     text: String,
     undoable: Boolean,
@@ -575,4 +581,38 @@ fun TodoToastBar(
 }
 
 /** 日期文字（供外部预览用）。 */
-fun todoDateTextOf(viewDate: String): String = TodoViewDate.dateText(viewDate)
+internal fun todoDateTextOf(viewDate: String): String = TodoViewDate.dateText(viewDate)
+
+/**
+ * 开关：轨道 40×22dp、圆点 18dp、热区 48dp。
+ *
+ * 三页共用（待办页长按菜单、编辑页提醒渠道、设置页全部开关），因此定义在本文件，
+ * **不要在页面文件里再写一个同名开关**——两套开关的参数（轨道高、圆点直径、热区）
+ * 只要有一处不同，同一个 App 里就会出现两种手感的开关。
+ */
+@Composable
+fun TodoSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(Tokens.Dim.touchMin)
+            .clickable { onCheckedChange(!checked) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(40.dp)
+                .height(22.dp)
+                .clip(CircleShape)
+                .background(if (checked) Tokens.Color.primary else Tokens.Color.switchOff),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 2.dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(Tokens.Color.bgSurface),
+            )
+        }
+    }
+}
