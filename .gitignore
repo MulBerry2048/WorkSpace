@@ -1,0 +1,75 @@
+# ============================================================
+# WorkSpace · 全局 .gitignore
+# 覆盖 android/ 及后续 web / windows / ios / macos / linux 子项目
+# ============================================================
+
+# ---------- Android / Gradle 构建产物 ----------
+build/
+.gradle/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+output.json
+lint-results*.html
+lint-results*.xml
+
+# ---------- 本地环境配置（每台机器不同，禁止提交） ----------
+local.properties
+local.properties.bak
+sdk.dir
+
+# ---------- 签名与密钥（仓库公开，绝不允许提交密码） ----------
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+signing.properties
+
+# ---------- IDE ----------
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+
+# ---------- 测试与报告 ----------
+test-results/
+reports/
+*.hprof
+hs_err_pid*.log
+jacoco.exec
+
+# ---------- 系统与编辑器临时文件 ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+*~
+*.swp
+*.swo
+*.tmp
+*.bak
+*.orig
+*.rej
+
+# ---------- 日志与崩溃转储 ----------
+*.log
+crash-*.txt
+
+# ---------- 本仓库内的临时目录约定 ----------
+临时/
+_temp/
+tmp/
