@@ -67,6 +67,12 @@ fun PlanScreen(
     scrollResetSignal: Int = 0,
     onNavigate: (Any) -> Unit = {},
 ) {
+    // ── 绑真库（一次性；重复组合只比对实例）──────────────────────────────
+    // 页面 60+ 处 `PlanData.xxx` 全部走这个已绑定的端口（见 PlanData 类 KDoc）。
+    // 未绑定时 PlanData.isLoading 为 true，页面出骨架屏而不是空态（05 §0 约定 4）。
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    remember(appContext) { PlanData.bindFrom(appContext) }
+
     // ── 页面级状态（20 §4.1）──────────────────────────────────────────────
     var fullscreen by remember { mutableStateOf<Boolean?>(null) } // null=分栏、true=上区、false=下区
     var endedExpanded by remember { mutableStateOf(false) }       // 已结束分组，默认收起（20 §3.6）
@@ -82,6 +88,8 @@ fun PlanScreen(
 
     // 数据版本：PlanData 任何写入都自增，作为重组依据（等价于「持续订阅」）
     val version = PlanData.version
+    // 三态之一：仍在加载（05 §0 约定 4 / 20 §7 第 24 条）→ 两区各出 3 条骨架行
+    val loading = PlanData.isLoading
     val today = remember(version) { LocalDate.now() }
 
     // ── 六项偏好（20 §4.1 / 22 §5.5 的四个显示类设置 + 分隔比例）─────────────
@@ -150,7 +158,8 @@ fun PlanScreen(
 
         Column(Modifier.fillMaxSize()) {
             PlanTopBar(
-                countText = PlanFmt.planCountText(activePlans.size, loading = false),
+                // 加载中显示「共 —」，不显示「共 0 条」（20 §3.2 / §7 第 23 条：不得用 0 冒充「还没算出来」）
+                countText = PlanFmt.planCountText(activePlans.size, loading = loading),
                 onSettings = { onNavigate(PlanSettingsRoute(from = "plan-list")) },
                 onCreate = { onNavigate(PlanEditRoute(mode = "create")) },
             )
@@ -178,6 +187,7 @@ fun PlanScreen(
                             onPlus = { onNavigate(PlanEditRoute(mode = "create")) },
                             onEnterFullscreen = { fullscreen = true },
                             fillHeight = true,
+                            loading = loading,
                         )
                     }
                     Box(Modifier.weight(0.45f)) {
@@ -191,6 +201,7 @@ fun PlanScreen(
                             onPlus = { newProjectOpen = true },
                             onEnterFullscreen = { fullscreen = false },
                             fillHeight = true,
+                            loading = loading,
                         )
                     }
                 }
@@ -220,6 +231,7 @@ fun PlanScreen(
                                     onPlus = { onNavigate(PlanEditRoute(mode = "create")) },
                                     onEnterFullscreen = { fullscreen = true },
                                     fillHeight = true,
+                                    loading = loading,
                                 )
                             }
                             PlanSplitter(
@@ -244,6 +256,7 @@ fun PlanScreen(
                                     onPlus = { newProjectOpen = true },
                                     onEnterFullscreen = { fullscreen = false },
                                     fillHeight = true,
+                                    loading = loading,
                                 )
                             }
                         }
@@ -264,6 +277,7 @@ fun PlanScreen(
                         fullscreen = true,
                         onExitFullscreen = { fullscreen = null },
                         fillHeight = true,
+                        loading = loading,
                     )
                     false -> PlanBottomSection(
                         listState = bottomListState,
@@ -277,6 +291,7 @@ fun PlanScreen(
                         fullscreen = true,
                         onExitFullscreen = { fullscreen = null },
                         fillHeight = true,
+                        loading = loading,
                     )
                 }
             }
@@ -420,6 +435,43 @@ private fun PlanTopBar(
 // ────────────────────────────────────────────────────────────── 上区
 
 /**
+ * 加载中的骨架屏（20 §7「数据加载中 → 两区各出 3 条骨架行（灰条高 14dp、宽为行宽的 62%），不闪白」）。
+ *
+ * 依据链（两条明文，不是随意取舍）：
+ * - **05 §0 约定 4**：「加载中**不显示空态**。只有确认取到 0 条之后才允许出现空态。
+ *   违反的后果：用户在「正在读」的界面上点「新建」，新建出来的数据随后被返回结果覆盖。」
+ * - **20 §7 第 24 条**：「骨架屏必须在空态之前出现：判断顺序固定为「加载中 → 骨架」
+ *   「加载完且两处都空 → 空态」「否则 → 列表」。反过来会先闪一下空态再跳成真实内容。」
+ *
+ * 尺寸取自文档原文：3 条、高 14dp、宽为行宽的 62%。颜色用 `Tokens.Color.skeleton`
+ * （不是 divider，也不是 surfaceAlt）。
+ */
+@Composable
+private fun PlanSkeletonRows() {
+    Column(Modifier.fillMaxWidth()) {
+        repeat(SKELETON_ROW_COUNT) {
+            Box(
+                Modifier
+                    .fillMaxWidth(SKELETON_ROW_WIDTH_FRACTION)
+                    .height(SKELETON_ROW_HEIGHT)
+                    .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                    .background(Tokens.Color.skeleton),
+            )
+            Spacer(Modifier.height(Tokens.Dim.space2))
+        }
+    }
+}
+
+/** 骨架行条数（20 §7：3 条）。 */
+private const val SKELETON_ROW_COUNT = 3
+
+/** 骨架行宽度占比（20 §7：行宽的 62%）。 */
+private const val SKELETON_ROW_WIDTH_FRACTION = 0.62f
+
+/** 骨架行高度（20 §7：14dp）。 */
+private val SKELETON_ROW_HEIGHT = 14.dp
+
+/**
  * 上区：重复计划日程 + 已结束分区（20 §3.3 / §3.6）。
  *
  * 空态判据是「进行中与已结束**两处都空**」（20 §7 / §9-3）：
@@ -442,6 +494,10 @@ private fun PlanTopSection(
     fillHeight: Boolean = false,
     fullscreen: Boolean = false,
     onExitFullscreen: () -> Unit = {},
+    /**
+     * 是否仍在加载（05 §0 约定 4 / 20 §7 第 24 条）：true 时先出骨架屏，不得出空态。
+     */
+    loading: Boolean = false,
 ) {
     Column(
         if (fillHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
@@ -466,7 +522,12 @@ private fun PlanTopSection(
         } else {
             PlanSectionHeader(
                 title = "重复计划日程 ",
-                trailing = if (plans.isEmpty() && ended.isEmpty()) "—" else "${plans.size} 项 · 可滑动",
+                trailing = when {
+                    // 加载中一律「—」，不得显示 0（20 §7 第 23 条）
+                    loading -> "—"
+                    plans.isEmpty() && ended.isEmpty() -> "—"
+                    else -> "${plans.size} 项 · 可滑动"
+                },
                 showArrow = plans.size > 4,
                 onClick = onEnterFullscreen,
                 onPlus = onPlus,
@@ -474,7 +535,10 @@ private fun PlanTopSection(
         }
 
         SectionFrame(Modifier.weight(1f)) {
-            if (plans.isEmpty() && ended.isEmpty()) {
+            if (loading) {
+                // 加载中先出骨架屏（05 §0 约定 4 / 20 §7 第 24 条：骨架屏必须在空态之前出现）
+                PlanSkeletonRows()
+            } else if (plans.isEmpty() && ended.isEmpty()) {
                 // 两处都空才进空态，且不带「新建一条」按钮（20 §7）
                 PlanEmptyState(
                     iconText = "↻",
@@ -675,6 +739,10 @@ private fun PlanBottomSection(
     fillHeight: Boolean = false,
     fullscreen: Boolean = false,
     onExitFullscreen: () -> Unit = {},
+    /**
+     * 是否仍在加载（05 §0 约定 4 / 20 §7 第 24 条）：true 时先出骨架屏，不得出空态。
+     */
+    loading: Boolean = false,
 ) {
     Column(if (fillHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
         if (fullscreen) {
@@ -696,7 +764,12 @@ private fun PlanBottomSection(
         } else {
             PlanSectionHeader(
                 title = "长期工程 ",
-                trailing = if (rows.isEmpty()) "—" else "${rows.size} 个",
+                trailing = when {
+                    // 加载中一律「—」，不得显示 0（20 §7 第 23 条）
+                    loading -> "—"
+                    rows.isEmpty() -> "—"
+                    else -> "${rows.size} 个"
+                },
                 showArrow = rows.size > 4,
                 onClick = onEnterFullscreen,
                 onPlus = onPlus,
@@ -712,7 +785,10 @@ private fun PlanBottomSection(
                         modifier = Modifier.padding(bottom = Tokens.Dim.space2),
                     )
                 }
-                if (rows.isEmpty()) {
+                if (loading) {
+                    // 加载中先出骨架屏（05 §0 约定 4 / 20 §7 第 24 条）
+                    PlanSkeletonRows()
+                } else if (rows.isEmpty()) {
                     PlanEmptyState(
                         iconText = "☰",
                         title = "还没有长期工程",

@@ -613,9 +613,251 @@ internal object FakePlanData : PlanDataPort {
 private const val PROJECT_OWNER_MARK = -1L
 
 /**
- * 页面唯一入口。四个页面只引用它，接线时只改这一行的 delegate。
+ * 页面唯一入口。四个页面只引用它（68 处 `PlanData.xxx`）。
+ *
+ * ## 已接真库（2026-12-14）
+ *
+ * 本对象**不再是假数据入口**。它内部持有一个可运行期绑定的实现 [impl]：
+ * - 页面首次组合时调用 [bind]（配 `PlanPortHolder.of(context)`）→ 绑到
+ *   `ui/screens/plan/dao/DaoPlanDataPort`（真库，经 domain 层 Repository）
+ * - 绑定之前 [impl] 为 null → 所有读方法返回空集合、[version] 为 0
+ *   → 页面进入**加载中**形态（骨架屏），**不是空态**
+ *
+ * ## 为什么 `impl` 是 `mutableStateOf`
+ *
+ * 页面用 `remember(version) { PlanData.allPlans() }` 重组。若 [impl] 是普通字段，
+ * [bind] 改它时 Compose 观察不到，页面会永远停在骨架屏。用 `mutableStateOf` 后
+ * `version` 的 getter 同时读到 `impl` 与 `impl.version` 两个 State，绑定与数据变化
+ * 都会触发重组。
+ *
+ * ## 三态（05 §0 约定 4 / 20 §7 第 23–24 条）
+ *
+ * | 状态 | 判据 | 页面表现 |
+ * |---|---|---|
+ * | 加载中 | [isLoading] 为 true | 两区各 3 条骨架行，**不显示空态文案** |
+ * | 空态 | 已加载且两区都空 | 「还没有重复计划」/「还没有长期工程」 |
+ * | 列表 | 已加载且非空 | 正常渲染 |
+ *
+ * ## 假实现去哪了
+ *
+ * [FakePlanData] 保留在本文件，**仅供 `@Preview` 与单测**（页面预览时可直接
+ * `PlanData.bind(FakePlanData)`）。生产装配路径不引用它。
  */
-internal object PlanData : PlanDataPort by FakePlanData {
-    /** 便于回报里核对「数据来自假数据」。 */
-    const val IS_FAKE = true
+internal object PlanData : PlanDataPort {
+
+    /**
+     * 当前实现。null = 尚未绑定 → 加载中。
+     *
+     * 用 `mutableStateOf` 让绑定动作本身可被 Compose 观察（见类 KDoc）。
+     */
+    private var impl: PlanDataPort? by mutableStateOf(null)
+
+    /** 是否已绑定到真实现。 */
+    val bound: Boolean get() = impl != null
+
+    /**
+     * 是否处于「加载中」（尚未绑定，或绑定的真实现还没完成首次读取）。
+     *
+     * 页面用它决定出骨架屏还是空态（20 §7 第 24 条：骨架屏必须在空态之前出现）。
+     */
+    val isLoading: Boolean
+        get() {
+            val current = impl ?: return true
+            return current is com.workspace.timetable.ui.screens.plan.dao.DaoPlanDataPort &&
+                !current.loadedOnce
+        }
+
+    /**
+     * 绑定实现。页面首次组合时调用（同一实例重复绑定无副作用）。
+     *
+     * @param port 通常是 `PlanPortHolder.of(context)`；预览/单测可传 [FakePlanData]
+     */
+    fun bind(port: PlanDataPort) {
+        if (impl === port) return
+        impl = port
+    }
+
+    /**
+     * 从 `Context` 绑定真实现（页面侧唯一调用点）。
+     *
+     * 内部走 `PlanPortHolder.of(context)`：进程内缓存 + 首次构造时 `warmUp()` 同步取一次快照。
+     * 四个页面在 composable 开头各调一次即可，重复调用只比对实例。
+     *
+     * **为什么页面不直接调 `PlanPortHolder`**：那样四个页面都要 import `dao` 包与 Hilt
+     * EntryPoint，耦合面大；这里收成一个函数，页面只需一行。
+     */
+    fun bindFrom(context: android.content.Context) {
+        bind(com.workspace.timetable.ui.screens.plan.dao.PlanPortHolder.of(context))
+    }
+
+    /** 解绑（仅测试用：让端口回到未加载态）。 */
+    fun unbind() {
+        impl = null
+    }
+
+    /** 转发目标；未绑定时落到 [NotLoaded]。 */
+    private val d: PlanDataPort get() = impl ?: NotLoaded
+
+    // ────────────────────────────────────────────── 设置
+
+    override fun getSetting(key: String): String? = d.getSetting(key)
+
+    override fun putSetting(key: String, value: String): Boolean = d.putSetting(key, value)
+
+    override fun resetPlanSettings() = d.resetPlanSettings()
+
+    // ────────────────────────────────────────────── 计划
+
+    override fun allPlans(): List<PlanRowModel> = d.allPlans()
+
+    override fun loadPlan(id: Long): PlanRowModel? = d.loadPlan(id)
+
+    override fun insertPlan(row: PlanRowModel): Long = d.insertPlan(row)
+
+    override fun updatePlan(row: PlanRowModel) = d.updatePlan(row)
+
+    override fun deletePlan(id: Long) = d.deletePlan(id)
+
+    override fun planInstanceCount(planId: Long): Int = d.planInstanceCount(planId)
+
+    override fun deletePlanInstances(planId: Long) = d.deletePlanInstances(planId)
+
+    override fun upsertPlanInstance(
+        planId: Long,
+        occurrenceDate: String,
+        title: String,
+        startTime: String,
+        endTime: String,
+    ) = d.upsertPlanInstance(planId, occurrenceDate, title, startTime, endTime)
+
+    override fun splitSeries(oldPlanId: Long, splitDate: String, template: PlanRowModel): Long =
+        d.splitSeries(oldPlanId, splitDate, template)
+
+    override fun planColorUsage(): Map<String, Int> = d.planColorUsage()
+
+    // ────────────────────────────────────────────── 交付物
+
+    override fun deliverablesOf(ownerType: String, ownerId: Long): List<DeliverableModel> =
+        d.deliverablesOf(ownerType, ownerId)
+
+    override fun replaceDeliverables(
+        ownerType: String,
+        ownerId: Long,
+        items: List<DeliverableModel>,
+    ) = d.replaceDeliverables(ownerType, ownerId, items)
+
+    override fun toggleDeliverable(id: Long, done: Boolean) = d.toggleDeliverable(id, done)
+
+    override fun deliverableCounts(ownerType: String): Map<Long, Int> =
+        d.deliverableCounts(ownerType)
+
+    // ────────────────────────────────────────────── 工程
+
+    override fun allProjects(): List<ProjectRowModel> = d.allProjects()
+
+    override fun loadProject(id: Long): ProjectRowModel? = d.loadProject(id)
+
+    override fun createProject(name: String, colorKey: String): Long = d.createProject(name, colorKey)
+
+    override fun renameProject(id: Long, name: String) = d.renameProject(id, name)
+
+    override fun setProjectDeadline(id: Long, date: String) = d.setProjectDeadline(id, date)
+
+    override fun setProjectManualPercent(id: Long, percent: Int) =
+        d.setProjectManualPercent(id, percent)
+
+    override fun setProjectAutoProgress(id: Long, auto: Boolean) = d.setProjectAutoProgress(id, auto)
+
+    override fun setAllProjectsAutoProgress(auto: Boolean) = d.setAllProjectsAutoProgress(auto)
+
+    override fun projectCount(): Int = d.projectCount()
+
+    override fun deleteProject(id: Long) = d.deleteProject(id)
+
+    // ────────────────────────────────────────────── 工程关联
+
+    override fun linkItem(projectId: Long, itemType: String, itemId: Long) =
+        d.linkItem(projectId, itemType, itemId)
+
+    override fun unlinkItem(projectId: Long, itemType: String, itemId: Long) =
+        d.unlinkItem(projectId, itemType, itemId)
+
+    override fun linkedIds(projectId: Long, itemType: String): Set<Long> =
+        d.linkedIds(projectId, itemType)
+
+    override fun projectTodos(projectId: Long): List<ProjectTodoModel> = d.projectTodos(projectId)
+
+    override fun projectPlans(projectId: Long): List<PlanRowModel> = d.projectPlans(projectId)
+
+    // ────────────────────────────────────────────── 待办
+
+    override fun allTodos(): List<ProjectTodoModel> = d.allTodos()
+
+    override fun toggleTodo(id: Long, done: Boolean) = d.toggleTodo(id, done)
+
+    // ────────────────────────────────────────────── 变更通知
+
+    /** 数据版本号；读 `impl.version`（Compose State）→ 绑定与数据变化都能触发重组。 */
+    override val version: Int get() = d.version
+}
+
+/**
+ * 未绑定时的空实现：所有读返回空、所有写是 no-op、[version] 恒 0。
+ *
+ * 存在的意义：让 [PlanData] 在未绑定期间**不崩、也不回落假数据**。
+ * 页面此时处于加载态（[PlanData.isLoading] 为 true），出骨架屏而不是空态。
+ */
+private object NotLoaded : PlanDataPort {
+    override fun getSetting(key: String): String? = null
+    override fun putSetting(key: String, value: String): Boolean = false
+    override fun resetPlanSettings() = Unit
+
+    override fun allPlans(): List<PlanRowModel> = emptyList()
+    override fun loadPlan(id: Long): PlanRowModel? = null
+    override fun insertPlan(row: PlanRowModel): Long = 0L
+    override fun updatePlan(row: PlanRowModel) = Unit
+    override fun deletePlan(id: Long) = Unit
+    override fun planInstanceCount(planId: Long): Int = 0
+    override fun deletePlanInstances(planId: Long) = Unit
+    override fun upsertPlanInstance(
+        planId: Long,
+        occurrenceDate: String,
+        title: String,
+        startTime: String,
+        endTime: String,
+    ) = Unit
+    override fun splitSeries(oldPlanId: Long, splitDate: String, template: PlanRowModel): Long = 0L
+    override fun planColorUsage(): Map<String, Int> = emptyMap()
+
+    override fun deliverablesOf(ownerType: String, ownerId: Long): List<DeliverableModel> =
+        emptyList()
+    override fun replaceDeliverables(
+        ownerType: String,
+        ownerId: Long,
+        items: List<DeliverableModel>,
+    ) = Unit
+    override fun toggleDeliverable(id: Long, done: Boolean) = Unit
+    override fun deliverableCounts(ownerType: String): Map<Long, Int> = emptyMap()
+
+    override fun allProjects(): List<ProjectRowModel> = emptyList()
+    override fun loadProject(id: Long): ProjectRowModel? = null
+    override fun createProject(name: String, colorKey: String): Long = 0L
+    override fun renameProject(id: Long, name: String) = Unit
+    override fun setProjectDeadline(id: Long, date: String) = Unit
+    override fun setProjectManualPercent(id: Long, percent: Int) = Unit
+    override fun setProjectAutoProgress(id: Long, auto: Boolean) = Unit
+    override fun setAllProjectsAutoProgress(auto: Boolean) = Unit
+    override fun projectCount(): Int = 0
+    override fun deleteProject(id: Long) = Unit
+
+    override fun linkItem(projectId: Long, itemType: String, itemId: Long) = Unit
+    override fun unlinkItem(projectId: Long, itemType: String, itemId: Long) = Unit
+    override fun linkedIds(projectId: Long, itemType: String): Set<Long> = emptySet()
+    override fun projectTodos(projectId: Long): List<ProjectTodoModel> = emptyList()
+    override fun projectPlans(projectId: Long): List<PlanRowModel> = emptyList()
+
+    override fun allTodos(): List<ProjectTodoModel> = emptyList()
+    override fun toggleTodo(id: Long, done: Boolean) = Unit
+
+    override val version: Int get() = 0
 }

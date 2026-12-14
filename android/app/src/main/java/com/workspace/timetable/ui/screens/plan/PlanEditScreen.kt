@@ -69,6 +69,10 @@ fun PlanEditScreen(
     onClose: () -> Unit = {},
     onToast: (String) -> Unit = {},
 ) {
+    // ── 绑真库（一次性；重复组合只比对实例）──────────────────────────────
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    remember(appContext) { PlanData.bindFrom(appContext) }
+
     // mode / anchorDate 收下即弃：显式标注，避免「以后可能要用」的误读（00 §8）
     @Suppress("UNUSED_VARIABLE") val ignoredMode = mode
     @Suppress("UNUSED_VARIABLE") val ignoredAnchor = anchorDate

@@ -64,6 +64,10 @@ fun ProjectDetailScreen(
     onBack: () -> Unit = {},
     onNavigate: (Any) -> Unit = {},
 ) {
+    // ── 绑真库（一次性；重复组合只比对实例）──────────────────────────────
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    remember(appContext) { PlanData.bindFrom(appContext) }
+
     // ── 页面状态（23 §4.1）─────────────────────────────────────────────
     var loading by remember { mutableStateOf(true) }
     var project by remember { mutableStateOf<ProjectRowModel?>(null) }

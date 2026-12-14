@@ -62,6 +62,10 @@ import com.workspace.timetable.ui.tokens.Tokens
 fun PlanSettingsScreen(
     onBack: () -> Unit = {},
 ) {
+    // ── 绑真库（一次性；重复组合只比对实例）──────────────────────────────
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    remember(appContext) { PlanData.bindFrom(appContext) }
+
     // ── 状态（22 §4.1）─────────────────────────────────────────────────
     var loadFailed by remember { mutableStateOf(false) }
     var defaultDuration by remember { mutableStateOf(60) }
