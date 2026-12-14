@@ -1,5 +1,6 @@
 package com.workspace.timetable.ui.screens.todo.data
 
+import com.workspace.timetable.data.db.entity.CourseEntity
 import com.workspace.timetable.data.db.entity.DeliverableEntity
 import com.workspace.timetable.data.db.entity.PlanRuleEntity
 import com.workspace.timetable.data.db.entity.ProjectEntity
@@ -8,7 +9,9 @@ import com.workspace.timetable.data.db.model.TodoListRow
 import com.workspace.timetable.data.settings.SettingsStore
 import com.workspace.timetable.domain.repository.PlanRepository
 import com.workspace.timetable.domain.repository.ProjectRepository
+import com.workspace.timetable.domain.repository.TimetableRepository
 import com.workspace.timetable.domain.repository.TodoRepository
+import java.time.LocalDate
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -46,6 +49,7 @@ class DaoTodoDataPort @Inject constructor(
     private val planRepository: PlanRepository,
     private val projectRepository: ProjectRepository,
     private val settingsStore: SettingsStore,
+    private val timetableRepository: TimetableRepository,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : TodoDataPort {
 
@@ -94,13 +98,27 @@ class DaoTodoDataPort @Inject constructor(
         todoRepository.getDayTodos(date)
 
     /**
-     * 当天课程行。
+     * 当天课程行（议程「课程」来源，30 号文档 §6.3 排序键 course 源序 0）。
      *
-     * 课程按「当前课程表 + 当前周 + 星期」装载，属 eng-b-domain 的 `TimetableRepository` 职责；
-     * 在它提供「按日期取课」之前保持空表：页面正常渲染待办与日程行，只是没有课程块。
-     * **这是数据源缺口，不是渲染失败**。
+     * 直接委托 [TimetableRepository.coursesOnDate]（eng-b 提供，「当前课程表 + 当前周 + 星期」
+     * 的换算在仓储内部完成）。**本类不得自己抄换算逻辑**——两侧各写一份必然分叉。
+     *
+     * 日期解析失败时返回空表（不影响待办与日程展示）。
      */
-    override suspend fun getDayCourses(date: String): List<CourseRowEntity> = emptyList()
+    override suspend fun getDayCourses(date: String): List<CourseRowEntity> {
+        val localDate = runCatching { LocalDate.parse(date) }.getOrNull() ?: return emptyList()
+        return timetableRepository.coursesOnDate(localDate).map { it.toCourseRow() }
+    }
+
+    /** `CourseEntity` → 议程课程行最小投影。 */
+    private fun CourseEntity.toCourseRow(): CourseRowEntity = CourseRowEntity(
+        courseId = id,
+        name = name,
+        startPeriod = startPeriod,
+        endPeriod = endPeriod,
+        location = location,
+        colorKey = colorKey,
+    )
 
     override suspend fun getTodo(id: Long): TodoEntity? = todoRepository.getTodo(id)
 

@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.workspace.timetable.data.settings.SettingsStore
 import com.workspace.timetable.domain.repository.PlanRepository
 import com.workspace.timetable.domain.repository.ProjectRepository
+import com.workspace.timetable.domain.repository.TimetableRepository
 import com.workspace.timetable.domain.repository.TodoRepository
 import com.workspace.timetable.ui.screens.todo.data.DaoTodoDataPort
 import com.workspace.timetable.ui.screens.todo.data.TodoDataPort
@@ -82,6 +83,7 @@ interface TodoDiEntryPoint {
     fun planRepository(): PlanRepository
     fun projectRepository(): ProjectRepository
     fun settingsStore(): SettingsStore
+    fun timetableRepository(): TimetableRepository
 }
 
 /** 从 Application 上下文组装端口（进程内缓存一份，避免每页各建一套）。 */
@@ -105,6 +107,7 @@ private object TodoPortHolder {
             planRepository = entry.planRepository(),
             projectRepository = entry.projectRepository(),
             settingsStore = entry.settingsStore(),
+            timetableRepository = entry.timetableRepository(),
         )
     }
 }
