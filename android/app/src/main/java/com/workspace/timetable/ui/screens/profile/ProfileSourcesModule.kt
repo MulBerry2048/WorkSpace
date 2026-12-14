@@ -2,7 +2,6 @@ package com.workspace.timetable.ui.screens.profile
 
 import dagger.Binds
 import dagger.Module
-import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
@@ -20,22 +19,36 @@ import javax.inject.Singleton
  *
  * 若将来出现第二个包要用这 6 个接口，届时整体迁到 `di/` 即可（本文件可整份移动，无耦合）。
  *
- * ## 为什么 `@Binds` 在 `abstract class`、`@Provides` 在 `object`
+ * ## 为什么全部用 `@Binds`、不再有第二个 `object` Module
  *
  * - `@Binds` 是**抽象方法**，只能写在 `abstract class`（或 interface）里；
- * - `@Provides` 需要方法体，写在 `object`（或 `abstract class` 的 `companion object`）里。
+ * - 原来那两个外观探针用 `@Provides` 写在 `object ProfileNoOpModule` 里，
+ *   唯一原因是 `@Binds` 不能绑 `object` 单例。换成带 `@Inject constructor` 的
+ *   具体类之后这个限制消失，`object` Module 已整体删除——依赖图里只剩一个 Module，
+ *   「这些绑定在哪儿」只有一个答案。
  *
- * 两个 Module 都 `@InstallIn(SingletonComponent::class)`，因此都进入应用级依赖图。
+ * 本 Module `@InstallIn(SingletonComponent::class)`，进入应用级依赖图。
  *
- * ## 三个 NoOp 绑定是「显式降级」，不是假数据
+ * ## 三个 NoOp 绑定已全部换成真实现（B1/B2 修复）
  *
- * [NoOpAppearanceSystemProbe] / [NoOpAppearanceApplier] / [NoOpBackupDirectoryProbe]
- * 返回的都是「未知时最保守的那一侧」或「什么也不做」，**不伪造任何数值**。
- * 它们存在的意义是把「没有真实实现」这件事变成**类型系统里的一个实体**：
- * 可 grep、可断言、可在装配层一次性替换，而不是靠 `?: default` 把缺失藏起来。
+ * 本 Module 原有三个「显式降级」的空壳绑定，现已**逐一接上真实现**，
+ * 对应的 NoOp 类也已从 `ProfileDaoSources.kt` **删除**（不保留「已不再绑定」的死代码）：
  *
- * ★ 已知限制：注入 `NoOpAppearanceApplier` 时，外观三项写入成功落库但界面不会立刻变化。
- *   接上 `ui/tokens/WorkspaceTheme.kt` 的真实 `AppearanceApplier` 后替换本绑定即可。
+ * | 原空壳 | 现实现 | 换了之后的用户可见变化 |
+ * |---|---|---|
+ * | `NoOpAppearanceSystemProbe` | [ContextAppearanceSystemProbe] | 「跟随系统（当前深色/浅色）」文案与屏宽判据不再是恒浅色/恒非窄屏 |
+ * | `NoOpAppearanceApplier` | [RuntimeAppearanceApplier] | 三档主题/字号/振动**拨动即生效**，不再「写库成功但界面不动」 |
+ * | `NoOpBackupDirectoryProbe` | [ContextBackupDirectoryProbe] | 存储条与「备份文件位置」显示真实占用与真实路径（D3/D4 接线时已换） |
+ *
+ * ### 为什么可以删掉 NoOp 实现
+ *
+ * `NoOp*` 当初存在的理由写在旧注释里：「保留它是为了 `@Preview` 与单测能构造一个
+ * 什么都不做的探针」。核对后确认这条理由**不成立**：
+ * - `@Preview` 用的是各页面文件末尾的 `Fake*`（`FakeAppearanceSource` / `FakeDataManageSource` /
+ *   `FakeProfileSettings`），**没有一个预览用到这三个 NoOp**；
+ * - `src/test` 下 6 个测试类没有任何一个构造它们（grep `NoOp` 零命中）。
+ *
+ * 所以它们在被替换后就是纯死代码，留着只会让后来者以为「还有一处降级没修」。
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -77,43 +90,48 @@ abstract class ProfileSourcesModule {
     abstract fun bindAboutSource(impl: AppInfoAboutSource): AboutSource
 
     /**
-     * 文件系统探针：**真实实现**（D3/D4 接线的一部分）。
+     * 文件系统探针：**真实实现**（D3/D4 接线时换掉，B2 复核确认已生效）。
      *
-     * 曾经的绑定是 [NoOpBackupDirectoryProbe]（恒 0 B / 无日志 / 空路径），后果是数据管理页
+     * 原来的绑定是一个恒返回「0 B / 无日志 / 空路径」的空壳，后果是数据管理页
      * 的「占用空间」「缓存」「备份文件位置」三处恒显示 0 与空串，
      * 且「导出日志」行因为 `hasLogs=false` **永远禁用**——三处都是用户可见的假象。
      *
-     * [ContextBackupDirectoryProbe] 带 `@Inject constructor(@ApplicationContext context)`，
-     * 是可注入的具体类型，所以用 `@Binds`。（`@Binds` 是抽象方法，只能写在
-     * `abstract class` 里，不能写进下面的 `object`。）
+     * 空的实现已删除，现绑 [ContextBackupDirectoryProbe]（遍历 `cacheDir` 求和、
+     * 查 `AppLogger.listLogFiles` 判有无日志、取 `filesDir.parentFile` 拼真实路径）。
+     * 它带 `@Inject constructor(@ApplicationContext context)`，是可注入的具体类型，
+     * 因此用 `@Binds`。
      */
     @Binds
     @Singleton
     abstract fun bindBackupDirectoryProbe(impl: ContextBackupDirectoryProbe): BackupDirectoryProbe
-}
 
-/**
- * 六、两个外观探针的 NoOp 绑定。
- *
- * 单独成 `object` Module 的原因见 [ProfileSourcesModule] 的 KDoc。
- *
- * 注意：`@Binds` **不能**用来绑 `object` 单例——`@Binds` 要求参数是「可注入的具体类型实例」，
- * 而 `object` 没有公开构造器。所以这两个必须用 `@Provides` 手写返回。
- *
- * 本 Module 原来还提供 `BackupDirectoryProbe` 的 NoOp 绑定，D3/D4 接线时已换成
- * [ContextBackupDirectoryProbe] 的真实绑定（见 [ProfileSourcesModule.bindBackupDirectoryProbe]）。
- */
-@Module
-@InstallIn(SingletonComponent::class)
-object ProfileNoOpModule {
-
-    /** 系统深色/窄屏探针；拿到真实 `Configuration` 后替换这一条。 */
-    @Provides
+    /**
+     * 系统深浅色/窄屏探针：**真实实现**（B1 修复）。
+     *
+     * 原绑定是 `NoOpAppearanceSystemProbe`（恒浅色、恒非窄屏）。后果是外观页在
+     * 「跟随系统」档显示「跟随系统（当前浅色）」——系统深色时这句与用户眼前所见直接矛盾，
+     * 且窄屏设备的页脚不会省掉 `WorkSpace ` 前缀（42 §2.5）。
+     *
+     * 实现只读 `resources.configuration`（与 `isSystemInDarkTheme()` 同一个 `uiMode` 来源），
+     * 不产生 IO。
+     */
+    @Binds
     @Singleton
-    fun provideAppearanceSystemProbe(): AppearanceSystemProbe = NoOpAppearanceSystemProbe
+    abstract fun bindAppearanceSystemProbe(
+        impl: ContextAppearanceSystemProbe,
+    ): AppearanceSystemProbe
 
-    /** 外观三项立即生效入口；接上 `WorkspaceTheme` 后替换这一条。 */
-    @Provides
+    /**
+     * 外观三项「立即生效」入口：**真实实现**（B1 修复的核心一条）。
+     *
+     * 原绑定是 `NoOpAppearanceApplier`（三个方法全是 `Unit`）。后果就是本次要修的 B1：
+     * 外观页选「始终深色」后 `app.themeMode=dark` 落库成功，但界面**完全不动**，
+     * 冷启动也不动——因为没有任何人把那个值读出来参与渲染。
+     *
+     * [RuntimeAppearanceApplier] 把写入转给 `ui/tokens/AppearanceRuntime`
+     * （主题/字号/振动的**唯一**状态源），`MainActivity` 订阅同一个 `StateFlow` 求值渲染。
+     */
+    @Binds
     @Singleton
-    fun provideAppearanceApplier(): AppearanceApplier = NoOpAppearanceApplier
+    abstract fun bindAppearanceApplier(impl: RuntimeAppearanceApplier): AppearanceApplier
 }

@@ -344,10 +344,13 @@ class DaoSettingsSummary @Inject constructor(
  *
  * ## 三个 apply* 方法
  *
- * 主题、字号、振动三项的「立即生效」由应用级主题来源承担（`ui/tokens/WorkspaceTheme.kt`），
- * 不在本页。本类把它们转发给注入的 [AppearanceApplier]；未注入时是**空实现**——
- * 即「写库成功但界面要等下次重组才变」。这一缺口在回报中标注，需 eng-c-design 的
- * 主题来源暴露写入面后接上（本文件改三行）。
+ * 主题、字号、振动三项的「立即生效」属于应用级状态源（`ui/tokens/AppearanceRuntime`），
+ * 不在本页。本类只把它们**转发**给注入的 [AppearanceApplier]。
+ *
+ * 修复前注入的是 `NoOpAppearanceApplier`（三个方法全 `Unit`），所以写库成功但界面不动。
+ * 现在的实现是 `RuntimeAppearanceApplier`：写入直接推进 `AppearanceRuntime` 的三个
+ * `StateFlow`，`MainActivity` 订阅同一个流求值渲染——**先缓存 + 状态流、再异步写库**
+ * 的顺序由 `AppearanceRuntime` 内部保证（42 §9 第 2 条：反过来会闪一帧旧主题）。
  */
 class DaoAppearanceSource @Inject constructor(
     private val store: SettingsStore,
@@ -393,17 +396,26 @@ interface AppearanceSystemProbe {
 /**
  * 外观三项「立即生效」的应用级入口。
  *
- * 真实实现应由 `ui/tokens/WorkspaceTheme.kt` 暴露（eng-c-design 归属）。
- * 本簇只定义接口，**不实现它**——避免在 profile 路径下越权实现别人的主题逻辑。
+ * 真实实现是 `RuntimeAppearanceApplier`（`AppearanceRealisations.kt`），
+ * 它把写入转给 `ui/tokens/AppearanceRuntime`——主题/字号/振动的**唯一**状态源。
+ *
+ * 接口留在本包（而不是直接让外观页依赖 `ui/tokens`）的理由：外观页只需要
+ * 「推进一下」这个动作，不需要知道状态存成 `StateFlow` 还是别的形状；
+ * 换成别的实现时本页零改动。
  */
 interface AppearanceApplier {
-    /** 切换主题三档，立即换色。 */
+    /** 切换主题三档，立即换色（42 §5.1 / §3.2）。 */
     fun applyTheme(storage: String)
 
-    /** 字号跟随系统开关，只改字体系数不改密度（42 §9 第 5 条）。 */
+    /** 字号跟随系统开关，只改字体系数不改密度（42 §5.2 / §9 第 5 条）。 */
     fun applyFontFollowSystem(enabled: Boolean)
 
-    /** 振动反馈开关。 */
+    /**
+     * 振动反馈总开关（42 §5.3）。
+     *
+     * 语义按规格逐字：开 → 底栏点击、列表长按等处的触觉反馈生效；
+     * 关 → **立即关闭全部触觉反馈**，底栏点击仍有视觉按下态、只是不震。
+     */
     fun applyVibration(enabled: Boolean)
 }
 
@@ -470,6 +482,18 @@ class DaoDataManageSource @Inject constructor(
             val scheduleId = timetableRepository.ensureWritableSchedule().id
             timetableRepository.countCourses(scheduleId)
         }.getOrDefault(0)
+
+        // 真实磁盘占用打一条可 grep 的日志（B2 验收对照用）。
+        // 界面按 43 §6.3 显示五项估算，而这条日志给的是 `adb du` 同口径的真实字节，
+        // 两者并排才能证明「界面上的数字不是编的」。
+        // 失败不拦页面：读不到占用时界面仍按估算值渲染。
+        runCatching { backupDirectoryProbe.privateDirFootprint() }.onSuccess { fp ->
+            android.util.Log.i(
+                "DataManage",
+                "STORAGE_FOOTPRINT files=${fp.filesBytes} databases=${fp.databasesBytes} " +
+                    "cache=${fp.cacheBytes} total=${fp.totalBytes}",
+            )
+        }
 
         return DataManageFacts(
             courseCount = courseCount,
@@ -836,17 +860,33 @@ sealed interface RestoreReadResult {
 }
 
 /**
- * 数据管理页需要的文件系统事实探针（缓存目录、日志文件、私有目录路径）。
+ * 数据管理页需要的文件系统事实探针（缓存目录、日志文件、私有目录路径、真实目录占用）。
  *
- * 三者都要 `Context`，故抽成接口注入。
+ * 全部要 `Context`，故抽成接口注入。
  *
- * **为什么不写成可空 + `?: 默认值`**：可空兜底是「隐式」的——读代码要看到
- * `probe?.foo() ?: 0` 才知道有没有实现；改成必需参数 + [NoOpBackupDirectoryProbe]
- * 是「显式」的——grep 类名就能找到它，也能断言它确实没做任何事。
- * 这正是「安全降级」要的形状：返回规格定义的 no-op 值，而不是靠 null 表达「没有」。
+ * 真实实现是 [ContextBackupDirectoryProbe]。**接口保留**（而不是直接把实现塞给页面）
+ * 的理由：`@Preview` 与单测需要一个不碰文件系统的替身；但生产装配点只有一处
+ * （`ProfileSourcesModule.bindBackupDirectoryProbe`），不存在「两套实现都在跑」。
+ *
+ * ## 为什么既有 [cacheDirBytes] 又有一组 [privateDirFootprint]
+ *
+ * 两者回答的是**不同问题**，都有用，不能互相替代（43 §6.3 与 §3.5 各要一半）：
+ *
+ * | 方法 | 回答什么 | 谁在用 | 口径来源 |
+ * |---|---|---|---|
+ * | [cacheDirBytes] | 「存储卡第 5 行『缓存』该显示多少」 | 「占用空间」五项分项条 | 43 §6.3「缓存 = 实际字节」 |
+ * | [privateDirFootprint] | 「这个 App 在设备上到底占了多少磁盘」 | 排障与验收对照（adb du 同口径） | 真实目录遍历，无规格估算 |
+ *
+ * 为什么不能只留前者：43 §6.3 的课程/计划/待办是**按条数估算**（1200/400/600 字节），
+ * 与真实磁盘占用不等价——库文件还有 WAL、索引与空闲页。只用估算值回答
+ * 「App 占多少空间」会给出偏小的数字；只用真实值又会在「课程增删」时**看不出变化**
+ * （估算是随条数变的，这正是界面要表达的「数据在长大」）。
+ *
+ * 因此：界面按 43 §6.3 显示五项估算（规格权威），[privateDirFootprint] 供验收对照，
+ * 证明「界面上的数字不是编的」且「真实目录确实非空」。
  */
 interface BackupDirectoryProbe {
-    /** 缓存目录当前占用字节。 */
+    /** 缓存目录当前占用字节（43 §6.3「缓存 = 实际字节，遍历求和」）。 */
     suspend fun cacheDirBytes(): Long
 
     /** 日志目录下是否存在文件。 */
@@ -857,61 +897,54 @@ interface BackupDirectoryProbe {
 
     /** 清理缓存目录。 */
     suspend fun clearCache()
+
+    /**
+     * 应用私有目录的**真实磁盘占用**（`files` / `databases` / `cache` 三个子目录分别求和）。
+     *
+     * 与 [cacheDirBytes] 的区别：这里同时给 `databases`（库文件含 WAL/SHM）与 `files`
+     * （备份、日志），是「adb du」看到的那个数字。用于验收对照与排障，
+     * **不参与** 43 §6.3 的五项分项条（那五项按规格口径算）。
+     *
+     * 目录不存在或不可读时对应项为 0，**不抛异常**（读不到不该让整页崩）。
+     */
+    suspend fun privateDirFootprint(): PrivateDirFootprint
+}
+
+/**
+ * 应用私有目录的真实占用（字节）。
+ *
+ * 三个字段与 Android 私有目录下的三个子目录一一对应，便于与 `adb shell du -sb` 对照：
+ * `files/`（备份、日志）、`databases/`（Room 库 + WAL/SHM）、`cache/`（临时文件）。
+ *
+ * @param filesBytes `filesDir` 下所有文件字节数和
+ * @param databasesBytes `databases` 目录（`filesDir.parentFile/databases`）下所有文件字节数和
+ * @param cacheBytes `cacheDir` 下所有文件字节数和
+ */
+data class PrivateDirFootprint(
+    val filesBytes: Long,
+    val databasesBytes: Long,
+    val cacheBytes: Long,
+) {
+    /** 三者之和：这个 App 在私有目录里的真实磁盘占用。 */
+    val totalBytes: Long get() = filesBytes + databasesBytes + cacheBytes
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 六、三个探针的 NoOp 实现（显式降级，供 Hilt 图补全类型）
+// 六、探针的真实实现（B1/B2 修复后，NoOp 实现已全部删除）
 // ═══════════════════════════════════════════════════════════════════════════
 
-/**
- * 系统深色/窄屏探针的**安全降级实现**。
- *
- * 取值按规格默认：**浅色**（42 §2.4「主题跟随系统时读不到系统值按浅色」）、
- * **非窄屏**（屏宽判据 <320dp，未知时不按窄屏处理，避免误省页脚前缀）。
- *
- * 它不伪造任何数据——两个返回值都是「未知时最保守的那一侧」。
- * 装配层拿到真实 `Configuration` 后，在 Module 里把这一条 `@Provides` 换成真实实现即可。
- */
-object NoOpAppearanceSystemProbe : AppearanceSystemProbe {
-    override fun isSystemInDark(): Boolean = false
-
-    override fun isNarrowScreen(): Boolean = false
-}
-
-/**
- * 外观三项「立即生效」的**安全降级实现**：什么也不做。
- *
- * **这是一处已知限制**：注入本实现时，主题/字号/振动的写入会成功落库，
- * 但界面不会立刻变化（要等下次重组）。需要 `ui/tokens/WorkspaceTheme.kt`
- * 暴露写入面（`AppearanceApplier` 的真实实现）后替换本绑定。
- */
-object NoOpAppearanceApplier : AppearanceApplier {
-    override fun applyTheme(storage: String) = Unit
-
-    override fun applyFontFollowSystem(enabled: Boolean) = Unit
-
-    override fun applyVibration(enabled: Boolean) = Unit
-}
-
-/**
- * 文件系统探针的**安全降级实现**：一律回报「零占用、无日志、空路径」。
- *
- * 后果：数据管理页的存储条与「备份位置」行显示 0 B / 空路径。
- * 这是**显式的降级**（用户看到的是 0，不是编造的数字），不是假数据。
- *
- * ★ 生产已不再使用它：`ProfileSourcesModule` 现在绑 [ContextBackupDirectoryProbe]。
- *   保留它是为了 `@Preview` 与单测能构造一个「什么都不做」的探针（接口必需参数，
- *   不给默认值，所以要有一个显式的空实现）。
- */
-object NoOpBackupDirectoryProbe : BackupDirectoryProbe {
-    override suspend fun cacheDirBytes(): Long = 0L
-
-    override suspend fun hasLogFiles(): Boolean = false
-
-    override fun privateDirPath(): String = ""
-
-    override suspend fun clearCache() = Unit
-}
+// 本段原先放着 NoOpAppearanceSystemProbe / NoOpAppearanceApplier / NoOpBackupDirectoryProbe
+// 三个「显式降级」空壳。B1/B2 修复时全部换成真实现，空壳已删除：
+//
+//   NoOpAppearanceSystemProbe  → ui/screens/profile/AppearanceRealisations.kt
+//                                ContextAppearanceSystemProbe（读真实 Configuration）
+//   NoOpAppearanceApplier      → ui/screens/profile/AppearanceRealisations.kt
+//                                RuntimeAppearanceApplier（转给 ui/tokens/AppearanceRuntime）
+//   NoOpBackupDirectoryProbe   → 本文件的 ContextBackupDirectoryProbe（D3/D4 时已换）
+//
+// 删除而不是「保留 + 注释说明未绑定」：留着一个永远不被绑定的空实现，
+// 后来者 grep 到它会以为还有一处降级没修；而它当初「供 @Preview 与单测构造」的理由
+// 经核对不成立（预览用的是各页文件末尾的 Fake*，单测 grep 零命中）。
 
 /**
  * 文件系统探针的**真实实现**（D3/D4 接线的一部分）。
@@ -954,6 +987,28 @@ class ContextBackupDirectoryProbe @Inject constructor(
         }
     }
 
+    /**
+     * 真实磁盘占用（`files` / `databases` / `cache` 三项）。
+     *
+     * 三个路径的取法：
+     * - `files`：`context.filesDir`（备份在 `files/backup/`、日志在 `files/logs/`）；
+     * - `databases`：`filesDir.parentFile/databases`。**必须经父目录拼**：
+     *   `Context` 没有 `databasesDir` 这类公开 API（`getDatabasePath()` 只给单个库文件路径，
+     *   拿不到 `-wal` / `-shm` 兄弟文件，而这两个恰恰可能是最大的）；
+     * - `cache`：`context.cacheDir`。
+     *
+     * 每项独立 `runCatching`：某一项不可读不该把另外两项也变成 0。
+     */
+    override suspend fun privateDirFootprint(): PrivateDirFootprint {
+        val filesDir = context.filesDir
+        val databasesDir = filesDir.parentFile?.let { File(it, DATABASES_DIR_NAME) }
+        return PrivateDirFootprint(
+            filesBytes = dirBytes(filesDir),
+            databasesBytes = dirBytes(databasesDir),
+            cacheBytes = dirBytes(context.cacheDir),
+        )
+    }
+
     /** 目录下所有文件字节数之和；目录不存在返回 0。 */
     private fun dirBytes(dir: File?): Long {
         if (dir == null || !dir.exists()) return 0L
@@ -964,5 +1019,10 @@ class ContextBackupDirectoryProbe @Inject constructor(
             }
         }
         return total
+    }
+
+    private companion object {
+        /** 私有目录下存放 Room 库文件的子目录名。 */
+        const val DATABASES_DIR_NAME = "databases"
     }
 }
