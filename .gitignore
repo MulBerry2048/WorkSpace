@@ -10,13 +10,25 @@ build/
 captures/
 .externalNativeBuild/
 .cxx/
-*.apk
+
+# APK / AAB 等打包产物：默认只排除各子项目 build 目录下的。
+# 注意不能写成裸的 `*.apk` —— 那会连「输出/」目录下的交付包一起排除掉。
+# Git 的否定规则无法穿透被排除的父目录，所以这里必须一开始就收窄范围。
+android/**/build/**
+*/build/**
 *.aab
 *.ap_
 *.dex
 *.class
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
+!**/gradle/wrapper/gradle-wrapper.jar
+
+# ---------- 交付产物（用户要求 apk 与源码一同入库） ----------
+# 只放行「输出/」顶层与一层的 apk，其他位置的 apk 仍被上面的规则挡住。
+!输出/*.apk
+!输出/**/*.apk
+
 output.json
 lint-results*.html
 lint-results*.xml
