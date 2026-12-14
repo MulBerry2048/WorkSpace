@@ -58,10 +58,12 @@ object TimelineTicks {
     }
 
     /**
-     * 能整除 [major] 的最大常用步长（依次尝试 15、10、5、2、1），
+     * 能整除 [major] 的最大常用步长：先看候选本身，再依次尝试 15、10、5、2、1，
      * 全不成立则取 [major] 本身。
      */
     fun largestDivisorAtMost(major: Int, limit: Int): Int {
+        if (limit >= major) return major
+        if (limit > 0 && major % limit == 0) return limit
         for (step in intArrayOf(15, 10, 5, 2, 1)) {
             if (step <= limit && major % step == 0) return step
         }

@@ -1,50 +1,51 @@
 package com.workspace.timetable.ui.screens.todo.logic
 
-import com.workspace.timetable.ui.screens.todo.logic.TodoSortMode
+import com.workspace.timetable.data.db.entity.SettingKeys
 
 /**
  * 待办设置（32_待办设置.md §6.1）与待办页共用的 `setting` 表键名与出厂默认值。
  *
- * 铁律：**每项写哪个键必须与 SettingsStore 一致**。本对象是唯一词表来源，
- * 页面与 ViewModel 都从这里取键，不得在各自文件里写字符串字面量。
- *
- * 改设置一律 INSERT OR REPLACE + 紧跟 SELECT 核对，不许 UPDATE（SettingsStore 侧负责）；
- * 本文件只提供键名、默认值与合法值校验。
+ * **铁律：每项写哪个键必须与 SettingsStore 一致。**
+ * 本对象的键名**全部委托**给 [SettingKeys]（唯一常量表，eng-a-core 维护），
+ * 本文件只额外提供「出厂默认值、合法值校验、档位文案」，
+ * 不得在此另写一套字符串字面量——两套键名必然分叉。
  */
 object TodoSettingKeys {
 
     // ── 提醒（32 卡 1）──────────────────────────────────────────────
-    const val REMINDER_MASTER = "reminder.master"
-    const val REMINDER_NO_RING_AFTER_START = "reminder.noRingAfterStart"
-    const val TODO_DEFAULT_REMIND_AHEAD = "todo.defaultRemindAhead"
-    const val REMINDER_SNOOZE_INTERVAL = "reminder.snoozeInterval"
+    const val REMINDER_MASTER = SettingKeys.REMINDER_MASTER
+    const val REMINDER_NO_RING_AFTER_START = SettingKeys.REMINDER_NO_RING_AFTER_START
+    const val TODO_DEFAULT_REMIND_AHEAD = SettingKeys.TODO_DEFAULT_REMIND_AHEAD
+    const val REMINDER_SNOOZE_INTERVAL = SettingKeys.REMINDER_SNOOZE_INTERVAL
 
     // ── 待办列表（32 卡 2）──────────────────────────────────────────
-    const val TODO_DEFAULT_SORT = "todo.defaultSort"
-    const val TODO_SHOW_DONE = "todo.showDone"
-    const val TODO_AUTO_COLLAPSE = "todo.autoCollapse"
+    const val TODO_DEFAULT_SORT = SettingKeys.TODO_DEFAULT_SORT
+    const val TODO_SHOW_DONE = SettingKeys.TODO_SHOW_DONE
+    const val TODO_AUTO_COLLAPSE = SettingKeys.TODO_AUTO_COLLAPSE
 
     // ── 时间轴（32 卡 3）────────────────────────────────────────────
-    const val TODO_DEFAULT_TIMELINE_HOURS = "todo.defaultTimelineHours"
-    const val TODO_SHOW_NOW_LINE = "todo.showNowLine"
-    const val TODO_SHOW_COURSE_BLOCK = "todo.showCourseBlock"
+    const val TODO_DEFAULT_TIMELINE_HOURS = SettingKeys.TODO_DEFAULT_TIMELINE_HOURS
+    const val TODO_SHOW_NOW_LINE = SettingKeys.TODO_SHOW_NOW_LINE
+    const val TODO_SHOW_COURSE_BLOCK = SettingKeys.TODO_SHOW_COURSE_BLOCK
 
     // ── 待办页直接写的三项（30_待办页.md §6.1 setting 行）──────────
-    /** 分割条 A 松手写；注意 32 号文档 §6.1 另提到 `ui.splitter.P-19.0`（读到后按 0.55 回落）。 */
-    const val TODO_SPLITTER_RATIO = "todo.splitterRatio"
-    const val TODO_SPLITTER_RATIO_B = "todo.splitterRatioB"
-    const val TODO_EVENT_MIN_HEIGHT = "todo.eventMinHeight"
+    const val TODO_SPLITTER_RATIO = SettingKeys.TODO_SPLITTER_RATIO
+    const val TODO_SPLITTER_RATIO_B = SettingKeys.TODO_SPLITTER_RATIO_B
+    const val TODO_EVENT_MIN_HEIGHT = SettingKeys.TODO_EVENT_MIN_HEIGHT
 
     /** 外观设置页的刻度显示间隔（30 号文档 §5.4 的密度下限来源）。 */
-    const val UI_TIMELINE_TICK = "ui.timelineTick"
+    const val UI_TIMELINE_TICK = SettingKeys.UI_TIMELINE_TICK
 
     /** 32 号文档 §6.1 提到的分割比键（P-19 = 待办设置页）。 */
-    const val UI_SPLITTER_P19 = "ui.splitter.P-19.0"
+    val UI_SPLITTER_P19: String = SettingKeys.uiSplitter("P-19", 0)
 
     /** 32 号文档 §6.1 提到的默认模板存在标记键。 */
-    const val DEFAULT_TEMP_P19 = "defaultTemp.P-19"
+    const val DEFAULT_TEMP_P19 = SettingKeys.DEFAULT_TEMP_P19
 
-    /** 出厂默认值（必须与 AppSeed 逐项一致，32 号文档第 9 节第 1 条）。 */
+    /**
+     * 出厂默认值。必须与 AppSeed 逐项一致（32 号文档第 9 节第 1 条）：
+     * 两套数不一致时，「重装一次」与「读库失败一次」会看到不同界面。
+     */
     val DEFAULTS: Map<String, String> = mapOf(
         REMINDER_MASTER to "true",
         REMINDER_NO_RING_AFTER_START to "true",

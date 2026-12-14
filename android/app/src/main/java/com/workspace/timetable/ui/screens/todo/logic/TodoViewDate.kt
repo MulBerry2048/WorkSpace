@@ -27,6 +27,7 @@ object TodoViewDate {
     private val MONTH_DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINA)
 
     private val WEEKDAYS = arrayOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+    private val WEEKDAYS_FULL = arrayOf("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
     /** 解析 `yyyy-MM-dd`；空串、空白、格式错、非法日期一律返回 null。 */
     fun parse(raw: String?): LocalDate? {
@@ -61,7 +62,7 @@ object TodoViewDate {
     /** 顶栏第 2 行日期文字：`2026年11月10日 星期二`；非法日期返回空串。 */
     fun dateText(raw: String?): String {
         val date = parse(raw) ?: return ""
-        val weekday = WEEKDAYS[date.dayOfWeek.value - 1]
+        val weekday = WEEKDAYS_FULL[date.dayOfWeek.value - 1]
         return "${date.format(MONTH_DAY)} $weekday"
     }
 
