@@ -288,6 +288,52 @@ README 的描述 = 指示信息（给人看的自然语言）
 
 **不做反向验证的检查等于没有检查**——本工程已经吃过教训：曾有脚本「逻辑写错了但一直报通过」，因为真实状态下那段代码根本不执行，绿是假的绿。
 
+### ⚠️ 第 3 层的实际执行结果：**尚未验证**
+
+这是本机制里唯一「写完了但没真正跑过」的部分，必须明说：
+
+```
+privacy-guard.ps1 在 Windows + PowerShell 5.1 上：已实测（5 组反向验证全过）
+privacy-guard.ps1 在 ubuntu-latest + pwsh 7 上：**从未执行过**
+  → 本地环境无 Linux、无 WSL、无 Docker、无 PowerShell 7（已逐一确认）
+```
+
+**首次 push 后请到仓库的 Actions 页面确认 `privacy-guard` 是否变绿。**
+
+若变红，**先看 smoke step 的输出，再判断是「真泄露」还是「跨平台路径问题」**：
+
+| smoke step 会打印 | 用途 |
+|---|---|
+| `PSVersion` / `PSEdition` / `OS` / `DirSep` | 确认跑在 Linux + Core，分隔符是 `/` |
+| 仓库顶层内容列表 | 对照「输出」目录名是否以正确编码出现 |
+| `Test-Path 输出` 的布尔值 | 直接回答「中文目录名能否被识别」 |
+| `.ps1` 的 BOM / CRLF / LF 计数 | 确认 `-text` 规则下 checkout 出来的字节与 Windows 一致 |
+| `git rev-parse HEAD` / `git status --porcelain` | 确认 checkout 干净 |
+
+**三种可能的结果及其含义：**
+
+```
+① smoke 里 Test-Path '输出' = True  → 中文路径无问题，后续红就是真泄露
+② smoke 里 Test-Path '输出' = False → 断言③降级（打 WARN 并跳过 输出/*.md）
+   → 这时 privacy-guard 仍会 exit 0（不因环境问题变红），
+     但汇总里会明确写「有 1 项因环境原因被跳过，未实际检查」
+   → **「通过」只覆盖实际执行到的断言**，这一点在输出里说清了
+③ privacy-guard 报 exit 3 → 环境不成立（找不到仓库根 / 找不到 git）
+   → 与泄露无关，是脚本运行环境问题
+```
+
+**已知的跨平台隐患（已修或已绕过）：**
+
+| 位置 | 问题 | 处置 |
+|---|---|---|
+| 相对路径计算 | 原写 `$doc.Replace($RepoDir + "\", "")`，Linux 上 `$RepoDir` 用 `/`，Replace 找不到目标 → 日志打绝对路径 | 改为按 `[IO.Path]::DirectorySeparatorChar` 取平台分隔符，并兜底替换另一种 |
+| `输出/` 目录 | 中文目录名，Linux 上能否识别**未实测** | 加降级：找不到时打 WARN + 打印尝试路径 + 打印仓库顶层内容，且**不静默通过**（汇总里显式列「跳过项」） |
+| `*.ps1` 的 `-text` 规则 | git 原样存储 blob，checkout 到 Linux 不转换（保持 BOM + CRLF） | pwsh 7 在 Linux 上能执行带 BOM 的脚本；该风险由 smoke step 打印实际字节来确认 |
+| 大小写敏感 | Linux 文件系统大小写敏感、Windows 不敏感；若有仅大小写不同的路径会冲突 | 已检查：338 个跟踪文件**无大小写重复**，此风险为零 |
+| `core.hooksPath` | 是**本地配置**，CI 里不会自动设，钩子不在 CI 生效 | 无影响：CI 靠 workflow 强制，钩子只服务本地「防手滑」 |
+
+> **这一节存在的理由**：我们反复吃过「本地能跑 ≠ 别人那能跑」的亏——未跟踪文件未入库（本地能编译、HEAD 破窗）、`.gitattributes` 剥 BOM（本地能跑、clone 后 18 个脚本全炸）、钩子 shebang 坏了（「拦住了」但钩子从未运行）。第 3 层要跨操作系统跑，是同一类风险的放大版。**承认「没验证过」比假装验证过安全。**
+
 ---
 
 ## 七、几个检查背后的「为什么」

@@ -71,6 +71,86 @@ jobs:
           }
           Write-Host "自检脚本存在: $p"
 
+      # ═══════════════════════════════════════════════════════════════
+      # smoke step：把跨平台相关的实际值打进日志
+      #
+      # 【为什么需要这一步】
+      # 本脚本是在 Windows 上写的、也只在 Windows 上验证过。
+      # 在 ubuntu-latest 上跑有三处需要实测才能确定的地方：
+      #   ① 中文目录名「输出」能否被 Test-Path 识别
+      #      （Windows 文件系统 UTF-16，Linux 是 UTF-8；pwsh Core 理论都是 UTF-8，但没实测过）
+      #   ② 带 BOM + CRLF 的 .ps1 在 Linux 上 pwsh 能否正常执行
+      #      （我们给 *.ps1 设了 `-text`，git 原样存储 blob，checkout 到 Linux 不会转换）
+      #   ③ $PSScriptRoot / 路径分隔符在 Linux 上是否如预期（/ 而不是 \）
+      #
+      # 有了这一步，**第一次 CI 跑起来时日志就直接告诉你答案**，
+      # 不用等 privacy-guard 失败再猜「是真泄露还是跨平台问题」。
+      #
+      # 这很重要：否则失败表现会是「CI 红」→ 用户以为「隐私检查没通过」，
+      # 实际是「脚本跑不起来」—— 又一个「信号对了，原因错了」。
+      # ═══════════════════════════════════════════════════════════════
+      - name: smoke —— 跨平台路径与编码自检（把实际值打进日志）
+        shell: pwsh
+        run: |
+          Write-Host '========== 环境 =========='
+          Write-Host "PSVersion   : $($PSVersionTable.PSVersion)"
+          Write-Host "PSEdition   : $($PSVersionTable.PSEdition)"
+          Write-Host "OS          : $([System.Runtime.InteropServices.RuntimeInformation]::OSDescription)"
+          Write-Host "DirSep      : '$([System.IO.Path]::DirectorySeparatorChar)'"
+          Write-Host "Workspace   : $env:GITHUB_WORKSPACE"
+          Write-Host "PWD         : $(Get-Location)"
+          Write-Host ''
+          Write-Host '========== 仓库顶层内容 =========='
+          Get-ChildItem $env:GITHUB_WORKSPACE | ForEach-Object {
+            Write-Host ("  [{0}] {1}" -f $(if ($_.PSIsContainer) { 'D' } else { 'F' }), $_.Name)
+          }
+          Write-Host ''
+          Write-Host '========== 关键路径 Test-Path =========='
+          $checks = @(
+            'tools/check/privacy-guard.ps1',
+            'README.md',
+            '输出',
+            '输出/交付说明.md',
+            '.gitignore',
+            '.githooks/pre-commit',
+            '.githooks/.keep'
+          )
+          foreach ($c in $checks) {
+            $full = Join-Path $env:GITHUB_WORKSPACE $c
+            $ok = Test-Path $full
+            Write-Host ("  Test-Path {0,-40} = {1}" -f $c, $ok)
+          }
+          Write-Host ''
+          Write-Host '========== 中文目录名校验（关键）=========='
+          $outDir = Join-Path $env:GITHUB_WORKSPACE '输出'
+          if (Test-Path $outDir) {
+            Write-Host "  ✅ '输出/' 可识别"
+            Get-ChildItem $outDir | ForEach-Object { Write-Host ("     - " + $_.Name) }
+          } else {
+            Write-Host "  ⚠ '输出/' 不可识别 —— privacy-guard 的断言③会降级（打 WARN 并跳过）"
+            Write-Host "     这不等于泄露，也不等于通过；请对照上面的顶层内容列表判断"
+          }
+          Write-Host ''
+          Write-Host '========== .ps1 字节特征（BOM / 换行）=========='
+          $ps1 = Join-Path $env:GITHUB_WORKSPACE 'tools/check/privacy-guard.ps1'
+          if (Test-Path $ps1) {
+            $bytes = [System.IO.File]::ReadAllBytes($ps1)
+            $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+            $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+            $crlf = ([regex]::Matches($text, "`r`n")).Count
+            $lfOnly = ([regex]::Matches($text, "(?<!`r)`n")).Count
+            Write-Host "  BOM      : $hasBom   （应为 True；*.ps1 走了 -text，git 原样存储）"
+            Write-Host "  CRLF     : $crlf"
+            Write-Host "  LF only  : $lfOnly"
+            Write-Host "  size     : $($bytes.Length) B"
+          }
+          Write-Host ''
+          Write-Host '========== git 状态 =========='
+          git -C $env:GITHUB_WORKSPACE rev-parse --short HEAD
+          git -C $env:GITHUB_WORKSPACE status --porcelain
+          Write-Host ''
+          Write-Host 'smoke 完成（此步只输出信息，不判定成败）'
+
       - name: 运行隐私防篡改自检
         shell: pwsh
         run: |

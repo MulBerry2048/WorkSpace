@@ -137,6 +137,7 @@ $privacyKeywords = @(
 )
 
 $fail = 0
+$skipWarnings = @()      # 记录「因环境原因跳过」的项目，最后统一提示
 Push-Location $RepoDir
 try {
     # ═══════════════════════════════════════ 断言① .gitignore 必需规则齐全
@@ -200,16 +201,56 @@ try {
     $docTargets = @()
     $rootReadme = Join-Path $RepoDir "README.md"
     if (Test-Path $rootReadme) { $docTargets += $rootReadme }
+
+    # ── 输出/ 目录：跨平台降级处理 ───────────────────────────────────
+    # 「输出/」是中文目录名。Windows 文件系统是 UTF-16、pwsh 在 Windows 上按系统
+    # 代码页/UTF-16 处理路径；Linux 上是 UTF-8、pwsh Core 默认也是 UTF-8，
+    # 理论上能对上，但**我没有 Linux 环境实测过**，所以这里必须做降级。
+    #
+    # 降级原则（重要）：**路径解析不到时打印 WARN 并继续，绝不静默通过。**
+    # 静默跳过 = 「看起来检查过了」= 第 3 类孤儿接线（脚本死了但报成功）。
+    # 同时也不能因此 exit 1 —— 否则 CI 会因为「目录没找到」而红，
+    # 让人误以为是「真泄露」，又是一个「信号对了，原因错了」。
     $outDir = Join-Path $RepoDir "输出"
     if (Test-Path $outDir) {
         $docTargets += @(Get-ChildItem $outDir -Filter *.md -Recurse -ErrorAction SilentlyContinue |
                          Select-Object -ExpandProperty FullName)
+    } else {
+        Write-Host ""
+        Write-Host "  ⚠ WARN：未找到 输出/ 目录，跳过该目录下的 *.md 检查" -ForegroundColor Yellow
+        Write-Host ("         尝试的路径: {0}" -f $outDir) -ForegroundColor Yellow
+        Write-Host ("         仓库实际内容（前 12 项）:") -ForegroundColor Yellow
+        Get-ChildItem $RepoDir -ErrorAction SilentlyContinue |
+            Select-Object -First 12 | ForEach-Object { Write-Host ("           " + $_.Name) -ForegroundColor Yellow }
+        Write-Host "         若这是 CI 上的中文路径编码差异，请对照 workflow 的 smoke step 输出" -ForegroundColor Yellow
+        Write-Host "         注意：本项「跳过」不等于「通过」" -ForegroundColor Yellow
+        $skipWarnings += '输出/ 目录未找到（跳过其中的 *.md 检查）'
     }
     # 注意：**故意不包含 tools/README.md 与 tools/contracts/**。
     # 若将来新增对外文档（如 docs/ 下的用户手册），需要手工加进 $docTargets。
 
     $docHits = @()
     $docHitLines = @()      # 命中「行数」口径，用于和「次数」口径并列报告
+
+    # ── 相对路径的统一算法（跨平台）─────────────────────────────────
+    # 【为什么不能用 $doc.Replace($RepoDir + "\", "")】
+    # 那样写死反斜杠，在 Linux 上 $RepoDir 是 "/path/to/repo"，
+    # 里面根本没有 "\" → Replace 找不到目标 → 路径不会变相对 → 日志里打出绝对路径。
+    # 不影响判断逻辑，但会让 Linux 上的排障信息误导人（以为是别处的文件）。
+    #
+    # 正确做法：先补一个目录分隔符（用 [IO.Path]::DirectorySeparatorChar 取平台值），
+    # 再 Replace。这样 Windows（\）与 Linux（/）都对。
+    $dirSep = [System.IO.Path]::DirectorySeparatorChar
+    $repoPrefix = $RepoDir
+    if (-not $repoPrefix.EndsWith([string]$dirSep)) { $repoPrefix = $repoPrefix + $dirSep }
+    function Get-RelPath([string]$full, [string]$prefix) {
+        # 先按平台分隔符替换；再兜底替换另一种（防止混合分隔符的输入）
+        $p = $full.Replace($prefix, "")
+        $p = $p.Replace($prefix.Replace('\', '/'), "")
+        $p = $p.TrimStart('\', '/')
+        return $p
+    }
+
     foreach ($doc in $docTargets) {
         $dl = [System.IO.File]::ReadAllLines($doc, [System.Text.Encoding]::UTF8)
         for ($i = 0; $i -lt $dl.Length; $i++) {
@@ -221,14 +262,14 @@ try {
             foreach ($kw in $privacyKeywords) {
                 $cnt = [regex]::Matches($dl[$i], [regex]::Escape($kw)).Count
                 for ($n = 0; $n -lt $cnt; $n++) {
-                    $rel = $doc.Replace($RepoDir + "\", "")
+                    $rel = Get-RelPath $doc $repoPrefix
                     $docHits += [pscustomobject]@{
                         File = $rel; Line = $i + 1; Keyword = $kw; Text = $dl[$i].Trim()
                     }
                     $lineHit = $true
                 }
             }
-            if ($lineHit) { $docHitLines += ($doc.Replace($RepoDir + "\", "") + ":" + ($i + 1)) }
+            if ($lineHit) { $docHitLines += ((Get-RelPath $doc $repoPrefix) + ":" + ($i + 1)) }
         }
     }
     if ($docHits.Count -eq 0) {
@@ -279,11 +320,22 @@ try {
     Write-Host ""
     if ($fail -eq 0) {
         Write-Host "隐私防篡改自检：通过 ✓" -ForegroundColor Green
+        # ★ 关键：把「因环境原因跳过」的项目在通过结论之后紧跟列出。
+        # 否则「通过」二字会被误读成「全都检查过了」。
+        if ($skipWarnings.Count -gt 0) {
+            Write-Host ""
+            Write-Host ("  ⚠ 但注意：有 {0} 项因环境原因被跳过，未实际检查 ——" -f $skipWarnings.Count) -ForegroundColor Yellow
+            $skipWarnings | ForEach-Object { Write-Host ("     · {0}" -f $_) -ForegroundColor Yellow }
+            Write-Host "     「通过」仅覆盖实际执行到的断言，不含以上跳过项。" -ForegroundColor Yellow
+        }
         Write-Host "（注意：本脚本是第 2 层。第 1 层 .git/info/exclude 不受版本控制；" -ForegroundColor DarkGray
         Write-Host "  第 3 层 GitHub Actions 在服务端强制，本地 --no-verify 绕不过。）" -ForegroundColor DarkGray
         exit 0
     }
     Write-Host ("隐私防篡改自检：{0} 项失败 ✗" -f $fail) -ForegroundColor Red
+    if ($skipWarnings.Count -gt 0) {
+        Write-Host ("  另有 {0} 项因环境原因跳过：{1}" -f $skipWarnings.Count, ($skipWarnings -join '；')) -ForegroundColor Yellow
+    }
     exit 1
 } finally {
     Pop-Location
