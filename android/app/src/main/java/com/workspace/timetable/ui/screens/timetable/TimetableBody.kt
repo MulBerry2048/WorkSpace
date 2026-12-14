@@ -65,12 +65,23 @@ internal fun TimetableBody(
     }
     val rowHeight: Dp = state.actualRowHeightDp.dp
 
+    // 纵向滚动状态提升到本层：星期表头要根据「是否已滚离顶部」决定画不画吸顶投影，
+    // 而滚动容器在 GridBody 里——两者必须共用同一个 state，否则读数永远是 0。
+    val scroll = rememberScrollState()
+
+    // 吸顶阈值 4dp（10 §2.1 末段）：必须按当前密度换算，
+    // 写死 px 会在高密度机型上让「还没滚」就画投影。
+    val stickyThresholdPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        STICKY_THRESHOLD_DP.roundToPx()
+    }
+
     Column(modifier = Modifier.fillMaxWidth()) {
         WeekHeader(
             state = state,
             axisWidth = axisWidth,
             columnWidth = columnWidth,
             columns = columns,
+            scrolledFromTop = scroll.value > stickyThresholdPx,
         )
 
         if (showSkeleton) {
@@ -89,6 +100,7 @@ internal fun TimetableBody(
                 columnWidth = columnWidth,
                 columns = columns,
                 rowHeight = rowHeight,
+                scroll = scroll,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -97,6 +109,8 @@ internal fun TimetableBody(
 
 /**
  * 主表头（`第 N 周` + 回到本周蓝圆）与星期表头（月份角格 + 日期格）。
+ *
+ * @param scrolledFromTop 网格内容是否已滚离顶部超过 4dp（10 §2.1：据此决定画不画投影）
  */
 @Composable
 private fun WeekHeader(
@@ -104,6 +118,7 @@ private fun WeekHeader(
     axisWidth: Dp,
     columnWidth: Dp,
     columns: List<Int>,
+    scrolledFromTop: Boolean,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         // 主表头：高固定 = 节次轴宽（10 §2.1 第 3 块）
@@ -170,12 +185,26 @@ private fun WeekHeader(
             }
         }
 
-        Spacer(
-            Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Tokens.Color.divider),
-        )
+        // 滚动量 > 4dp 时：星期表头下追加 1dp 分割线 + 吸顶投影；
+        // 回到顶部时两样都不画（10 §2.1 第 3/4 块末段）。
+        if (scrolledFromTop) {
+            Spacer(
+                Modifier
+                    .fillMaxWidth()
+                    .height(Tokens.Dim.borderWidth)
+                    .background(Tokens.Color.divider),
+            )
+            // 投影：令牌只给了高度（`shadowHeaderSticky`），颜色复用 `colorDivider`
+            // 分层叠加表达「上深下浅」的过渡，**不引入色值字面量**（任务书红线）。
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Spacer(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(Tokens.Dim.shadowHeaderSticky)
+                        .background(Tokens.Color.divider),
+                )
+            }
+        }
     }
 }
 
@@ -193,9 +222,9 @@ private fun GridBody(
     columnWidth: Dp,
     columns: List<Int>,
     rowHeight: Dp,
+    scroll: androidx.compose.foundation.ScrollState,
     modifier: Modifier = Modifier,
 ) {
-    val scroll = rememberScrollState()
     val contentWidth = columnWidth * columns.size.coerceAtLeast(1)
     val contentHeight = rowHeight * state.periodCount
 
@@ -393,6 +422,9 @@ private fun GridLines(
 
 /** 骨架行数（10 §4：固定 13 行）。 */
 private const val SKELETON_ROWS: Int = 13
+
+/** 吸顶投影的滚动阈值：滚动量 **> 4dp** 才画（10 §2.1 末段「回到顶部时这两样都不画」）。 */
+private val STICKY_THRESHOLD_DP: Dp = 4.dp
 
 /**
  * 某列日期格的日号（10 §2.6）。
