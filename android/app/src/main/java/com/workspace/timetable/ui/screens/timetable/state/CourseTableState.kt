@@ -191,9 +191,6 @@ class CourseTableState {
     var navigationInFlight: Boolean by mutableStateOf(false)
         private set
 
-    var drawerVisible: Boolean by mutableStateOf(false)
-        private set
-
     /** 定位高亮的课程 id（呼吸 1.2s 后清除）。 */
     var highlightCourseId: Long by mutableStateOf(0L)
         private set
@@ -629,14 +626,6 @@ class CourseTableState {
     fun scrollToTop() {
         // 只回顶部，**不改周次、不改日期**（10 §2.9）
         overscrollY = 0f
-    }
-
-    fun requestDrawer() {
-        drawerVisible = true
-    }
-
-    fun closeDrawer() {
-        drawerVisible = false
     }
 
     fun retry() {

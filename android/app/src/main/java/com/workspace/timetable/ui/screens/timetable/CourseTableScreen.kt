@@ -98,7 +98,7 @@ fun CourseTableScreen(
         ) {
             CourseTableTopBar(
                 settingsEnabled = state.topBarActionsEnabled,
-                onOpenDrawer = { state.requestDrawer() },
+                onOpenDrawer = { onNavigate(state.routeForTimetableList()) },
                 onOpenSettings = { onNavigate(state.routeForSettings()) },
                 onImport = { onNavigate(state.routeForImport()) },
                 onAddCourse = { onNavigate(state.routeForNewCourse()) },

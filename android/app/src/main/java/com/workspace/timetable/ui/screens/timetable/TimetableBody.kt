@@ -1,6 +1,7 @@
 package com.workspace.timetable.ui.screens.timetable
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -138,17 +139,31 @@ private fun WeekHeader(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            // 回到本周蓝圆：圆直径取令牌 `statusbarOffset` 之外的 `space5`（16dp）档；
-            // **已在本周时降为 8% 且不可点**（10 §2.5）
+            // 回到本周蓝圆（10 §2.5）：16dp 圆、主色 22% 底；
+            // **已在本周时降为 8% 且不可点**（灰掉表达「已经在本周了」）。
+            // 这是页面上**唯一**回今天/本周的入口（00 §8：不许有「今日」按钮）。
             val atCurrentWeek = state.visualWeek == state.systemWeek
             Box(
                 modifier = Modifier
-                    .size(Tokens.Dim.space5)
-                    .background(
-                        Tokens.Color.primary.copy(alpha = if (atCurrentWeek) 0.08f else 0.22f),
-                        RoundedCornerShape(Tokens.Dim.radiusFull),
+                    .size(Tokens.Dim.touchMin)
+                    .then(
+                        if (atCurrentWeek) {
+                            Modifier
+                        } else {
+                            Modifier.clickable(onClick = { state.backToSystemWeek() })
+                        },
                     ),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(Tokens.Dim.space5)
+                        .background(
+                            Tokens.Color.primary.copy(alpha = if (atCurrentWeek) 0.08f else 0.22f),
+                            RoundedCornerShape(Tokens.Dim.radiusFull),
+                        ),
+                )
+            }
         }
 
         // 星期表头：月份角格 + 日期格，高固定 56dp（10 §2.1 第 4 块）
