@@ -161,6 +161,8 @@ class DaoTodoDataPort(
 
     override suspend fun purgeAllDoneTodos(): Int = todoDao.purgeAllDoneTodos()
 
+    override suspend fun countDoneTodos(): Int = todoDao.countDoneTodos()
+
     override suspend fun settingsSnapshot(): Map<String, String> =
         settingDao.getAll().associate { it.key to it.value }
 

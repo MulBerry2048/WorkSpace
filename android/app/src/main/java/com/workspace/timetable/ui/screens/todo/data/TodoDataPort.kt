@@ -83,6 +83,14 @@ interface TodoDataPort {
     /** 物理删除全部已完成待办，返回删除条数（32 号文档 §3.4 清除已完成）。 */
     suspend fun purgeAllDoneTodos(): Int
 
+    /**
+     * 已完成且未软删的待办条数（32 号文档 §3.4「清除已完成待办」的值）。
+     *
+     * 进入本页读一次快照，不随列表实时刷新（第 9 节第 23 条）。
+     * 注意 `purgeAllDoneTodos` 的删除条件**不区分软删**，两处口径不同是有意的（03 §6.4）。
+     */
+    suspend fun countDoneTodos(): Int
+
     /** 一次性取全部设置键值（设置页快照，读失败要抛异常给页面显示横幅）。 */
     suspend fun settingsSnapshot(): Map<String, String>
 
