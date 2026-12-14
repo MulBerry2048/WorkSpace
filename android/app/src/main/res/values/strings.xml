@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        全工程 res 里只放应用名与主题/图标：界面文案一律内联在 Kotlin 里
+        （文档给了「」原文，内联最快且避免多路并发写 res 冲突）。
+    -->
+    <string name="app_name">WorkSpace</string>
+</resources>

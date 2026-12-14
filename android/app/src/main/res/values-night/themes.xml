@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        暗色档：颜色引用 values-night/colors.xml 自动切换；窗口层需把状态栏 / 导航栏图标翻成浅色。
+        亮色下 windowLightStatusBar=true（深图标），暗色下必须 false（浅图标），否则图标看不见。
+    -->
+    <style name="Theme.WorkSpace" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/color_bg_page</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="colorPrimary">@color/color_primary</item>
+        <item name="colorPrimaryDark">@color/color_primary_dark</item>
+        <item name="colorAccent">@color/color_primary</item>
+    </style>
+</resources>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  应用图标：主色底 + 白色首字母 W 的几何构形（04 §1.1 主色 #447DEE / 反色 #FFFFFF）。
+  纯 vector，不引外部 png 素材（44 §2 依据：本版本无独立图标资源，用主色浅底 + 首字母占位）。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#447DEE"
+        android:pathData="M0,0h108v108h-108z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M26,34h9.5l7.2,27.4l7.4,-27.4h8.2l7.4,27.4l7.2,-27.4h9.3l-12.1,40h-8.6l-7.2,-25.9l-7.3,25.9h-8.7z" />
+</vector>

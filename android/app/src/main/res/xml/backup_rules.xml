@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  全量备份规则：allowBackup=false，系统级应用数据自动备份显式关闭（01 §1.1：
+  全部数据在本机应用私有目录，卸载即删，换机只能靠用户自己导出的备份文件）。
+  规则文件仍保留声明，避免低版本 ROM 在 allowBackup 缺省时回落到全量自动备份。
+-->
+<full-backup-content>
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>

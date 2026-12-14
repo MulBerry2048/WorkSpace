@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="color_primary">#6E9CF7</color>
+    <color name="color_primary_dark">#5A8AE8</color>
+    <color name="color_bg_page">#101215</color>
+    <color name="color_bg_surface">#1A1D22</color>
+    <color name="color_text_primary">#E8EAED</color>
+    <color name="color_danger">#F4776F</color>
+    <color name="color_on_accent">#12151A</color>
+    <color name="color_scrim_drawer">#99000000</color>
+</resources>

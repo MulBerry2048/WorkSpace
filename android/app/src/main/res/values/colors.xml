@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 设计令牌亮色档（04 §1.1 颜色组逐条取值）。页面侧由 ui/tokens 引用，此处仅供系统栏与启动底色使用。 -->
+    <color name="color_primary">#447DEE</color>
+    <color name="color_primary_dark">#3A6FD8</color>
+    <color name="color_bg_page">#FDFDFF</color>
+    <color name="color_bg_surface">#FFFFFF</color>
+    <color name="color_text_primary">#191D1E</color>
+    <color name="color_danger">#EC5F56</color>
+    <color name="color_on_accent">#FFFFFF</color>
+    <color name="color_scrim_drawer">#66000000</color>
+</resources>
