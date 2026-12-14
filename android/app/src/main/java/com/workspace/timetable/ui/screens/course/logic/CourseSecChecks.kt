@@ -8,6 +8,11 @@ import com.workspace.timetable.ui.screens.course.model.CourseRow
 import com.workspace.timetable.ui.screens.course.model.EduSchoolRow
 import com.workspace.timetable.ui.screens.course.model.HolidayRow
 import com.workspace.timetable.ui.screens.course.model.normalizeCourseColor
+import com.workspace.timetable.ui.screens.course.state.CourseColorState
+import com.workspace.timetable.ui.screens.course.state.CourseEditState
+import com.workspace.timetable.ui.screens.course.state.CourseInfoState
+import com.workspace.timetable.ui.screens.course.state.CourseRemindState
+import com.workspace.timetable.ui.screens.course.state.CourseWhenState
 
 /**
  * 课表簇二级页的**可执行断言**（不依赖 JUnit —— 本工程按任务书要求禁跑单元测试）。
@@ -312,6 +317,110 @@ object CourseSecChecks {
         expect("学校分组字母取不到时归 #") { EduSchoolRow(name = "123", pinyin = "").groupLetter == "#" }
         expect("学校 pinyin 为空时回落校名排序") {
             EduSchoolRow(name = "北京大学", pinyin = "").sortKey == "北京大学"
+        }
+
+        // ── D1 课程编辑页状态（13 §2.2/§4.3/§4.6/§9）──
+        expect("新建态标题为添加课程") {
+            CourseEditState(loading = false).title == "添加课程"
+        }
+        expect("编辑态标题为编辑课程") {
+            CourseEditState(loading = false, isEdit = true).title == "编辑课程"
+        }
+        expect("复制态标题为复制课程") {
+            CourseEditState(loading = false, isCopy = true).title == "复制课程"
+        }
+        expect("课程名为空时不可保存且出红字") {
+            val s = CourseEditState(loading = false)
+            !s.canSave && s.info.nameError && s.info.nameErrorText == "请填写课程名"
+        }
+        expect("纯空格课程名视为空") {
+            CourseEditState(loading = false, info = CourseInfoState(name = "   ")).info.nameError
+        }
+        expect("周次为空时不可保存且出红字") {
+            val s = CourseEditState(
+                loading = false,
+                info = CourseInfoState(name = "高数"),
+                whenState = CourseWhenState(weekBits = 0L, days = setOf(1)),
+            )
+            !s.canSave && s.whenState.weeksError && s.whenState.weeksErrorText == "请至少选择一周"
+        }
+        expect("周次摘要为未选择周次") {
+            CourseWhenState(weekBits = 0L).weeksSummary == "未选择周次"
+        }
+        expect("节次跨节文案无空格") {
+            CourseWhenState(startPeriod = 3, endPeriod = 4).periodLabel == "第3节~第4节"
+        }
+        expect("节次单节文案") {
+            CourseWhenState(startPeriod = 3, endPeriod = 3).periodLabel == "第3节"
+        }
+        expect("共几节换算") {
+            CourseWhenState(startPeriod = 3, endPeriod = 5).span == 3
+        }
+        expect("结束节早于起始节报错") {
+            CourseWhenState(startPeriod = 5, endPeriod = 3).periodErrorText == "结束节不能早于起始节"
+        }
+        expect("超出当日节次范围报错") {
+            CourseWhenState(startPeriod = 1, endPeriod = 15, periodCount = 13).periodErrorText == "超出当日节次范围"
+        }
+        expect("加载中不可保存") { !CourseEditState(loading = true).canSave }
+        expect("保存中不可保存（防重入）") {
+            val s = CourseEditState(
+                loading = false,
+                info = CourseInfoState(name = "高数"),
+                whenState = CourseWhenState(weekBits = WeekBits.of(listOf(1)), days = setOf(1)),
+                saving = true,
+            )
+            !s.canSave
+        }
+        expect("条件齐备可保存") {
+            CourseEditState(
+                loading = false,
+                info = CourseInfoState(name = "高数"),
+                whenState = CourseWhenState(weekBits = WeekBits.of(listOf(1)), days = setOf(1)),
+            ).canSave
+        }
+        expect("有条次时间表时副行显示时刻") {
+            CourseEditState(loading = false, periodTimeText = "08:00 – 08:45").periodTimeHint == "08:00 – 08:45"
+        }
+        expect("无节次时间表时副行提示可补设置") {
+            CourseEditState(loading = false, periodTimeText = null).periodTimeHint == "未设置上课时间"
+        }
+        expect("随机档判定") {
+            CourseColorState(colorKey = null).isRandom && !CourseColorState(colorKey = "blue").isRandom
+        }
+        expect("提醒默认提前 10 分钟") {
+            CourseRemindState().aheadIndex == 3 && CourseRemindState().aheadLabel == "提前 10 分钟"
+        }
+        expect("不提醒时后三行置灰判定") { CourseRemindState(aheadIndex = 0).notRemind }
+        expect("不提醒落库为 NONE/0") {
+            val r = CourseRemindState(aheadIndex = 0)
+            r.remindMode == com.workspace.timetable.ui.screens.course.model.REMIND_NONE && r.remindAheadMin == 0
+        }
+        expect("准时落库为 AT_START/0") {
+            val r = CourseRemindState(aheadIndex = 1)
+            r.remindMode == com.workspace.timetable.ui.screens.course.model.REMIND_AT_START && r.remindAheadMin == 0
+        }
+        expect("提前 1 天落库 1440 分钟") {
+            val r = CourseRemindState(aheadIndex = 7)
+            r.remindMode == com.workspace.timetable.ui.screens.course.model.REMIND_AHEAD && r.remindAheadMin == 1440
+        }
+        expect("双渠道全关且非不提醒时出黄字") {
+            CourseRemindState(aheadIndex = 5, vibrate = false, ring = false).bothOffWarning
+        }
+        expect("不提醒时不出黄字") {
+            !CourseRemindState(aheadIndex = 0, vibrate = false, ring = false).bothOffWarning
+        }
+        expect("震动副说明随开始后三档联动") {
+            CourseRemindState(aheadIndex = 3, afterStart = 1).vibrateDesc == "提醒时让手机震动（开始后持续震动）" &&
+                CourseRemindState(aheadIndex = 3, afterStart = 2).vibrateDesc == "提醒时让手机震动" &&
+                CourseRemindState(aheadIndex = 3, afterStart = 0).vibrateDesc == "提醒时让手机震动（开始后不提醒）"
+        }
+        expect("闹铃副说明随开始后三档联动") {
+            CourseRemindState(aheadIndex = 3, afterStart = 2).ringDesc == "提醒时响铃" &&
+                CourseRemindState(aheadIndex = 3, afterStart = 1).ringDesc == "提醒时响铃（开始后不再响铃）"
+        }
+        expect("不提醒时震动副说明为课程开始后不提醒") {
+            CourseRemindState(aheadIndex = 0).vibrateDesc == "提醒时让手机震动（课程开始后不提醒）"
         }
 
         return failures.toList()
