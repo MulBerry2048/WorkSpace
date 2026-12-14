@@ -147,8 +147,16 @@ object CourseSecFakeStore {
         courses.filter { it.scheduleId == scheduleId && !it.isDeleted }
 }
 
-/** 默认（假数据）实现。 */
+/**
+ * **假数据**：仅用于 Compose 预览与离线断言。生产装配走 `dao.data.DaoCourseSecRepo`
+ * （`CourseSecRepoHolder.of(context)`）。
+ */
 class FakeCourseSecRepo : CourseEditData {
+
+    companion object {
+        /** 假数据的机器可判标记（`grep IS_FAKE` 即可清点）。 */
+        const val IS_FAKE = true
+    }
 
     override suspend fun load(
         timetableId: Long,
@@ -393,5 +401,8 @@ class FakeCourseSecRepo : CourseEditData {
 
 /** 组合内取默认数据源。 */
 @Composable
-fun rememberCourseEditData(data: CourseEditData? = null): CourseEditData =
-    data ?: remember { FakeCourseSecRepo() }
+fun rememberCourseEditData(data: CourseEditData? = null): CourseEditData {
+    // 生产装配走真库（DaoCourseEditRepo）；`remember(context)` 保证同一页面重组不重建数据源。
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return data ?: remember(context) { com.workspace.timetable.ui.screens.course.data.CourseSecRepos.of(context).courseEdit }
+}

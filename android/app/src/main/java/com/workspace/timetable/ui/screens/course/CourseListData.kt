@@ -48,7 +48,18 @@ interface HolidayListData {
 // FAKE-DATA：默认实现。
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * **假数据**：仅用于 Compose 预览与离线断言。
+ *
+ * 生产装配走 `dao.data.DaoCourseSecRepo`（由 `CourseSecRepoHolder.of(context)` 提供），
+ * **不得**在 `ui/nav` 与任何生产路径引用本类。
+ */
 class FakeCourseListRepo : CourseListData {
+
+    companion object {
+        /** 假数据的机器可判标记（`grep IS_FAKE` 即可清点）。 */
+        const val IS_FAKE = true
+    }
 
     private val store get() = CourseSecFakeStore
     private var undoId: Long? = null
@@ -96,7 +107,15 @@ class FakeCourseListRepo : CourseListData {
     }
 }
 
+/**
+ * **假数据**：仅用于 Compose 预览与离线断言。生产装配走 `DaoCourseSecRepo`。
+ */
 class FakeHolidayRepo : HolidayListData {
+
+    companion object {
+        /** 假数据的机器可判标记（`grep IS_FAKE` 即可清点）。 */
+        const val IS_FAKE = true
+    }
 
     private val store get() = CourseSecFakeStore
 
@@ -163,9 +182,17 @@ fun isToday(date: String): Boolean =
     date == SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
 
 @Composable
-fun rememberCourseListData(data: CourseListData? = null): CourseListData =
-    data ?: remember { FakeCourseListRepo() }
+fun rememberCourseListData(data: CourseListData? = null): CourseListData {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return data ?: remember(context) {
+        com.workspace.timetable.ui.screens.course.data.CourseSecRepos.of(context).courseList
+    }
+}
 
 @Composable
-fun rememberHolidayListData(data: HolidayListData? = null): HolidayListData =
-    data ?: remember { FakeHolidayRepo() }
+fun rememberHolidayListData(data: HolidayListData? = null): HolidayListData {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return data ?: remember(context) {
+        com.workspace.timetable.ui.screens.course.data.CourseSecRepos.of(context).holiday
+    }
+}

@@ -65,7 +65,15 @@ interface TimetableEditData {
 // FAKE-DATA：两个默认实现，契约就位后替换为 eng-a-core Repository 适配器。
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * **假数据**：仅用于 Compose 预览与离线断言。生产装配走 `DaoCourseSecRepo`。
+ */
 class FakeTimetableListRepo : TimetableListData {
+
+    companion object {
+        /** 假数据的机器可判标记（`grep IS_FAKE` 即可清点）。 */
+        const val IS_FAKE = true
+    }
 
     private val store get() = CourseSecFakeStore
     private var undoId: Long? = null
@@ -199,7 +207,15 @@ class FakeTimetableListRepo : TimetableListData {
     }
 }
 
+/**
+ * **假数据**：仅用于 Compose 预览与离线断言。生产装配走 `DaoCourseSecRepo`。
+ */
 class FakeTimetableEditRepo : TimetableEditData {
+
+    companion object {
+        /** 假数据的机器可判标记（`grep IS_FAKE` 即可清点）。 */
+        const val IS_FAKE = true
+    }
 
     private val store get() = CourseSecFakeStore
 
@@ -299,9 +315,17 @@ class FakeTimetableEditRepo : TimetableEditData {
 }
 
 @Composable
-fun rememberTimetableListData(data: TimetableListData? = null): TimetableListData =
-    data ?: remember { FakeTimetableListRepo() }
+fun rememberTimetableListData(data: TimetableListData? = null): TimetableListData {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return data ?: remember(context) {
+        com.workspace.timetable.ui.screens.course.data.CourseSecRepos.of(context).timetableList
+    }
+}
 
 @Composable
-fun rememberTimetableEditData(data: TimetableEditData? = null): TimetableEditData =
-    data ?: remember { FakeTimetableEditRepo() }
+fun rememberTimetableEditData(data: TimetableEditData? = null): TimetableEditData {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return data ?: remember(context) {
+        com.workspace.timetable.ui.screens.course.data.CourseSecRepos.of(context).timetableEdit
+    }
+}

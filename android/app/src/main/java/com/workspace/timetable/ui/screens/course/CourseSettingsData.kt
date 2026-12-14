@@ -110,7 +110,17 @@ data class StartDatePreview(
 // 设置写操作统一走 [CourseSecFakeStore.putSetting]，内部已做「写后读回核对」。
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * **假数据**：仅用于 Compose 预览与离线断言。生产装配走 `dao.data.DaoCourseSecRepo`。
+ *
+ * 设置写操作统一走 [CourseSecFakeStore.putSetting]，内部已做「写后读回核对」。
+ */
 class FakeCourseSettingsRepo : CourseSettingsData {
+
+    companion object {
+        /** 假数据的机器可判标记（`grep IS_FAKE` 即可清点）。 */
+        const val IS_FAKE = true
+    }
 
     private val store get() = CourseSecFakeStore
 
@@ -359,5 +369,9 @@ class FakeCourseSettingsRepo : CourseSettingsData {
 
 /** 组合内取默认数据源。 */
 @Composable
-fun rememberCourseSettingsData(data: CourseSettingsData? = null): CourseSettingsData =
-    data ?: remember { FakeCourseSettingsRepo() }
+fun rememberCourseSettingsData(data: CourseSettingsData? = null): CourseSettingsData {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return data ?: remember(context) {
+        com.workspace.timetable.ui.screens.course.data.CourseSecRepos.of(context).courseSettings
+    }
+}

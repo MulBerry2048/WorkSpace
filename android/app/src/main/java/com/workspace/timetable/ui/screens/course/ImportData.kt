@@ -62,7 +62,15 @@ interface EduSchoolListData {
 // FAKE-DATA：默认实现。
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * **假数据**：仅用于 Compose 预览与离线断言。生产装配走 `DaoCourseSecRepo`。
+ */
 class FakeImportRepo : ImportData {
+
+    companion object {
+        /** 假数据的机器可判标记（`grep IS_FAKE` 即可清点）。 */
+        const val IS_FAKE = true
+    }
 
     override suspend fun importCsv(content: String): ImportOutcome {
         val lines = content.lines().filter { it.isNotBlank() }
@@ -105,7 +113,15 @@ class FakeImportRepo : ImportData {
         ImportOutcome.Done(ImportResult(successCount = 0, failures = emptyList()))
 }
 
+/**
+ * **假数据**：仅用于 Compose 预览与离线断言。生产装配走 `DaoCourseSecRepo`。
+ */
 class FakeEduSchoolRepo : EduSchoolListData {
+
+    companion object {
+        /** 假数据的机器可判标记（`grep IS_FAKE` 即可清点）。 */
+        const val IS_FAKE = true
+    }
 
     private val store get() = CourseSecFakeStore
 
@@ -145,12 +161,20 @@ class FakeEduSchoolRepo : EduSchoolListData {
 }
 
 @Composable
-fun rememberImportData(data: ImportData? = null): ImportData =
-    data ?: remember { FakeImportRepo() }
+fun rememberImportData(data: ImportData? = null): ImportData {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return data ?: remember(context) {
+        com.workspace.timetable.ui.screens.course.data.CourseSecRepos.of(context).import
+    }
+}
 
 @Composable
-fun rememberEduSchoolListData(data: EduSchoolListData? = null): EduSchoolListData =
-    data ?: remember { FakeEduSchoolRepo() }
+fun rememberEduSchoolListData(data: EduSchoolListData? = null): EduSchoolListData {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return data ?: remember(context) {
+        com.workspace.timetable.ui.screens.course.data.CourseSecRepos.of(context).eduSchool
+    }
+}
 
 /** CSV 模板列说明（17 §2.4 的 7 行）。 */
 val CSV_COLUMN_HINTS: List<Triple<Int, String, String>> = listOf(
