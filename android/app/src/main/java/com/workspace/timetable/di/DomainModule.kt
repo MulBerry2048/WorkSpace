@@ -15,6 +15,8 @@ import com.workspace.timetable.domain.repository.impl.SettingsRepositoryImpl
 import com.workspace.timetable.domain.repository.impl.TimetableConfigRepositoryImpl
 import com.workspace.timetable.domain.repository.impl.TimetableRepositoryImpl
 import com.workspace.timetable.domain.repository.impl.TodoRepositoryImpl
+import com.workspace.timetable.system.worker.AutoBackupRunner
+import com.workspace.timetable.system.worker.NoopAutoBackupRunner
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -79,6 +81,18 @@ abstract class DomainModule {
     @Binds
     @Singleton
     abstract fun bindTransactionRunner(impl: RoomTransactionRunner): TransactionRunner
+
+    /**
+     * 自动备份执行入口。
+     *
+     * 当前绑定占位实现（恒失败并给出可诊断原因），保证 `MaintenanceWorker` 在
+     * `system/backup` 落地前可编译、可运行。备份模块就绪后在此替换为真实实现。
+     *
+     * TODO(S14-51): 由 `system/backup` 提供实现后替换本绑定。
+     */
+    @Binds
+    @Singleton
+    abstract fun bindAutoBackupRunner(impl: NoopAutoBackupRunner): AutoBackupRunner
 
     /** 时间来源：仓储实现的 `clock: () -> Long` 由此提供，测试可替换为固定时刻。 */
     companion object {
