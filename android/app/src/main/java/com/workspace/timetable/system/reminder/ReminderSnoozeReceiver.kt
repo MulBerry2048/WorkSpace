@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.workspace.timetable.domain.reminder.SnoozeContract
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.runBlocking
@@ -69,18 +70,41 @@ class ReminderSnoozeReceiver : BroadcastReceiver() {
         }
     }
 
-    /** 从意图还原载荷（50 §3.3 第 1 步的七项）。 */
+    /**
+     * 从意图还原载荷（50 §3.3 第 1 步的七项）。
+     *
+     * **兜底规则全部委托给 [SnoozeContract.restorePayload]**，不在本类里写第二份判断：
+     * 那份契约有 44 条纯逻辑断言钉住（含「渠道缺失不能兜底成字面量」「routeUri 空串
+     * 必须能被 isNotBlank 识别为无深链」「ring/vibrate 缺失按照常响动兜底」）。
+     * 若在这里另写一套 `?:` 兜底，断言测的就是影子实现，改错了也不会红。
+     */
     private fun payloadOf(intent: Intent): SnoozePayload? {
-        val notificationId = intent.getIntExtra(ReminderScheduler.EXTRA_NOTIFICATION_ID, 0)
-        if (notificationId == 0) return null
+        val restored = SnoozeContract.restorePayload(
+            notificationId = intent.getIntExtra(ReminderScheduler.EXTRA_NOTIFICATION_ID, 0),
+            channelId = intent.getStringExtra(ReminderScheduler.EXTRA_CHANNEL_ID),
+            title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE),
+            body = intent.getStringExtra(ReminderScheduler.EXTRA_BODY),
+            routeUri = intent.getStringExtra(ReminderScheduler.EXTRA_ROUTE_URI),
+            // getBooleanExtra 的默认值在这里必须传 null 的等价物：用 hasExtra 区分「没带」与「带了 false」
+            ring = if (intent.hasExtra(ReminderScheduler.EXTRA_RING)) {
+                intent.getBooleanExtra(ReminderScheduler.EXTRA_RING, true)
+            } else {
+                null
+            },
+            vibrate = if (intent.hasExtra(ReminderScheduler.EXTRA_VIBRATE)) {
+                intent.getBooleanExtra(ReminderScheduler.EXTRA_VIBRATE, true)
+            } else {
+                null
+            },
+        ) ?: return null
         return SnoozePayload(
-            notificationId = notificationId,
-            channelId = intent.getStringExtra(ReminderScheduler.EXTRA_CHANNEL_ID) ?: "todo",
-            title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE) ?: "",
-            body = intent.getStringExtra(ReminderScheduler.EXTRA_BODY) ?: "",
-            routeUri = intent.getStringExtra(ReminderScheduler.EXTRA_ROUTE_URI) ?: "",
-            ring = intent.getBooleanExtra(ReminderScheduler.EXTRA_RING, true),
-            vibrate = intent.getBooleanExtra(ReminderScheduler.EXTRA_VIBRATE, true),
+            notificationId = restored.notificationId,
+            channelId = restored.channelId,
+            title = restored.title,
+            body = restored.body,
+            routeUri = restored.routeUri,
+            ring = restored.ring,
+            vibrate = restored.vibrate,
         )
     }
 

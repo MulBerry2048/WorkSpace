@@ -10,6 +10,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.workspace.timetable.R
 import com.workspace.timetable.data.db.entity.ReminderRegistryEntity
+import com.workspace.timetable.domain.reminder.SnoozeContract
 import com.workspace.timetable.domain.reminder.ReminderTargetKind
 
 /**
@@ -128,12 +129,27 @@ object ReminderNotifications {
             .setContentText(payload.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(payload.body))
             .setAutoCancel(true)
+            // 50 §4.4 / §3.3：必须显式置 false。
+            // 若沿用默认值（或让系统认为「同一 id 已提示过」），延后到点重发时
+            // 系统可能**不响铃、不震动**——用户点了延后，10 分钟后彻底收不到提示，
+            // 这是「延后链路」独有的静默失效点（首次发通知不会遇到）。
+            .setOnlyAlertOnce(false)
             .setContentIntent(buildRouteIntent(context, payload.routeUri, payload.notificationId))
-            .addAction(
-                0,
-                "延后 ${snoozeMinutes} 分钟",
-                buildSnoozeIntent(context, payload),
-            )
+
+        // 50 §4.4：优先级（8.0 以下系统生效）——重发必须与首发一致，
+        // 否则延后后的通知在 8.0 以下会降级为默认优先级、提示弱化。
+        // 档位判定委托 [SnoozeContract.priorityIsHigh]，与断言共用同一份实现。
+        builder.priority = if (SnoozeContract.priorityIsHigh(payload.channelId)) {
+            NotificationCompat.PRIORITY_HIGH
+        } else {
+            NotificationCompat.PRIORITY_DEFAULT
+        }
+
+        builder.addAction(
+            0,
+            "延后 ${snoozeMinutes} 分钟",
+            buildSnoozeIntent(context, payload),
+        )
         if (!payload.ring) {
             builder.setVibrate(longArrayOf(0L, 250L, 150L, 250L))
         } else {
