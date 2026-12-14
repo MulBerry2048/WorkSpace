@@ -5,6 +5,11 @@ import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
+import com.workspace.timetable.ui.screens.course.CourseEditScreen
+import com.workspace.timetable.ui.screens.course.CourseListScreen
+import com.workspace.timetable.ui.screens.course.CourseSettingsScreen
+import com.workspace.timetable.ui.screens.course.TimetableEditScreen
+import com.workspace.timetable.ui.screens.course.TimetableListScreen
 import com.workspace.timetable.ui.screens.plan.PlanEditScreen
 import com.workspace.timetable.ui.screens.plan.PlanScreen
 import com.workspace.timetable.ui.screens.plan.PlanSettingsScreen
@@ -66,6 +71,14 @@ fun NavGraphBuilder.bindAllScreens(
 }
 
 // ═══ 主标签页（4 条，显式无转场）═══════════════════════════════════════════
+//
+// 接线进度：2 / 4
+//   [x] PlanRoute     -> PlanScreen
+//   [x] ProfileRoute  -> ProfileScreen
+//   [ ] CourseTableRoute  ← 等 eng-c-design 改完 ui/common/TopBar.kt + eng-d1 补数据装载
+//   [ ] TodoRoute         ← 等 eng-f 提供「无 ViewModel 参入的入口」
+//
+// ═══════════════════════════════════════════════════════════════════════════
 
 private fun NavGraphBuilder.bindPrimaryTabs(
     navController: NavController,
@@ -130,6 +143,17 @@ private fun NavGraphBuilder.bindPrimaryTabs(
 }
 
 // ═══ 二级页（19 条）══════════════════════════════════════════════════════════
+//
+// 接线进度：14 / 19
+//   [x] CourseEditRoute / CourseSettingsRoute / CourseListRoute
+//   [x] TimetableListRoute / TimetableEditRoute               (eng-d2 已交付)
+//   [x] PlanEditRoute / PlanSettingsRoute / ProjectListRoute   (eng-e 已交付)
+//   [x] SettingsHomeRoute / AppearanceSettingsRoute / DataManageRoute
+//   [x] AboutRoute / LicenseRoute / PrivacyRoute               (eng-h 已交付)
+//   [ ] ImportRoute / HolidayListRoute / EduSchoolListRoute   ← 等 eng-d2 写出页面文件
+//   [ ] TodoEditRoute / TodoSettingsRoute                     ← 等 eng-f 提供无 ViewModel 入口
+//
+// ═══════════════════════════════════════════════════════════════════════════
 
 private fun NavGraphBuilder.bindSecondaryPages(
     navController: NavController,
@@ -141,9 +165,21 @@ private fun NavGraphBuilder.bindSecondaryPages(
         popEnterTransition = { NavTransitions.popEnter() },
         popExitTransition = { NavTransitions.popExit() },
     ) { entry: NavBackStackEntry ->
-        @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<CourseEditRoute>()
-        PlaceholderCourseEditPage(onBack) // 待 eng-d2 替换为真实页面
+        // 已接线 eng-d2 的真实页面（13 号文档）。
+        // `from` 传下去但页面侧不读取（01 §3.1、13 §1.1）；
+        // 编辑态由 courseId > 0 决定，mode 与实体矛盾时按新建处理（02 §7.2）。
+        CourseEditScreen(
+            timetableId = route.timetableId,
+            courseId = route.courseId,
+            mode = route.mode,
+            sourceCourseId = route.sourceCourseId,
+            from = route.from,
+            scope = route.scope,
+            weekOfContext = route.weekOfContext,
+            onNavigate = navController.routeDispatcher(),
+            onClose = onBack,
+        )
     }
 
     composable<ImportRoute>(
@@ -163,9 +199,15 @@ private fun NavGraphBuilder.bindSecondaryPages(
         popEnterTransition = { NavTransitions.popEnter() },
         popExitTransition = { NavTransitions.popExit() },
     ) { entry: NavBackStackEntry ->
-        @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<CourseSettingsRoute>()
-        PlaceholderCourseSettingsPage(onBack) // 待 eng-d2 替换为真实页面
+        // 已接线 eng-d2 的真实页面（14 号文档）。
+        // anchor 是少数**有真实消费点**的参数：`appearance` 时滚到「课表外观」卡。
+        CourseSettingsScreen(
+            scheduleId = route.scheduleId,
+            anchor = route.anchor,
+            onNavigate = navController.routeDispatcher(),
+            onClose = onBack,
+        )
     }
 
     composable<CourseListRoute>(
@@ -174,9 +216,14 @@ private fun NavGraphBuilder.bindSecondaryPages(
         popEnterTransition = { NavTransitions.popEnter() },
         popExitTransition = { NavTransitions.popExit() },
     ) { entry: NavBackStackEntry ->
-        @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<CourseListRoute>()
-        PlaceholderCourseListPage(onBack) // 待 eng-d2 替换为真实页面
+        // 已接线 eng-d2 的真实页面（16 号文档第一部分）。
+        // weekDay 1~7 为初始星期筛选，0 = 不筛（02 §3 行 8a、§7.2）。
+        CourseListScreen(
+            weekDay = route.weekDay,
+            onNavigate = navController.routeDispatcher(),
+            onClose = onBack,
+        )
     }
 
     composable<HolidayListRoute>(
@@ -196,9 +243,14 @@ private fun NavGraphBuilder.bindSecondaryPages(
         popEnterTransition = { NavTransitions.popEnter() },
         popExitTransition = { NavTransitions.popExit() },
     ) { entry: NavBackStackEntry ->
-        @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<TimetableListRoute>()
-        PlaceholderTimetableListPage(onBack) // 待 eng-d2 替换为真实页面
+        // 已接线 eng-d2 的真实页面（15 号文档第一部分）。
+        // timetableId > 0 = 选中该行；0 = 自动落到当前在用的行（02 §3 行 14a）。
+        TimetableListScreen(
+            timetableId = route.timetableId,
+            onNavigate = navController.routeDispatcher(),
+            onClose = onBack,
+        )
     }
 
     composable<TimetableEditRoute>(
@@ -207,9 +259,16 @@ private fun NavGraphBuilder.bindSecondaryPages(
         popEnterTransition = { NavTransitions.popEnter() },
         popExitTransition = { NavTransitions.popExit() },
     ) { entry: NavBackStackEntry ->
-        @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<TimetableEditRoute>()
-        PlaceholderTimetableEditPage(onBack) // 待 eng-d2 替换为真实页面
+        // 已接线 eng-d2 的真实页面（15 号文档第二部分）。
+        // mode = edit 才加载已有数据；name 只在 create 有意义（02 §3 行 15b/15c）。
+        TimetableEditScreen(
+            timetableId = route.timetableId,
+            mode = route.mode,
+            name = route.name,
+            onNavigate = navController.routeDispatcher(),
+            onClose = onBack,
+        )
     }
 
     composable<EduSchoolListRoute>(
