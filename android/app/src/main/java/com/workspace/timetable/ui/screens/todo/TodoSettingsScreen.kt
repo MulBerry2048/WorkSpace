@@ -32,8 +32,8 @@ import com.workspace.timetable.ui.common.Glyph
 import com.workspace.timetable.ui.common.GlyphIcon
 import com.workspace.timetable.ui.screens.todo.logic.TodoSettingKeys
 import com.workspace.timetable.ui.screens.todo.logic.TodoSortMode
-import com.workspace.timetable.ui.screens.todo.state.PermissionStatus
-import com.workspace.timetable.ui.screens.todo.state.SystemHint
+import com.workspace.timetable.ui.screens.todo.logic.TodoSettingsLogic.PermissionStatus
+import com.workspace.timetable.ui.screens.todo.logic.TodoSettingsLogic.SystemHint
 import com.workspace.timetable.ui.screens.todo.state.TodoSettingsUiState
 import com.workspace.timetable.ui.tokens.Tokens
 
@@ -251,8 +251,8 @@ private fun ReminderSection(
                 onClick = onOpenSystemNotificationSettings,
             )
             state.systemHint != null -> HintLine(
-                text = state.systemHint.text,
-                warning = state.systemHint.isWarning,
+                text = state.systemHint!!.text,
+                warning = state.systemHint!!.isWarning,
                 onClick = onOpenSystemNotificationSettings,
             )
         }
@@ -641,16 +641,4 @@ private fun SettingsToast(text: String) {
     ) {
         Text(text = text, style = Tokens.Type.captionXs, color = Tokens.Color.onAccent)
     }
-}
-
-/** 三条系统事实提示的优先级选择（供装配侧或测试调用）。 */
-fun pickSystemHint(
-    channelClosed: Boolean,
-    batteryOptimizedOut: Boolean,
-    exactAlarmMissing: Boolean,
-): SystemHint? = when {
-    channelClosed -> SystemHint.CHANNEL_CLOSED
-    batteryOptimizedOut -> SystemHint.BATTERY_OPTIMIZATION
-    exactAlarmMissing -> SystemHint.EXACT_ALARM
-    else -> null
 }

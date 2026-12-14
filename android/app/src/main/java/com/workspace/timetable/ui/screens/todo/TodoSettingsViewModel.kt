@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.workspace.timetable.ui.screens.todo.data.TodoDataPort
 import com.workspace.timetable.ui.screens.todo.logic.TodoSettingKeys
 import com.workspace.timetable.ui.screens.todo.logic.TodoSortMode
-import com.workspace.timetable.ui.screens.todo.state.PermissionStatus
+import com.workspace.timetable.ui.screens.todo.logic.TodoSettingsLogic.PermissionStatus
 import com.workspace.timetable.ui.screens.todo.state.TodoSettingsMapper
 import com.workspace.timetable.ui.screens.todo.state.TodoSettingsUiState
 import kotlinx.coroutines.delay

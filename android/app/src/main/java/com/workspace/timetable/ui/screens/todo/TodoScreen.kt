@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -322,18 +323,39 @@ private fun TimelineBody(state: TodoUiState, onOpenSettings: () -> Unit) {
     val viewDate = remember(state.viewDate) {
         TodoViewDate.parse(state.viewDate) ?: java.time.LocalDate.now()
     }
+    // 当前时刻：视图日期是今天时取真实时钟（每分钟推进一次，红线才会走动）
+    val nowMinute = rememberNowMinuteOfDay(enabled = state.isToday)
     TodoTimeline(
         spanHours = state.layout.spanHours,
         scrollPx = state.layout.scrollPx,
         tickSettingMinutes = state.settings.timelineTickMinutes,
         showNowLine = state.settings.showNowLine,
-        nowMinuteOfToday = null,
+        nowMinuteOfToday = nowMinute,
         viewDateIsToday = state.isToday,
         eventMinHeight = state.settings.eventMinHeight.dp,
         viewDate = viewDate,
         originDayOffset = state.layout.originDayOffset,
         onOpenSettings = onOpenSettings,
     )
+}
+
+/** 当前时刻（当天分钟数），仅在启用时每分钟推进；禁用返回 null（不画红线）。 */
+@Composable
+private fun rememberNowMinuteOfDay(enabled: Boolean): Double? {
+    if (!enabled) return null
+    var minute by remember { mutableIntStateOf(currentMinuteOfDay()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(60_000L)
+            minute = currentMinuteOfDay()
+        }
+    }
+    return minute.toDouble()
+}
+
+private fun currentMinuteOfDay(): Int {
+    val calendar = java.util.Calendar.getInstance()
+    return calendar.get(java.util.Calendar.HOUR_OF_DAY) * 60 + calendar.get(java.util.Calendar.MINUTE)
 }
 
 /** 列表主体：骨架 / 错误 / 空态 / 议程 + 已完成分组。 */
@@ -476,7 +498,8 @@ fun TodoSplitter(
 
 /** 分割条的按下态（按下填充与拖动是两个状态，第 9 节第 55 条）。 */
 private class SplitterInteractionSource {
-    var pressed: Boolean = false
+    /** 必须是 Compose 状态，否则按下态不会触发重组、胶囊不会变粗。 */
+    var pressed by mutableStateOf(false)
 }
 
 /**

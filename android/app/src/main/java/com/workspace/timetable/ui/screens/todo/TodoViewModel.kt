@@ -3,6 +3,7 @@ package com.workspace.timetable.ui.screens.todo
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.workspace.timetable.data.db.entity.TodoEntity
+import com.workspace.timetable.ui.screens.todo.data.CourseRowEntity
 import com.workspace.timetable.ui.screens.todo.data.TodoDataPort
 import com.workspace.timetable.ui.screens.todo.logic.AgendaBuilder
 import com.workspace.timetable.ui.screens.todo.logic.AgendaItem
@@ -95,10 +96,17 @@ class TodoViewModel(
                     val settings = loadSettings()
                     val viewDate = _state.value.viewDate
                     val rows = port.getDayTodos(viewDate)
-                    val allTodos = rows.map { it.toAgendaRow(settings) }
+                    val allTodos = rows.map { it.toAgendaRow() }
+                    // 课程块：数据源未接通时返回空表（见 TodoDataPort.getDayCourses 注释）
+                    val courses = if (settings.showCourseBlock) {
+                        runCatching { port.getDayCourses(viewDate) }.getOrDefault(emptyList())
+                            .map { it.toAgendaRow() }
+                    } else {
+                        emptyList()
+                    }
                     val agenda = AgendaBuilder.agenda(
                         todos = allTodos,
-                        courses = emptyList(),
+                        courses = courses,
                         plans = emptyList(),
                         showDone = settings.showDone,
                         autoCollapse = settings.autoCollapse,
@@ -116,8 +124,7 @@ class TodoViewModel(
                         completedExpanded = completedExpandedMemory,
                         settings = settings,
                         layout = layout,
-                        currentCard = currentCardOf(rows, viewDate, settings),
-                    )
+                        currentCard = currentCardOf(rows, courses, viewDate),                    )
                 } catch (e: Exception) {
                     // 第 9 节第 50 条：读库失败必须置错误标记并可重试，异常不得冒出去闪退
                     _state.value = _state.value.copy(loading = false, error = true)
@@ -170,7 +177,7 @@ class TodoViewModel(
         }
     }
 
-    private fun TodoEntity.toAgendaRow(settings: TodoPageSettings): AgendaItem.TodoRow = AgendaItem.TodoRow(
+    private fun TodoEntity.toAgendaRow(): AgendaItem.TodoRow = AgendaItem.TodoRow(
         id = id,
         title = title,
         note = note,
@@ -183,44 +190,84 @@ class TodoViewModel(
         sortIndex = sortIndex,
     )
 
+    private fun CourseRowEntity.toAgendaRow(): AgendaItem.CourseRow = AgendaItem.CourseRow(
+        courseId = courseId,
+        name = name,
+        startPeriod = startPeriod,
+        endPeriod = endPeriod,
+        location = location,
+        colorKey = colorKey,
+    )
+
     /**
-     * 当前有事项卡：只在「视图日期 = 今天」且事件日期 = 视图日期时出现（第 9 节第 53 条）。
-     * 区间判据：开始 ≤ 此刻 < 结束。
+     * 当前有事项卡：只在「视图日期 = 今天」时出现（第 9 节第 53 条）。
+     *
+     * 区间判据：开始 ≤ 此刻 < 结束。待办优先（它更可操作），没有待办时再看课程。
+     * 「是否今天」只判定**一次**，不在循环里反复判。
      */
     private fun currentCardOf(
         rows: List<TodoEntity>,
+        courses: List<AgendaItem.CourseRow>,
         viewDate: String,
-        settings: TodoPageSettings,
     ): CurrentEventCard? {
         val today = _state.value.today
         if (viewDate != today) return null
         val nowMinute = nowMinuteOfDay() ?: return null
-        val hit = rows.firstOrNull { row ->
+
+        val todoHit = rows.firstOrNull { row ->
             if (row.done) return@firstOrNull false
             val start = TodoTimeText.parseMinuteOfDay(row.startAt) ?: return@firstOrNull false
             val end = TodoTimeText.parseMinuteOfDay(row.endAt) ?: return@firstOrNull false
             start <= nowMinute && nowMinute < end
+        }
+        if (todoHit != null) {
+            val end = TodoTimeText.parseMinuteOfDay(todoHit.endAt)
+            return CurrentEventCard(
+                title = todoHit.title,
+                rangeText = TodoTimeText.cardRangeText(todoHit.startAt, todoHit.endAt),
+                remainingText = TodoTimeText.remainingText(nowMinute, end),
+                remainingUrgent = TodoTimeText.remainingIsUrgent(nowMinute, end),
+                kind = com.workspace.timetable.ui.screens.todo.logic.AgendaKind.TODO,
+                targetId = todoHit.id,
+                colorKey = "blue",
+            )
+        }
+
+        val courseHit = courses.firstOrNull { course ->
+            val start = com.workspace.timetable.ui.screens.todo.logic.AgendaSort.periodStartMinute(
+                course.startPeriod,
+            )
+            val end = com.workspace.timetable.ui.screens.todo.logic.AgendaSort.periodEndMinute(
+                course.startPeriod, course.endPeriod,
+            )
+            start <= nowMinute && nowMinute < end
         } ?: return null
-        val start = TodoTimeText.parseMinuteOfDay(hit.startAt)
-        val end = TodoTimeText.parseMinuteOfDay(hit.endAt)
+        val startMinute = com.workspace.timetable.ui.screens.todo.logic.AgendaSort.periodStartMinute(
+            courseHit.startPeriod,
+        )
+        val endMinute = com.workspace.timetable.ui.screens.todo.logic.AgendaSort.periodEndMinute(
+            courseHit.startPeriod, courseHit.endPeriod,
+        )
         return CurrentEventCard(
-            title = hit.title,
-            rangeText = TodoTimeText.cardRangeText(hit.startAt, hit.endAt),
-            remainingText = TodoTimeText.remainingText(nowMinute, end),
-            remainingUrgent = TodoTimeText.remainingIsUrgent(nowMinute, end),
-            kind = com.workspace.timetable.ui.screens.todo.logic.AgendaKind.TODO,
-            targetId = hit.id,
-            colorKey = "blue",
+            title = courseHit.name,
+            rangeText = TodoTimeText.cardRangeText(
+                TodoTimeText.formatMinutes(startMinute),
+                TodoTimeText.formatMinutes(endMinute),
+            ),
+            remainingText = TodoTimeText.remainingText(nowMinute, endMinute),
+            remainingUrgent = TodoTimeText.remainingIsUrgent(nowMinute, endMinute),
+            kind = com.workspace.timetable.ui.screens.todo.logic.AgendaKind.COURSE,
+            targetId = courseHit.courseId,
+            colorKey = courseHit.colorKey,
         )
     }
 
     private fun nowMinuteOfDay(): Int? {
-        val now = nowProvider()
         val calendar = java.util.Calendar.getInstance()
         calendar.timeInMillis = clock()
         val hour = calendar.get(java.util.Calendar.HOUR_OF_DAY)
         val minute = calendar.get(java.util.Calendar.MINUTE)
-        if (now.year <= 0) return null
+        if (hour !in 0..23 || minute !in 0..59) return null
         return hour * 60 + minute
     }
 

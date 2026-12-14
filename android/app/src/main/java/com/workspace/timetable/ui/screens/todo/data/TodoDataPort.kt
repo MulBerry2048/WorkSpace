@@ -11,10 +11,11 @@ import com.workspace.timetable.data.db.model.TodoListRow
  *
  * ## 为什么是接口而不是直接注入 DAO
  *
- * `di/` 层尚未落地，页面不能一边等注入一边编不过。这里定义**最小端口**，
- * 由 nav 装配侧（或 eng-a-core 的 DataModule 就位后）提供一个实现即可：
- * - 契约到位后：用 `TodoRepository` 的实现替换；
- * - 契约未到位时：用 [FakeTodoDataPort]（假数据，位置见该类注释）先跑通界面。
+ * 页面只依赖本接口，装配侧决定实现：
+ * - **当前实现**：[DaoTodoDataPort]（真实 DAO，`ui/screens/todo/data/`），页面直连数据库；
+ * - 若日后 eng-b-domain 的 `TodoRepository` 契约覆盖更全，可另写一个实现替换，页面不用改。
+ *
+ * **工程内没有 Todo 侧的假数据分支**：列表里的每一条都来自 `todo` 表。
  *
  * ## 铁律（31 号文档第 9 节第 10、11 条）
  *
@@ -35,6 +36,18 @@ interface TodoDataPort {
 
     /** 取某天全部待办整行（议程与时间轴用）。 */
     suspend fun getDayTodos(date: String): List<TodoEntity>
+
+    /**
+     * 取某天的课程行（议程「课程」来源，30 号文档 §6.3 排序键 course 源序 0）。
+     *
+     * 返回 [CourseRowEntity] 最小投影；**取不到时返回空表**（不影响待办与日程展示）。
+     *
+     * ⚠ 课程按「课程表 + 当前周 + 星期」装载，属于 eng-b-domain 的 `TimetableRepository` 职责。
+     * 在它提供「按日期取课」的查询之前，本端口的默认实现返回空表，
+     * 页面因此只显示待办与日程行（**不是渲染失败**，是课程块数据源尚未接通）。
+     * 缺口已在交付回报里单列。
+     */
+    suspend fun getDayCourses(date: String): List<CourseRowEntity>
 
     /** 取单条待办（编辑态回填）。 */
     suspend fun getTodo(id: Long): TodoEntity?
@@ -97,3 +110,29 @@ interface TodoDataPort {
     /** 写一项设置（INSERT OR REPLACE + 写后核对，32 号文档 §6.3）。 */
     suspend fun putSetting(key: String, value: String): Boolean
 }
+
+/**
+ * 议程「课程」行的最小投影（30 号文档 §3.5 只读行 / §6.3 排序）。
+ *
+ * 不直接暴露 `CourseEntity`：页面只需要渲染字段，暴露整表会把 schema 变更传导到 UI。
+ */
+data class CourseRowEntity(
+    val courseId: Long,
+    val name: String,
+    val startPeriod: Int,
+    val endPeriod: Int,
+    val location: String?,
+    val colorKey: String,
+)
+
+/**
+ * 议程「日程」行的最小投影（计划规则的一次发生）。
+ */
+data class PlanRowEntity(
+    val planId: Long,
+    val title: String,
+    val location: String?,
+    val colorKey: String,
+    val startMinute: Int,
+    val durationMin: Int,
+)

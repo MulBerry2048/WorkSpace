@@ -13,6 +13,8 @@ import com.workspace.timetable.data.db.entity.ProjectItemEntity
 import com.workspace.timetable.data.db.entity.ProjectItemType
 import com.workspace.timetable.data.db.entity.TodoEntity
 import com.workspace.timetable.data.db.model.TodoListRow
+import com.workspace.timetable.domain.repository.TransactionRunner
+import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -26,22 +28,19 @@ import kotlinx.coroutines.flow.Flow
  * 未注入时退化为「顺序执行」——**退化为顺序执行时仍保证先写待办再写交付物**，
  * 但调用方必须在回报里标注「事务未启用」，不能当成已满足 31 号文档第 9 节第 10 条。
  */
-class DaoTodoDataPort(
+class DaoTodoDataPort @Inject constructor(
     private val todoDao: TodoDao,
     private val deliverableDao: DeliverableDao,
     private val projectDao: ProjectDao,
     private val planDao: PlanDao,
     private val settingDao: SettingDao,
+    /** 跨 DAO 事务：由 di/RoomTransactionRunner 提供（AppDatabase.withTransaction）。 */
+    private val transactionRunner: TransactionRunner,
     private val clock: () -> Long = System::currentTimeMillis,
-    /**
-     * 由 DataModule 注入 `db::withTransaction`；null 表示事务未启用（退化顺序执行）。
-     * 用可空函数类型而不是带默认 lambda，避免在默认参数里调用 suspend 函数。
-     */
-    private val transactionRunner: ((suspend () -> Unit) -> Unit)? = null,
 ) : TodoDataPort {
 
-    /** 事务是否真正启用（false 时调用方须在回报里标注）。 */
-    val transactionEnabled: Boolean get() = transactionRunner != null
+    /** 事务始终启用（走 RoomTransactionRunner），该字段供回报核对用。 */
+    val transactionEnabled: Boolean get() = true
 
     override fun observeDayList(date: String): Flow<List<TodoListRow>> =
         todoDao.observeDayList(date)
@@ -54,6 +53,16 @@ class DaoTodoDataPort(
 
     override suspend fun getDayTodos(date: String): List<TodoEntity> =
         todoDao.getDayTodos(date)
+
+    /**
+     * 课程行：本实现**返回空表**。
+     *
+     * 课程要按「当前课程表 + 当前周 + 星期」装载，需要 `SettingsStore.currentTimetableId/currentWeek`
+     * 与 `TimetableRepository` 的周课表查询——都在 eng-b-domain 的职责范围。
+     * 在它提供「按日期取课」之前，这里保持空表：页面会正常渲染待办与日程行，
+     * 只是没有课程块。**这是数据源缺口，不是渲染失败。**
+     */
+    override suspend fun getDayCourses(date: String): List<CourseRowEntity> = emptyList()
 
     override suspend fun getTodo(id: Long): TodoEntity? = todoDao.getTodo(id)
 
@@ -91,7 +100,7 @@ class DaoTodoDataPort(
         linkProjectId: Long,
     ): Long {
         var newId = 0L
-        val body: suspend () -> Unit = {
+        transactionRunner.inTransaction {
             val now = clock()
             newId = todoDao.upsertTodo(todo)
             val ownerId = if (newId > 0L) newId else todo.id
@@ -119,8 +128,6 @@ class DaoTodoDataPort(
                 )
             }
         }
-        val runner = transactionRunner
-        if (runner != null) runner(body) else body()
         return if (newId > 0L) newId else todo.id
     }
 
