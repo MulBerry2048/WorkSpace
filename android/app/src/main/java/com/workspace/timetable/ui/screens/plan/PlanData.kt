@@ -10,21 +10,20 @@ import java.time.LocalDate
  * 【假数据位置 · 显式标注】D5 接线说明
  * ============================================================================
  *
- * 本文件是计划簇（20/21/22/23）唯一的**数据入口**。真实现应由 `eng-b-domain` 的
- * `PlanRepository` / `TodoRepository` / `SettingsRepository` 提供，但本任务开工时
- * 契约 `临时/契约/data-api.md` 与上述仓库均**尚未就位**（`data/` 下只有三份 Entity，
- * `domain/` 目录不存在）。
+ * 本文件是计划簇（20/21/22/23）唯一的**数据入口**。
  *
- * 因此按任务书 D5 的许可：「契约未就位时用假数据跑通并在回报里显式标注假数据位置」，
- * 这里给出 [PlanDataPort] 接口 + [FakePlanData] 内存实现。
+ * ## 状态：已接真库（2026-12-14）
  *
- * **假数据只在本文件内，共一处**，四个页面只依赖 [PlanDataPort]。
- * 数据层就位后，替换 [PlanData] 的 delegate 即可，页面代码零改动：
+ * 真实现是 `ui/screens/plan/dao/DaoPlanDataPort.kt`（经 `domain` 层
+ * `PlanRepository` / `ProjectRepository` / `TodoRepository` 与 `data` 层 `SettingsStore`）。
+ * [PlanData] 现在是一个**运行期可绑定的委托对象**：页面在 composable 开头调
+ * [PlanData.bindFrom] 绑到真实现，此后 60+ 处 `PlanData.xxx` 全部落到真库。
  *
- * ```kotlin
- * // 接线时唯一要改的一行（本文件底部）
- * internal object PlanData : PlanDataPort by FakePlanData   // ← 换成 ... by RealPlanData(...)
- * ```
+ * **[FakePlanData] 保留但仅供 `@Preview` 与单测**（`PlanData.bind(FakePlanData)`），
+ * 生产装配路径不引用它；`IS_FAKE` 常量已删除（留着会让 grep 假数据时一直命中）。
+ *
+ * 未绑定期间 [PlanData.isLoading] 为 true → 页面出骨架屏而**不是**空态
+ * （05 §0 约定 4：加载中不显示空态）。**不回落任何示例数据。**
  *
  * **写入口径（与任务书「改设置一律 INSERT OR REPLACE + 紧跟 SELECT 核对，不许 UPDATE」对齐）**：
  * [PlanDataPort.putSetting] 的假实现同样走「整体替换 + 立刻回读核对」，回读不一致即抛
@@ -233,10 +232,13 @@ internal interface PlanDataPort {
 }
 
 /**
- * 内存假实现。**这是本任务唯一一处假数据**，接线时整体替换。
+ * 内存假实现，**仅供 `@Preview` 与单测**。生产路径不引用它（真实现见
+ * `ui/screens/plan/dao/DaoPlanDataPort.kt`，由 [PlanData.bindFrom] 绑定）。
  *
- * 数据量刻意给足，使 20/21/22/23 四页的每条分支都能被看到：
- * 计划 5 条（含已结束、含交付物、含每周/每月/每年各一）、工程 3 个（含手动进度、含逾期）。
+ * 数据量刻意给足，使 20/21/22/23 四页的每条分支都能在预览里被看到：
+ * 计划 6 条（含已结束、含交付物、含每周/每月/每年/不重复各一）、工程 3 个（含手动进度、含逾期）。
+ *
+ * ⚠️ **不要在页面里引用本对象**。清库后页面必须显示空态，绝不能"没有数据就显示示例"。
  */
 internal object FakePlanData : PlanDataPort {
 

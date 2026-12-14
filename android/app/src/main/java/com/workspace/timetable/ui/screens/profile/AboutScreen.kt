@@ -46,7 +46,6 @@ import com.workspace.timetable.core.AppInfo
 import com.workspace.timetable.ui.nav.LicenseRoute
 import com.workspace.timetable.ui.nav.PrivacyRoute
 import com.workspace.timetable.ui.tokens.Tokens
-import javax.inject.Inject
 
 /**
  * 关于（AboutRoute）——二级页。
@@ -683,7 +682,7 @@ interface AboutSource {
  *
  * 生产装配：`ui/nav/ScreenBindings.kt` 的 `aboutSource` 参数默认走它。
  */
-class AppInfoAboutSource @Inject constructor() : AboutSource {
+class AppInfoAboutSource : AboutSource {
     override suspend fun load(): AboutFacts = AboutFacts(
         versionFull = AppInfo.VERSION_FULL,
         buildTime = AppInfo.BUILD_TIME,

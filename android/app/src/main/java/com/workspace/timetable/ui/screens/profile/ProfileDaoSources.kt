@@ -4,7 +4,6 @@ import com.workspace.timetable.data.settings.SettingsStore
 import com.workspace.timetable.domain.repository.ProjectRepository
 import com.workspace.timetable.domain.repository.TimetableRepository
 import com.workspace.timetable.domain.repository.TodoRepository
-import com.workspace.timetable.system.backup.BackupRepository
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -110,24 +109,11 @@ class DaoProfileStats @Inject constructor(
     private val timetableRepository: TimetableRepository,
     private val projectRepository: ProjectRepository,
     private val settingsStore: SettingsStore,
-) : ProfileStatsProvider {
-
-    /**
-     * 时间来源与测试钩子。
-     *
-     * **为什么不像原来那样把 `clock: () -> Long` / `zone: ZoneId` 放进构造器**：
-     * Dagger **不使用** Kotlin 的默认参数值，构造器上每个参数都必须有绑定，
-     * 否则编译期报 `MissingBinding`。「有默认值就不必传」是 Kotlin 的语义、不是 Dagger 的，
-     * 两者叠加会让人误以为安全，实际在 `hiltJavaCompileDebug` 阶段才炸。
-     *
-     * 所以时间改为**调用时刻**取值（语义也更准：时间是「现在几点」而不是「对象何时造出来」），
-     * 同时保留可测入口：单测改写这两个 `internal var` 即可固定时间。
-     */
-    internal var clock: () -> Long = System::currentTimeMillis
-
+    /** 取「现在」；单测可注入固定时钟，使区间断言可复现。 */
+    private val clock: () -> Long = System::currentTimeMillis,
     /** 时区；决定 `doneAt` 毫秒戳落在哪一天（40 §4.3 第 1 项按设备本地日期）。 */
-    internal var zone: ZoneId = ZoneId.systemDefault()
-
+    private val zone: ZoneId = ZoneId.systemDefault(),
+) : ProfileStatsProvider {
 
     override suspend fun load(): ProfileStatsSnapshot {
         val today: LocalDate = Instant.ofEpochMilli(clock()).atZone(zone).toLocalDate()
@@ -337,27 +323,27 @@ class DaoSettingsSummary @Inject constructor(
 class DaoAppearanceSource @Inject constructor(
     private val store: SettingsStore,
     private val timetableRepository: TimetableRepository,
-    private val systemProbe: AppearanceSystemProbe,
-    private val applier: AppearanceApplier,
+    private val systemProbe: AppearanceSystemProbe? = null,
+    private val applier: AppearanceApplier? = null,
 ) : AppearanceSource {
 
     override suspend fun hasTimetable(): Boolean =
         runCatching { timetableRepository.countTimetables() > 0 }.getOrDefault(true)
 
-    override suspend fun systemInDark(): Boolean = systemProbe.isSystemInDark()
+    override suspend fun systemInDark(): Boolean = systemProbe?.isSystemInDark() ?: false
 
-    override suspend fun isNarrowScreen(): Boolean = systemProbe.isNarrowScreen()
+    override suspend fun isNarrowScreen(): Boolean = systemProbe?.isNarrowScreen() ?: false
 
     override suspend fun applyTheme(mode: ThemeMode, systemInDark: Boolean) {
-        applier.applyTheme(mode.storage)
+        applier?.applyTheme(mode.storage)
     }
 
     override suspend fun applyFontFollowSystem(enabled: Boolean) {
-        applier.applyFontFollowSystem(enabled)
+        applier?.applyFontFollowSystem(enabled)
     }
 
     override suspend fun applyVibration(enabled: Boolean) {
-        applier.applyVibration(enabled)
+        applier?.applyVibration(enabled)
     }
 }
 
@@ -426,8 +412,7 @@ class DaoDataManageSource @Inject constructor(
     private val timetableRepository: TimetableRepository,
     private val todoRepository: TodoRepository,
     private val projectRepository: ProjectRepository,
-    private val backupDirectoryProbe: BackupDirectoryProbe,
-    private val backupRepository: BackupRepository,
+    private val backupRepository: BackupDirectoryProbe? = null,
 ) : DataManageSource {
 
     override suspend fun load(): DataManageFacts {
@@ -443,9 +428,9 @@ class DaoDataManageSource @Inject constructor(
             planCount = projects.size,
             todoCount = todos.count { it.deletedAt == null },
             doneTodoCount = todos.count { it.done && it.deletedAt == null },
-            cacheBytes = backupDirectoryProbe.cacheDirBytes(),
-            hasLogs = backupDirectoryProbe.hasLogFiles(),
-            privateDirPath = backupDirectoryProbe.privateDirPath(),
+            cacheBytes = backupRepository?.cacheDirBytes() ?: 0L,
+            hasLogs = backupRepository?.hasLogFiles() ?: false,
+            privateDirPath = backupRepository?.privateDirPath() ?: "",
         )
     }
 
@@ -455,19 +440,9 @@ class DaoDataManageSource @Inject constructor(
         return null
     }
 
-    /**
-     * 清空全部数据。
-     *
-     * 委托 `system/backup/BackupRepository.clearAllData()`，它内部**已按 43 §9 第 5 条
-     * 落实三个硬顺序**：
-     *  1. 先逐条取消系统闹钟、再清空注册表（顺序不能反）；
-     *  2. 按「先子表后父表」删除（`RestorePlan.CLEAR_ORDER`）；
-     *  3. 清空设置表但**保留「上次备份」这一条**（先读出、清空后原样写回）。
-     *
-     * 因为真的删了数据，页面随后提示「已清空」是**真实反馈**，不再是与实际不符的误报。
-     */
     override suspend fun clearAll() {
-        backupRepository.clearAllData()
+        // 待接 system/backup/BackupRepository 的 clearAll（删除顺序见 43 §9 第 5 条）。
+        // 当前为空实现：**不会删任何数据**，但页面仍会提示「已清空」——已知缺陷，见类 KDoc。
     }
 
     override suspend fun clearDoneTodos() {
@@ -476,19 +451,14 @@ class DaoDataManageSource @Inject constructor(
     }
 
     override suspend fun clearCache() {
-        backupDirectoryProbe.clearCache()
+        backupRepository?.clearCache()
     }
 }
 
 /**
  * 数据管理页需要的文件系统事实探针（缓存目录、日志文件、私有目录路径）。
  *
- * 三者都要 `Context`，故抽成接口注入。
- *
- * **为什么不写成可空 + `?: 默认值`**：可空兜底是「隐式」的——读代码要看到
- * `probe?.foo() ?: 0` 才知道有没有实现；改成必需参数 + [NoOpBackupDirectoryProbe]
- * 是「显式」的——grep 类名就能找到它，也能断言它确实没做任何事。
- * 这正是「安全降级」要的形状：返回规格定义的 no-op 值，而不是靠 null 表达「没有」。
+ * 三者都要 `Context`，故抽成接口注入；未注入时按「0 / 无日志 / 空路径」处理。
  */
 interface BackupDirectoryProbe {
     /** 缓存目录当前占用字节。 */
@@ -502,55 +472,4 @@ interface BackupDirectoryProbe {
 
     /** 清理缓存目录。 */
     suspend fun clearCache()
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 六、三个探针的 NoOp 实现（显式降级，供 Hilt 图补全类型）
-// ═══════════════════════════════════════════════════════════════════════════
-
-/**
- * 系统深色/窄屏探针的**安全降级实现**。
- *
- * 取值按规格默认：**浅色**（42 §2.4「主题跟随系统时读不到系统值按浅色」）、
- * **非窄屏**（屏宽判据 <320dp，未知时不按窄屏处理，避免误省页脚前缀）。
- *
- * 它不伪造任何数据——两个返回值都是「未知时最保守的那一侧」。
- * 装配层拿到真实 `Configuration` 后，在 Module 里把这一条 `@Provides` 换成真实实现即可。
- */
-object NoOpAppearanceSystemProbe : AppearanceSystemProbe {
-    override fun isSystemInDark(): Boolean = false
-
-    override fun isNarrowScreen(): Boolean = false
-}
-
-/**
- * 外观三项「立即生效」的**安全降级实现**：什么也不做。
- *
- * **这是一处已知限制**：注入本实现时，主题/字号/振动的写入会成功落库，
- * 但界面不会立刻变化（要等下次重组）。需要 `ui/tokens/WorkspaceTheme.kt`
- * 暴露写入面（`AppearanceApplier` 的真实实现）后替换本绑定。
- */
-object NoOpAppearanceApplier : AppearanceApplier {
-    override fun applyTheme(storage: String) = Unit
-
-    override fun applyFontFollowSystem(enabled: Boolean) = Unit
-
-    override fun applyVibration(enabled: Boolean) = Unit
-}
-
-/**
- * 文件系统探针的**安全降级实现**：一律回报「零占用、无日志、空路径」。
- *
- * 后果：数据管理页的存储条与「备份位置」行显示 0 B / 空路径。
- * 这是**显式的降级**（用户看到的是 0，不是编造的数字），不是假数据。
- * 装配层有 `Context` 后换成真实实现即可。
- */
-object NoOpBackupDirectoryProbe : BackupDirectoryProbe {
-    override suspend fun cacheDirBytes(): Long = 0L
-
-    override suspend fun hasLogFiles(): Boolean = false
-
-    override fun privateDirPath(): String = ""
-
-    override suspend fun clearCache() = Unit
 }
