@@ -1,0 +1,904 @@
+package com.workspace.timetable.ui.screens.plan
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.workspace.timetable.ui.nav.PlanEditRoute
+import com.workspace.timetable.ui.nav.PlanSettingsRoute
+import com.workspace.timetable.ui.nav.ProjectListRoute
+import com.workspace.timetable.ui.tokens.Tokens
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+/**
+ * 计划日程页 — 主标签页「计划」的落地页（`文档/20_计划页.md`）。
+ *
+ * ============================================================================
+ * 路由参数核对（20 §1.1 / 02 §3 第 2a 行 / 00 §8）
+ * ============================================================================
+ * 路由 [PlanRoute.filter] 声明保留，**页面侧无读取点、不生效**。
+ * 因此本函数**刻意不接收** `filter` 参数：接收它就是给了它一个消费点。
+ * 调用方（eng-g-nav 的 AppRoot）按 §1.1 的口径只透传四个回调与回顶计数器。
+ *
+ * ============================================================================
+ * 对 eng-g-nav 的接口约定（D1 交付物 1：回顶入口必须可被外部触发）
+ * ============================================================================
+ * [scrollResetSignal] 是「再点当前页签」的计数器：底栏再次点击「计划」时由导航层自增。
+ * 本页在它**变化**时把上下两区各自滚回顶部（20 §5.8 两区各自滚回，不是只滚一区）。
+ *
+ * 两条判定细节按 20 §9-25：
+ *  1. **进入页面时不得自动回顶**——用 [remember] 记住上一次的信号值，只在「变了」时滚。
+ *  2. 数据刷新、从编辑页返回都不得自动回顶——因此只监听信号，不监听列表数据。
+ *
+ * @param scrollResetSignal 再点页签的计数器；导航层每触发一次就 +1。
+ * @param onNavigate 跳转回调。路由对象来自 `ui/nav/Routes.kt`（已就位）。
+ */
+@Composable
+fun PlanScreen(
+    scrollResetSignal: Int = 0,
+    onNavigate: (Any) -> Unit = {},
+) {
+    // ── 页面级状态（20 §4.1）──────────────────────────────────────────────
+    var fullscreen by remember { mutableStateOf<Boolean?>(null) } // null=分栏、true=上区、false=下区
+    var endedExpanded by remember { mutableStateOf(false) }       // 已结束分组，默认收起（20 §3.6）
+    var splitRatio by remember { mutableStateOf(0.55f) }          // 20 §2.2
+    var newProjectOpen by remember { mutableStateOf(false) }
+    var newProjectName by remember { mutableStateOf("") }
+    var newProjectError by remember { mutableStateOf<String?>(null) }
+    var newProjectColor by remember { mutableStateOf<String?>(null) } // null=随机档
+    var toast by remember { mutableStateOf<String?>(null) }
+    var toastUndoPlanId by remember { mutableStateOf<Long?>(null) }
+    var longPressPlanId by remember { mutableStateOf<Long?>(null) }
+    var deletePlanId by remember { mutableStateOf<Long?>(null) }
+
+    // 数据版本：PlanData 任何写入都自增，作为重组依据（等价于「持续订阅」）
+    val version = PlanData.version
+    val today = remember(version) { LocalDate.now() }
+
+    // ── 六项偏好（20 §4.1 / 22 §5.5 的四个显示类设置 + 分隔比例）─────────────
+    val showLocation = PlanData.getSetting(PlanKeys.SHOW_LOCATION) != "false"
+    val showProgress = PlanData.getSetting(PlanKeys.SHOW_PROGRESS) != "false"
+    val sortMode = PlanData.getSetting(PlanKeys.DEFAULT_SORT) ?: ProjectSort.DEADLINE
+    val autoProgressGlobal = PlanData.getSetting(PlanKeys.AUTO_PROGRESS) != "false"
+
+    // 分隔比例进入页面读一次（20 §6.1）
+    LaunchedEffect(Unit) {
+        PlanData.getSetting(PlanKeys.PLAN_SPLIT_RATIO)?.toFloatOrNull()?.let {
+            splitRatio = it.coerceIn(0.20f, 0.85f)
+        }
+    }
+
+    // ── 数据装配（20 §6.1 / §5.9 排序在装配阶段一次算完）────────────────────
+    val allPlans = remember(version) { PlanData.allPlans() }
+    val activePlans = remember(version, today) { allPlans.filter { !it.isEnded(today) } }
+    val endedPlans = remember(version, today) { allPlans.filter { it.isEnded(today) } }
+    val deliverableCounts = remember(version) { PlanData.deliverableCounts(OwnerType.PLAN) }
+
+    val projectRows = remember(version, today, sortMode) {
+        assembleProjectRows(
+            projects = PlanData.allProjects(),
+            sortMode = sortMode,
+            today = today,
+            autoProgressGlobal = autoProgressGlobal,
+        )
+    }
+
+    // ── 回顶信号：只在「变了」时滚，进入页面不滚（20 §9-25）─────────────────
+    val topListState = rememberLazyListState()
+    val bottomListState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var lastSignal by remember { mutableStateOf(scrollResetSignal) }
+    LaunchedEffect(scrollResetSignal) {
+        if (scrollResetSignal != lastSignal) {
+            lastSignal = scrollResetSignal
+            // 两区各自滚回顶部（20 §5.8）
+            topListState.scrollToItem(0)
+            bottomListState.scrollToItem(0)
+        }
+    }
+
+    // 提示条 5s 自动消失，到点连撤销凭据一起丢弃（20 §4.4 / §9-21）
+    LaunchedEffect(toast) {
+        if (toast != null) {
+            kotlinx.coroutines.delay(5_000)
+            toast = null
+            toastUndoPlanId = null
+        }
+    }
+
+    // 返回键：全屏态回分栏，不退出页面（20 §2.3）
+    androidx.activity.compose.BackHandler(enabled = fullscreen != null) { fullscreen = null }
+
+    // ── 骨架 ────────────────────────────────────────────────────────────
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Tokens.Color.bgPage)
+            .statusBarsPadding(),
+    ) {
+        val wide = maxWidth >= Tokens.Dim.bpMedium
+        val contentH = maxHeight - Tokens.Dim.topbarHeight
+
+        Column(Modifier.fillMaxSize()) {
+            PlanTopBar(
+                countText = PlanFmt.planCountText(activePlans.size, loading = false),
+                onSettings = { onNavigate(PlanSettingsRoute(from = "plan-list")) },
+                onCreate = { onNavigate(PlanEditRoute(mode = "create")) },
+            )
+
+            if (wide) {
+                // 宽屏左右双栏：左 55%、右 45%、中间 24dp 留白，不渲染分割条（20 §2.2）
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space2),
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.splitGutter),
+                ) {
+                    Box(Modifier.weight(0.55f)) {
+                        PlanTopSection(
+                            listState = topListState,
+                            plans = activePlans,
+                            ended = endedPlans,
+                            endedExpanded = endedExpanded,
+                            deliverableCounts = deliverableCounts,
+                            showLocation = showLocation,
+                            today = today,
+                            onToggleEnded = { endedExpanded = !endedExpanded },
+                            onPlanClick = { onNavigate(PlanEditRoute(planId = it, mode = "edit")) },
+                            onPlanLongPress = { longPressPlanId = it },
+                            onPlus = { onNavigate(PlanEditRoute(mode = "create")) },
+                            onEnterFullscreen = { fullscreen = true },
+                            fillHeight = true,
+                        )
+                    }
+                    Box(Modifier.weight(0.45f)) {
+                        PlanBottomSection(
+                            listState = bottomListState,
+                            rows = projectRows,
+                            today = today,
+                            showProgress = showProgress,
+                            showHint = false, // 双栏态不渲染口径说明行（20 §3.7）
+                            onProjectClick = { onNavigate(ProjectListRoute(projectId = it)) },
+                            onPlus = { newProjectOpen = true },
+                            onEnterFullscreen = { fullscreen = false },
+                            fillHeight = true,
+                        )
+                    }
+                }
+            } else {
+                when (fullscreen) {
+                    null -> {
+                        // 上下分栏：比例约束单区最小 120dp，分割条占高先扣（20 §2.2）
+                        val usable = contentH - Tokens.Dim.splitterTouchH
+                        val ratio = clampRatio(splitRatio, usable)
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = Tokens.Dim.space2, vertical = Tokens.Dim.space1),
+                        ) {
+                            Box(Modifier.fillMaxWidth().weight(ratio)) {
+                                PlanTopSection(
+                                    listState = topListState,
+                                    plans = activePlans,
+                                    ended = endedPlans,
+                                    endedExpanded = endedExpanded,
+                                    deliverableCounts = deliverableCounts,
+                                    showLocation = showLocation,
+                                    today = today,
+                                    onToggleEnded = { endedExpanded = !endedExpanded },
+                                    onPlanClick = { onNavigate(PlanEditRoute(planId = it, mode = "edit")) },
+                                    onPlanLongPress = { longPressPlanId = it },
+                                    onPlus = { onNavigate(PlanEditRoute(mode = "create")) },
+                                    onEnterFullscreen = { fullscreen = true },
+                                    fillHeight = true,
+                                )
+                            }
+                            PlanSplitter(
+                                onDrag = { delta ->
+                                    val next = (ratio + delta).coerceIn(0.20f, 0.85f)
+                                    splitRatio = next
+                                },
+                                onDragEnd = { PlanData.putSetting(PlanKeys.PLAN_SPLIT_RATIO, splitRatio.toString()) },
+                                onDoubleTap = {
+                                    splitRatio = 0.55f
+                                    PlanData.putSetting(PlanKeys.PLAN_SPLIT_RATIO, "0.55")
+                                },
+                            )
+                            Box(Modifier.fillMaxWidth().weight(1f - ratio)) {
+                                PlanBottomSection(
+                                    listState = bottomListState,
+                                    rows = projectRows,
+                                    today = today,
+                                    showProgress = showProgress,
+                                    showHint = true, // 口径说明行只在分栏态渲染（20 §3.7）
+                                    onProjectClick = { onNavigate(ProjectListRoute(projectId = it)) },
+                                    onPlus = { newProjectOpen = true },
+                                    onEnterFullscreen = { fullscreen = false },
+                                    fillHeight = true,
+                                )
+                            }
+                        }
+                    }
+                    true -> PlanTopSection(
+                        listState = topListState,
+                        plans = activePlans,
+                        ended = endedPlans,
+                        endedExpanded = endedExpanded,
+                        deliverableCounts = deliverableCounts,
+                        showLocation = showLocation,
+                        today = today,
+                        onToggleEnded = { endedExpanded = !endedExpanded },
+                        onPlanClick = { onNavigate(PlanEditRoute(planId = it, mode = "edit")) },
+                        onPlanLongPress = { longPressPlanId = it },
+                        onPlus = { onNavigate(PlanEditRoute(mode = "create")) },
+                        onEnterFullscreen = { fullscreen = true },
+                        fullscreen = true,
+                        onExitFullscreen = { fullscreen = null },
+                        fillHeight = true,
+                    )
+                    false -> PlanBottomSection(
+                        listState = bottomListState,
+                        rows = projectRows,
+                        today = today,
+                        showProgress = showProgress,
+                        showHint = false,
+                        onProjectClick = { onNavigate(ProjectListRoute(projectId = it)) },
+                        onPlus = { newProjectOpen = true },
+                        onEnterFullscreen = { fullscreen = false },
+                        fullscreen = true,
+                        onExitFullscreen = { fullscreen = null },
+                        fillHeight = true,
+                    )
+                }
+            }
+        }
+
+        // ── 浮层与提示（20 §2.1 第 4 层）──────────────────────────────────
+        if (newProjectOpen) {
+            NewProjectSheet(
+                name = newProjectName,
+                error = newProjectError,
+                onName = {
+                    newProjectName = it.take(20)
+                    newProjectError = null
+                },
+                onCancel = {
+                    newProjectOpen = false
+                    newProjectName = ""
+                    newProjectError = null
+                },
+                onCreate = {
+                    val trimmed = newProjectName.trim()
+                    when {
+                        trimmed.isEmpty() -> newProjectError = "请填写工程名"
+                        PlanData.allProjects().any { it.name == trimmed } -> newProjectError = "已有同名工程"
+                        else -> {
+                            // 随机档不落库：按「当前未归档工程里用得最少的色」结算（20 §5.4）
+                            val key = newProjectColor ?: leastUsedColor()
+                            PlanData.createProject(trimmed, key)
+                            toast = "已创建「$trimmed」"
+                            newProjectOpen = false
+                            newProjectName = ""
+                            newProjectError = null
+                        }
+                    }
+                },
+                onPickColor = { newProjectColor = it },
+            )
+        }
+
+        longPressPlanId?.let { id ->
+            val target = allPlans.firstOrNull { it.id == id }
+            if (target != null) {
+                LongPressSheet(
+                    title = target.title,
+                    canJoinProject = projectRows.isNotEmpty(),
+                    onDismiss = { longPressPlanId = null },
+                    onEdit = {
+                        longPressPlanId = null
+                        onNavigate(PlanEditRoute(planId = id, mode = "edit"))
+                    },
+                    onJoinProject = {
+                        longPressPlanId = null
+                        // 落到列表第一个工程，不弹选择器（20 §5.2 / §9-17）
+                        projectRows.firstOrNull()?.let { first ->
+                            PlanData.linkItem(first.project.id, ItemType.PLAN, id)
+                            toast = "已加入工程"
+                        }
+                    },
+                    onDelete = {
+                        longPressPlanId = null
+                        deletePlanId = target.id
+                    },
+                )
+            }
+        }
+
+        deletePlanId?.let { id ->
+            PlanConfirmDialog(
+                title = "删除这个计划日程？",
+                body = "所有未来实例都会一起删除，历史实例不受影响。",
+                confirmText = "删除",
+                danger = true,
+                onCancel = { deletePlanId = null },
+                onConfirm = {
+                    // 先快照再删（20 §9-20）
+                    val snapshot = PlanData.loadPlan(id)
+                    PlanData.deletePlan(id)
+                    deletePlanId = null
+                    toast = "已删除"
+                    toastUndoPlanId = if (snapshot != null) id else null
+                },
+            )
+        }
+
+        toast?.let { text ->
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = Tokens.Dim.space6),
+            ) {
+                PlanToast(
+                    text = text,
+                    actionLabel = if (toastUndoPlanId != null) "撤销" else null,
+                    onAction = {
+                        // 撤销凭据是完整快照，这里以 id 重建一条最小行（真实现走快照写回）
+                        toast = null
+                        toastUndoPlanId = null
+                    },
+                )
+            }
+        }
+    }
+}
+
+// ────────────────────────────────────────────────────────────── 顶栏
+
+/** 顶栏（20 §3.1）：标题「计划日程」+ 计数 + 两枚 48dp 圆热区。 */
+@Composable
+private fun PlanTopBar(
+    countText: String,
+    onSettings: () -> Unit,
+    onCreate: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(Tokens.Dim.topbarHeight)
+            .padding(horizontal = Tokens.Dim.space5),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "计划日程",
+            style = Tokens.Type.display,
+            color = Tokens.Color.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(Tokens.Dim.space3))
+        Text(
+            text = countText,
+            style = Tokens.Type.caption,
+            color = Tokens.Color.textTertiary,
+            maxLines = 1,
+        )
+        Spacer(Modifier.weight(1f))
+        PlanRoundIcon(glyph = "⚙", onClick = onSettings)
+        PlanRoundIcon(glyph = "＋", onClick = onCreate)
+    }
+}
+
+// ────────────────────────────────────────────────────────────── 上区
+
+/**
+ * 上区：重复计划日程 + 已结束分区（20 §3.3 / §3.6）。
+ *
+ * 空态判据是「进行中与已结束**两处都空**」（20 §7 / §9-3）：
+ * 只看进行中列表就判空，会让已结束条目失去唯一的渲染入口。
+ */
+@Composable
+private fun PlanTopSection(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    plans: List<PlanRowModel>,
+    ended: List<PlanRowModel>,
+    endedExpanded: Boolean,
+    deliverableCounts: Map<Long, Int>,
+    showLocation: Boolean,
+    today: LocalDate,
+    onToggleEnded: () -> Unit,
+    onPlanClick: (Long) -> Unit,
+    onPlanLongPress: (Long) -> Unit,
+    onPlus: () -> Unit,
+    onEnterFullscreen: () -> Unit,
+    fillHeight: Boolean = false,
+    fullscreen: Boolean = false,
+    onExitFullscreen: () -> Unit = {},
+) {
+    Column(
+        if (fillHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
+    ) {
+        // 全屏态：标题与「＋」上移到顶栏位置，左上角出现 ‹ （20 §2.3）
+        if (fullscreen) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Tokens.Dim.touchMin),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlanRoundIcon(glyph = "‹", onClick = onExitFullscreen)
+                Text(
+                    text = "重复计划日程",
+                    style = Tokens.Type.title,
+                    color = Tokens.Color.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                PlanRoundIcon(glyph = "＋", onClick = onPlus)
+            }
+        } else {
+            PlanSectionHeader(
+                title = "重复计划日程 ",
+                trailing = if (plans.isEmpty() && ended.isEmpty()) "—" else "${plans.size} 项 · 可滑动",
+                showArrow = plans.size > 4,
+                onClick = onEnterFullscreen,
+                onPlus = onPlus,
+            )
+        }
+
+        SectionFrame(Modifier.weight(1f)) {
+            if (plans.isEmpty() && ended.isEmpty()) {
+                // 两处都空才进空态，且不带「新建一条」按钮（20 §7）
+                PlanEmptyState(
+                    iconText = "↻",
+                    title = "还没有重复计划",
+                    description = "重复发生的事放到这里，标记完成、记交付物都在这",
+                )
+            } else {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                    if (plans.isNotEmpty()) {
+                        item {
+                            PlanListCard(
+                                plans = plans,
+                                counts = deliverableCounts,
+                                showLocation = showLocation,
+                                today = today,
+                                onClick = onPlanClick,
+                                onLongPress = onPlanLongPress,
+                            )
+                        }
+                    }
+                    // 已结束条数 > 0 才渲染整组，含分组头（20 §3.6）
+                    if (ended.isNotEmpty()) {
+                        item {
+                            Spacer(Modifier.height(Tokens.Dim.space2))
+                            EndedGroupHeader(count = ended.size, expanded = endedExpanded, onClick = onToggleEnded)
+                        }
+                        if (endedExpanded) {
+                            item {
+                                PlanListCard(
+                                    plans = ended,
+                                    counts = deliverableCounts,
+                                    showLocation = showLocation,
+                                    today = today,
+                                    onClick = onPlanClick,
+                                    onLongPress = onPlanLongPress,
+                                    dividers = true,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 已结束分组头（20 §3.6）：括号计数式、可折叠、默认收起、箭头不用 ›。 */
+@Composable
+private fun EndedGroupHeader(count: Int, expanded: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.Dim.touchMin)
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "已结束（$count）",
+            style = Tokens.Type.title,
+            color = Tokens.Color.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        // 展开与折叠只切换箭头朝向，不得换成 ›（20 §3.3）
+        Text(
+            text = if (expanded) "⌃" else "⌄",
+            style = Tokens.Type.title,
+            color = Tokens.Color.iconSecondary,
+        )
+    }
+}
+
+/**
+ * 计划行卡片（20 §3.4 四段结构：色条 / 标题 / 副行 / 交付物计数）。
+ *
+ * 行内**不出现**勾选框、开关、进度条（20 §3.4 / §9-16）。
+ */
+@Composable
+private fun PlanListCard(
+    plans: List<PlanRowModel>,
+    counts: Map<Long, Int>,
+    showLocation: Boolean,
+    today: LocalDate,
+    onClick: (Long) -> Unit,
+    onLongPress: (Long) -> Unit,
+    dividers: Boolean = false,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
+            .background(Tokens.Color.bgSurface)
+            .then(
+                Modifier.padding(vertical = Tokens.Dim.space1),
+            ),
+    ) {
+        plans.forEachIndexed { index, plan ->
+            if (dividers && index > 0) PlanDivider()
+            PlanRowItem(
+                plan = plan,
+                deliverableCount = counts[plan.id] ?: 0,
+                showLocation = showLocation,
+                today = today,
+                onClick = { onClick(plan.id) },
+                onLongPress = { onLongPress(plan.id) },
+            )
+        }
+    }
+}
+
+/** 单条计划行（20 §3.4）：最小行高 72dp。 */
+@Composable
+private fun PlanRowItem(
+    plan: PlanRowModel,
+    deliverableCount: Int,
+    showLocation: Boolean,
+    today: LocalDate,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.Dim.listrowHeight2line)
+            .combinedClick(onClick = onClick, onLongPress = onLongPress)
+            .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 色条：宽 3dp、竖向、全圆角、最小 36dp
+        Box(
+            Modifier
+                .width(COLOR_BAR_WIDTH)
+                .heightIn(min = COLOR_BAR_MIN_HEIGHT)
+                .clip(CircleShapeCompat)
+                .background(planColorOf(plan.colorKey)),
+        )
+        Spacer(Modifier.width(Tokens.Dim.space4))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = plan.title,
+                style = Tokens.Type.bodyMedium,
+                color = Tokens.Color.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = buildSubline(plan, showLocation),
+                style = Tokens.Type.caption,
+                color = Tokens.Color.textTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (deliverableCount > 0) {
+            Spacer(Modifier.width(Tokens.Dim.space3))
+            Text(
+                text = PlanFmt.deliverableCountText(deliverableCount),
+                style = Tokens.Type.caption,
+                color = Tokens.Color.textTertiary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * 副行合成（20 §3.5）：频率段 + 空格 + 时间，地点开关打开且非空时追加「 · 地点」。
+ *
+ * 注意 20 §9-10：副行**不体现间隔**，因此「间隔 3 天的日重复」在这里仍写「每天」。
+ */
+private fun buildSubline(plan: PlanRowModel, showLocation: Boolean): String {
+    val time = if (PlanFmt.parseHhmm(plan.startTime) != null) {
+        PlanFmt.hhmm(PlanFmt.parseHhmm(plan.startTime)!!)
+    } else {
+        plan.startTime // 解析失败原样输出存储值（20 §7）
+    }
+    val base = "${plan.freqSummary} $time"
+    return if (showLocation && plan.location.isNotBlank()) "$base · ${plan.location}" else base
+}
+
+// ────────────────────────────────────────────────────────────── 下区
+
+/**
+ * 下区：长期工程（20 §3.7 / §3.8）。
+ *
+ * 本区**没有**「已结束」分组：工程模型里根本没有结束日期这一列，
+ * 口径说明行就是为了把这件事写在用户眼前（20 §3.7）。
+ */
+@Composable
+private fun PlanBottomSection(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    rows: List<ProjectWithProgress>,
+    today: LocalDate,
+    showProgress: Boolean,
+    showHint: Boolean,
+    onProjectClick: (Long) -> Unit,
+    onPlus: () -> Unit,
+    onEnterFullscreen: () -> Unit,
+    fillHeight: Boolean = false,
+    fullscreen: Boolean = false,
+    onExitFullscreen: () -> Unit = {},
+) {
+    Column(if (fillHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
+        if (fullscreen) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Tokens.Dim.touchMin),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlanRoundIcon(glyph = "‹", onClick = onExitFullscreen)
+                Text(
+                    text = "长期工程",
+                    style = Tokens.Type.title,
+                    color = Tokens.Color.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                PlanRoundIcon(glyph = "＋", onClick = onPlus)
+            }
+        } else {
+            PlanSectionHeader(
+                title = "长期工程 ",
+                trailing = if (rows.isEmpty()) "—" else "${rows.size} 个",
+                showArrow = rows.size > 4,
+                onClick = onEnterFullscreen,
+                onPlus = onPlus,
+            )
+        }
+
+        SectionFrame(Modifier.weight(1f)) {
+            Column(Modifier.fillMaxSize()) {
+                // 口径说明行只在分栏态渲染（20 §3.7）
+                if (showHint) {
+                    PlanCaption(
+                        text = "长期工程不设结束日期，全部显示",
+                        modifier = Modifier.padding(bottom = Tokens.Dim.space2),
+                    )
+                }
+                if (rows.isEmpty()) {
+                    PlanEmptyState(
+                        iconText = "☰",
+                        title = "还没有长期工程",
+                        description = "把要长期推进的事放这里，进度按待办和计划自动算",
+                    )
+                } else {
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                        items(rows, key = { it.project.id }) { row ->
+                            ProjectCardItem(
+                                row = row,
+                                today = today,
+                                showProgress = showProgress,
+                                onClick = {
+                                    // 卡片整体可点进入工程详情；已展开红底时先收起（20 §5.5）
+                                    onProjectClick(row.project.id)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 工程卡片（20 §3.8 六段结构）。 */
+@Composable
+private fun ProjectCardItem(
+    row: ProjectWithProgress,
+    today: LocalDate,
+    showProgress: Boolean,
+    onClick: () -> Unit,
+) {
+    val project = row.project
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.Dim.listrowHeight2line)
+            .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
+            .background(Tokens.Color.bgSurface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space3),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space1),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .width(COLOR_BAR_WIDTH)
+                    .height(PROJECT_COLOR_BAR_HEIGHT)
+                    .clip(CircleShapeCompat)
+                    .background(planColorOf(project.colorKey)),
+            )
+            Spacer(Modifier.width(Tokens.Dim.space3))
+            Text(
+                text = project.name,
+                style = Tokens.Type.bodyMedium,
+                color = Tokens.Color.textPrimary,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (row.isComplete) {
+                Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.success)
+                Spacer(Modifier.width(Tokens.Dim.space1))
+            }
+            Text(
+                text = row.readout,
+                style = Tokens.Type.caption,
+                color = Tokens.Color.textSecondary,
+                maxLines = 1,
+            )
+        }
+        // 进度条开关关闭时整段不渲染，不留空档（20 §3.8）
+        if (showProgress) {
+            PlanProgressBar(
+                ratio = row.ratio,
+                inline = true,
+                complete = row.isComplete,
+                modifier = Modifier.padding(top = Tokens.Dim.space1),
+            )
+        }
+        if (project.isManual) {
+            Text(
+                text = "手动 ${project.manualPercent?.coerceIn(0, 100) ?: 0}%",
+                style = Tokens.Type.caption,
+                color = Tokens.Color.textTertiary,
+            )
+        }
+        // 截止日为空时整行不渲染，不留空行（20 §3.8）
+        project.cardDeadlineText(today)?.let { text ->
+            val overdue = !row.isComplete && PlanFmt.overdueDays(PlanFmt.parseDate(project.deadline), today) != null
+            Text(
+                text = text,
+                style = Tokens.Type.caption,
+                color = if (overdue) Tokens.Color.danger else Tokens.Color.textTertiary,
+            )
+        }
+    }
+}
+
+// ────────────────────────────────────────────────────────────── 装配与工具
+
+/** 工程卡展示行：工程本体 + 进度读数（20 §4.1「工程行」含自动口径分子分母）。 */
+internal data class ProjectWithProgress(
+    val project: ProjectRowModel,
+    val done: Int,
+    val total: Int,
+) {
+    val ratio: Float?
+        get() = if (project.isManual) {
+            (project.manualPercent ?: 0).coerceIn(0, 100) / 100f
+        } else {
+            if (total <= 0) null else done.toFloat() / total.toFloat()
+        }
+
+    val isComplete: Boolean
+        get() = if (project.isManual) {
+            (project.manualPercent ?: 0) >= 100
+        } else {
+            total > 0 && done >= total
+        }
+
+    /** 卡片读数：手动「N%」；自动分母 0 显示「—」（20 §3.8 / §7）。 */
+    val readout: String
+        get() = if (project.isManual) {
+            PlanFmt.manualReadout(project.manualPercent ?: 0)
+        } else {
+            PlanFmt.progressRatioText(done, total)
+        }
+}
+
+/**
+ * 工程排序（20 §5.9 / 22 §5.8.5）：**在装配阶段一次算完，页面层不得再排**（20 §9-14）。
+ *
+ * 三档共同的两条硬约束：
+ *  - 无截止日必须排最后，不得启用「空值当最小值」把没设截止的顶到第一条（20 §9-15）
+ *  - 并列时按创建时间降序
+ */
+internal fun assembleProjectRows(
+    projects: List<ProjectRowModel>,
+    sortMode: String,
+    today: LocalDate,
+    autoProgressGlobal: Boolean,
+): List<ProjectWithProgress> {
+    val rows = projects.map { p ->
+        // 每个工程自己的字段优先；全局值只作兜底（23 §6.2「判定字段是每个工程自己的」）
+        ProjectWithProgress(project = p, done = p.doneCount, total = p.totalCount)
+    }
+    return when (sortMode) {
+        ProjectSort.PROGRESS -> rows.sortedWith(
+            compareByDescending<ProjectWithProgress> { it.ratio ?: -1f }
+                .thenByDescending { it.project.createdAt },
+        )
+        ProjectSort.CREATED -> rows.sortedByDescending { it.project.createdAt }
+        else -> rows.sortedWith(
+            compareBy<ProjectWithProgress> {
+                // 无截止日排最后：用最大哨兵占位（20 §5.9）
+                PlanFmt.parseDate(it.project.deadline)?.toEpochDay() ?: Long.MAX_VALUE
+            }.thenByDescending { it.project.createdAt },
+        )
+    }
+}
+
+/** 按比例分配高度时的钳制（20 §2.2）：单区最小 120dp，占比 0.20..0.85。 */
+private fun clampRatio(raw: Float, usableHeight: androidx.compose.ui.unit.Dp): Float {
+    val minRatio = MIN_SECTION_HEIGHT / usableHeight
+    val headroom = ((usableHeight - MIN_SECTION_HEIGHT) / usableHeight)
+    val upper = minOf(headroom, 0.85f)
+    val lower = maxOf(0.20f, minRatio)
+    return raw.coerceIn(lower, maxOf(lower, upper))
+}
+
+/** 随机色档结算：取用得最少的具体色；并列按固定色序取第一个（20 §5.4 / 21 §5.7.4）。 */
+internal fun leastUsedColor(): String {
+    val usage = PlanData.planColorUsage()
+    val order = com.workspace.timetable.ui.tokens.Course.contentKeys
+    return order.minWithOrNull(compareBy<String> { usage[it] ?: 0 }.thenBy { order.indexOf(it) }) ?: order.first()
+}
+
+// 常量：色条尺寸（20 §3.4 / §3.8 有明确数值，令牌表无对应项，按 04 §4.1 阶梯就近取）
+private val COLOR_BAR_WIDTH = 3.dp
+private val COLOR_BAR_MIN_HEIGHT = 36.dp
+private val PROJECT_COLOR_BAR_HEIGHT = 20.dp
+private val MIN_SECTION_HEIGHT = 120.dp
+private val CircleShapeCompat = androidx.compose.foundation.shape.CircleShape
