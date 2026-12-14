@@ -217,8 +217,8 @@ class FakeTimetableEditRepo : TimetableEditData {
         val fixed = SettingsBounds.fixedDuration(store.settings["timetable.$timetableId.fixedDuration"])
         // 时长由第 1 节反推并夹到 30…90（15 §5 进入本页（编辑））
         val derivedDuration = periods.firstOrNull()?.let { first ->
-            val start = PeriodMath.parseMinutes(first.start)
-            val end = PeriodMath.parseMinutes(first.end)
+            val start = PeriodMath.parseMinutes(first.startTime)
+            val end = PeriodMath.parseMinutes(first.endTime)
             if (start != null && end != null && end > start) (end - start) else null
         } ?: row.periodDurationMin
         return TimetableEditState(

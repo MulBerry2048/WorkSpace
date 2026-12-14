@@ -25,12 +25,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.workspace.timetable.ui.screens.course.logic.CourseSecDefaults
 import com.workspace.timetable.ui.screens.course.logic.EditMode
 import com.workspace.timetable.ui.screens.course.logic.Scope
@@ -100,6 +102,8 @@ fun CourseEditScreen(
     var state by remember { mutableStateOf(CourseEditState(loading = true)) }
     var periodDraftStart by remember { mutableStateOf(1) }
     var periodDraftSpan by remember { mutableStateOf(1) }
+    // 数据层方法是 suspend（冲突检测与落库需要挂起），UI 回调必须走协程作用域。
+    val scope = rememberCoroutineScope()
 
     // 加载：新建取系统今天 / 第 1 节共 1 节 / 空周次 / 上次色；编辑回填本组所有天；复制照抄源课但清空星期与节次
     LaunchedEffect(courseId, sourceCourseId, timetableId, mode) {
@@ -125,21 +129,23 @@ fun CourseEditScreen(
         if (!state.canSave) return
 
         state = state.copy(saving = true)
-        val result = data.save(state = state, force = force)
-        when (result) {
-            is CourseSaveResult.Success -> {
-                state = state.copy(saving = false)
-                onSaved(result.firstCourseId, result.thisWeekSaved)
-            }
-            is CourseSaveResult.Conflict -> {
-                // 冲突在保存时拦截，此时**不写库**（13 §5.9 第 5 步）。
-                state = state.copy(
-                    saving = false,
-                    sheet = CourseEditSheet.Conflict(result.otherName),
-                )
-            }
-            is CourseSaveResult.Failure -> {
-                state = state.copy(saving = false, saveError = result.reason)
+        scope.launch {
+            val result = data.save(state = state, force = force)
+            when (result) {
+                is CourseSaveResult.Success -> {
+                    state = state.copy(saving = false)
+                    onSaved(result.firstCourseId, result.thisWeekSaved)
+                }
+                is CourseSaveResult.Conflict -> {
+                    // 冲突在保存时拦截，此时**不写库**（13 §5.9 第 5 步）。
+                    state = state.copy(
+                        saving = false,
+                        sheet = CourseEditSheet.Conflict(result.otherName),
+                    )
+                }
+                is CourseSaveResult.Failure -> {
+                    state = state.copy(saving = false, saveError = result.reason)
+                }
             }
         }
     }
@@ -360,9 +366,11 @@ fun CourseEditScreen(
                 rightText = "删除",
                 onRight = {
                     // 本页删除恒为全部周次，即使从「仅本周」进入（13 §9 第 23 条）。
-                    val ok = data.deleteAllWeeks(state)
-                    state = state.copy(sheet = CourseEditSheet.None)
-                    if (ok) onSaved(0L, false) else state = state.copy(saveError = "删除失败，请重试")
+                    scope.launch {
+                        val ok = data.deleteAllWeeks(state)
+                        state = state.copy(sheet = CourseEditSheet.None)
+                        if (ok) onSaved(0L, false) else state = state.copy(saveError = "删除失败，请重试")
+                    }
                 },
                 onDismiss = { state = state.copy(sheet = CourseEditSheet.None) },
                 danger = true,
@@ -569,7 +577,9 @@ private fun CourseWhenCard(
             modifier = Modifier.padding(top = Tokens.Dim.space1),
         )
 
-        if (whenState.periodErrorText != null) SecFieldError(whenState.periodErrorText)
+        // periodErrorText 是自定义 getter，必须先取到本地再判空（无法 smart cast）
+        val periodError = whenState.periodErrorText
+        if (periodError != null) SecFieldError(periodError)
     }
 }
 

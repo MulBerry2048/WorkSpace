@@ -24,11 +24,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.workspace.timetable.ui.screens.course.state.TimetableListState
 import com.workspace.timetable.ui.screens.course.state.TimetableRowUi
 import com.workspace.timetable.ui.screens.course.uikit.SecBottomSheet
@@ -64,6 +67,8 @@ fun TimetableListScreen(
     data: TimetableListData = rememberTimetableListData(),
 ) {
     var state by remember { mutableStateOf(TimetableListState(loading = true)) }
+    // 数据层方法是 suspend，UI 回调必须走协程作用域。
+    val scope = rememberCoroutineScope()
 
     // 回到本页必须重读（15 §9 第 11 条）；id 变化也重读
     LaunchedEffect(timetableId) {
@@ -110,10 +115,12 @@ fun TimetableListScreen(
                         desc = "重建一张默认时间表即可继续使用\n默认 8 节，08:00 开始，每节 45 分钟",
                         actionText = "重建默认时间表",
                         onAction = {
-                            val ok = data.rebuildDefault()
-                            state = data.load(timetableId).copy(
-                                toast = if (ok) "已重建默认时间表" else "重建失败，请重试",
-                            )
+                            scope.launch {
+                                val ok = data.rebuildDefault()
+                                state = data.load(timetableId).copy(
+                                    toast = if (ok) "已重建默认时间表" else "重建失败，请重试",
+                                )
+                            }
                         },
                     )
                 }
@@ -202,8 +209,10 @@ fun TimetableListScreen(
             }
             MenuRow("复制") {
                 state = state.copy(menuForId = null)
-                val ok = data.copyTimetable(id)
-                state = data.load(timetableId).copy(toast = if (ok) "已复制" else "复制失败，请重试")
+                scope.launch {
+                    val ok = data.copyTimetable(id)
+                    state = data.load(timetableId).copy(toast = if (ok) "已复制" else "复制失败，请重试")
+                }
             }
             // 时间表数为 1 时置灰；即便被强行触发也只提示，不打开确认（15 §5）
             MenuRow(
@@ -265,13 +274,15 @@ fun TimetableListScreen(
                     trimmed.isEmpty() -> state = state.copy(renameError = "请填写名称")
                     trimmed.length > 24 -> state = state.copy(renameError = "名称最长 24 个字")
                     else -> {
-                        val ok = data.rename(state.renameTargetId, trimmed)
-                        state = data.load(timetableId).copy(
-                            renameDraft = null,
-                            renameError = null,
-                            renameTargetId = 0L,
-                            toast = if (ok) "已重命名" else "重命名失败，请重试",
-                        )
+                        scope.launch {
+                            val ok = data.rename(state.renameTargetId, trimmed)
+                            state = data.load(timetableId).copy(
+                                renameDraft = null,
+                                renameError = null,
+                                renameTargetId = 0L,
+                                toast = if (ok) "已重命名" else "重命名失败，请重试",
+                            )
+                        }
                     }
                 }
             },
@@ -289,8 +300,9 @@ fun TimetableListScreen(
             rightText = "删除",
             onRight = {
                 val refCount = state.rows.firstOrNull { it.id == id }?.refCount ?: 0
-                state = data.delete(id, refCount).let { result ->
-                    data.load(timetableId).copy(
+                scope.launch {
+                    val result = data.delete(id, refCount)
+                    state = data.load(timetableId).copy(
                         deleteTargetId = null,
                         pendingUndoId = result.undoableId,
                         undoToastVisible = result.undoableId != null,
@@ -309,13 +321,17 @@ fun TimetableListScreen(
         UndoToast(
             onUndo = {
                 val id = state.pendingUndoId
-                if (id != null) data.cancelUndo()
-                state = data.load(timetableId).copy(pendingUndoId = null, undoToastVisible = false)
+                scope.launch {
+                    if (id != null) data.cancelUndo()
+                    state = data.load(timetableId).copy(pendingUndoId = null, undoToastVisible = false)
+                }
             },
             onTimeout = {
                 // 5 秒到期才真正删库（窗口内不写库，15 §9 第 7 条）
-                data.commitUndo()
-                state = data.load(timetableId).copy(pendingUndoId = null, undoToastVisible = false)
+                scope.launch {
+                    data.commitUndo()
+                    state = data.load(timetableId).copy(pendingUndoId = null, undoToastVisible = false)
+                }
             },
         )
     }
@@ -441,6 +457,8 @@ private fun UndoToast(onUndo: () -> Unit, onTimeout: () -> Unit) {
 /** 点击 + 长按组合手势。 */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun Modifier.combinedClickableCompat(onClick: () -> Unit, onLongClick: () -> Unit): Modifier =
-    this.then(Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick))
+    this.then(
+        androidx.compose.foundation.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+    )
 
 private val USING_MARK_SIZE = 20.dp

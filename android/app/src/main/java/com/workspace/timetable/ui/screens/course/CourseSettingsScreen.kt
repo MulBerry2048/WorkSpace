@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +33,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.workspace.timetable.ui.screens.course.logic.CourseSecDefaults
 import com.workspace.timetable.ui.screens.course.logic.SettingsBounds
 import com.workspace.timetable.ui.screens.course.model.BG_COLORS
@@ -91,6 +93,8 @@ fun CourseSettingsScreen(
     var state by remember { mutableStateOf(CourseSettingsState(loading = true)) }
     val scrollState = rememberScrollState()
     var appearanceOffset by remember { mutableStateOf(0) }
+    // 所有写库方法都是 suspend（写后读回核对需要挂起），UI 回调必须走协程作用域。
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(scheduleId) {
         state = data.load(scheduleId)
@@ -173,7 +177,7 @@ fun CourseSettingsScreen(
                         onPick = { monday ->
                             val v = if (monday) 1 else 7
                             state = state.copy(data = state.data.copy(weekStartDay = v))
-                            data.writeWeekStartDay(v)
+                            scope.launch { data.writeWeekStartDay(v) }
                         },
                     )
                     SecDivider(inset = Tokens.Dim.space0)
@@ -184,7 +188,7 @@ fun CourseSettingsScreen(
                         onClick = {
                             val next = if (state.data.currentWeek >= state.data.semesterWeeks) 1 else state.data.currentWeek + 1
                             state = state.copy(data = state.data.copy(currentWeek = next))
-                            data.writeCurrentWeek(next)
+                            scope.launch { data.writeCurrentWeek(next) }
                         },
                     )
                     SecDivider(inset = Tokens.Dim.space0)
@@ -197,13 +201,15 @@ fun CourseSettingsScreen(
                             // 改大直接落库；改小先查是否有课程结束节超出，有则弹确认（14 §5.1）
                             if (next > state.data.periodCount) {
                                 state = state.copy(data = state.data.copy(periodCount = next))
-                                data.writePeriodCount(next)
+                                scope.launch { data.writePeriodCount(next) }
                             } else {
-                                data.writePeriodCountIfNoImpact(
-                                    newCount = next,
-                                    onApplied = { appliedState -> state = appliedState },
-                                    onNeedConfirm = { impact -> state = state.copy(pendingReduce = impact) },
-                                )
+                                scope.launch {
+                                    data.writePeriodCountIfNoImpact(
+                                        newCount = next,
+                                        onApplied = { appliedState -> state = appliedState },
+                                        onNeedConfirm = { impact -> state = state.copy(pendingReduce = impact) },
+                                    )
+                                }
                             }
                         },
                     )
@@ -220,7 +226,7 @@ fun CourseSettingsScreen(
                                 data = state.data.copy(semesterWeeks = next, currentWeek = clampedWeek),
                                 toast = if (clamped) "当前周已调整为第 $clampedWeek 周" else state.toast,
                             )
-                            data.writeSemesterWeeks(next, clampedWeek)
+                            scope.launch { data.writeSemesterWeeks(next, clampedWeek) }
                         },
                     )
                     SecDivider(inset = Tokens.Dim.space0)
@@ -260,7 +266,7 @@ fun CourseSettingsScreen(
                                 state = state.copy(pendingHideDay = 6)
                             } else {
                                 state = state.copy(display = state.display.copy(showSaturday = on))
-                                data.writeShowDay(6, on)
+                                scope.launch { data.writeShowDay(6, on) }
                             }
                         },
                     )
@@ -274,7 +280,7 @@ fun CourseSettingsScreen(
                                 state = state.copy(pendingHideDay = 7)
                             } else {
                                 state = state.copy(display = state.display.copy(showSunday = on))
-                                data.writeShowDay(7, on)
+                                scope.launch { data.writeShowDay(7, on) }
                             }
                         },
                     )
@@ -286,7 +292,7 @@ fun CourseSettingsScreen(
                         checked = state.display.showNonCurrentWeek,
                         onCheckedChange = { on ->
                             state = state.copy(display = state.display.copy(showNonCurrentWeek = on))
-                            data.writeShowNonCurrentWeek(on)
+                            scope.launch { data.writeShowNonCurrentWeek(on) }
                         },
                     )
                     SecDivider(inset = Tokens.Dim.space0)
@@ -297,7 +303,7 @@ fun CourseSettingsScreen(
                         checked = state.display.gridLine,
                         onCheckedChange = { on ->
                             state = state.copy(display = state.display.copy(gridLine = on))
-                            data.writeGridLine(on)
+                            scope.launch { data.writeGridLine(on) }
                         },
                     )
                     SecDivider(inset = Tokens.Dim.space0)
@@ -310,7 +316,7 @@ fun CourseSettingsScreen(
                         onPick = { seamless ->
                             val mode = if (seamless) "seamless" else "paged"
                             state = state.copy(display = state.display.copy(weekSwitchMode = mode))
-                            data.writeWeekSwitchMode(mode)
+                            scope.launch { data.writeWeekSwitchMode(mode) }
                         },
                     )
                     SecDivider(inset = Tokens.Dim.space0)
@@ -323,7 +329,7 @@ fun CourseSettingsScreen(
                         onPick = { separate ->
                             val mode = if (separate) "separate" else "together"
                             state = state.copy(display = state.display.copy(gestureAxes = mode))
-                            data.writeGestureAxes(mode)
+                            scope.launch { data.writeGestureAxes(mode) }
                         },
                     )
                     SecDivider(inset = Tokens.Dim.space0)
@@ -340,7 +346,7 @@ fun CourseSettingsScreen(
                         onCommit = { v ->
                             val clamped = SettingsBounds.gridHeight(v)
                             state = state.copy(sliders = state.sliders.copy(gridHeight = clamped))
-                            data.writeGridHeight(clamped)
+                            scope.launch { data.writeGridHeight(clamped) }
                         },
                     )
                     SecDivider(inset = Tokens.Dim.space0)
@@ -357,7 +363,7 @@ fun CourseSettingsScreen(
                         onCommit = { v ->
                             val clamped = SettingsBounds.gridRadius(v)
                             state = state.copy(sliders = state.sliders.copy(gridRadius = clamped))
-                            data.writeGridRadius(clamped)
+                            scope.launch { data.writeGridRadius(clamped) }
                         },
                     )
                     SecDivider(inset = Tokens.Dim.space0)
@@ -367,7 +373,7 @@ fun CourseSettingsScreen(
                         checked = state.display.showPeriodTime,
                         onCheckedChange = { on ->
                             state = state.copy(display = state.display.copy(showPeriodTime = on))
-                            data.writeShowPeriodTime(on)
+                            scope.launch { data.writeShowPeriodTime(on) }
                         },
                     )
                 }
@@ -382,7 +388,7 @@ fun CourseSettingsScreen(
                         onClick = {
                             val open = !state.display.moreOpen
                             state = state.copy(display = state.display.copy(moreOpen = open))
-                            data.writeMoreOpen(open)
+                            scope.launch { data.writeMoreOpen(open) }
                         },
                     )
 
@@ -394,7 +400,7 @@ fun CourseSettingsScreen(
                             current = state.appearance.bgColorKey,
                             onPick = { key ->
                                 state = state.copy(appearance = state.appearance.copy(bgColorKey = key))
-                                data.writeBgColor(key)
+                                scope.launch { data.writeBgColor(key) }
                             },
                         )
                         SecDivider(inset = Tokens.Dim.space0)
@@ -403,7 +409,7 @@ fun CourseSettingsScreen(
                             current = state.appearance.textColorOption,
                             onPick = { option ->
                                 state = state.copy(appearance = state.appearance.copy(textColorOption = option))
-                                data.writeTextColorOption(option)
+                                scope.launch { data.writeTextColorOption(option) }
                             },
                         )
                         SecDivider(inset = Tokens.Dim.space0)
@@ -420,7 +426,7 @@ fun CourseSettingsScreen(
                             onCommit = { v ->
                                 val clamped = SettingsBounds.gridTextSize(v)
                                 state = state.copy(appearance = state.appearance.copy(gridTextSize = clamped))
-                                data.writeGridTextSize(clamped)
+                                scope.launch { data.writeGridTextSize(clamped) }
                             },
                         )
                         SecDivider(inset = Tokens.Dim.space0)
@@ -437,7 +443,7 @@ fun CourseSettingsScreen(
                             onCommit = { v ->
                                 val snapped = SettingsBounds.opacity(v)
                                 state = state.copy(sliders = state.sliders.copy(gridOpacity = snapped))
-                                data.writeGridOpacity(snapped)
+                                scope.launch { data.writeGridOpacity(snapped) }
                             },
                         )
                     }
@@ -487,12 +493,14 @@ fun CourseSettingsScreen(
             onLeft = { state = state.copy(pendingReduce = null) },
             rightText = "仍要减少",
             onRight = {
-                val applied = data.applyReducePeriods(impact.newPeriodCount)
-                state = state.copy(
-                    pendingReduce = null,
-                    data = state.data.copy(periodCount = impact.newPeriodCount),
-                    toast = if (applied) null else "保存失败，请重试",
-                )
+                scope.launch {
+                    val applied = data.applyReducePeriods(impact.newPeriodCount)
+                    state = state.copy(
+                        pendingReduce = null,
+                        data = state.data.copy(periodCount = impact.newPeriodCount),
+                        toast = if (applied) null else "保存失败，请重试",
+                    )
+                }
             },
             onDismiss = { state = state.copy(pendingReduce = null) },
         )
@@ -513,7 +521,7 @@ fun CourseSettingsScreen(
                 } else {
                     state.copy(display = state.display.copy(showSunday = false))
                 }
-                data.writeShowDay(day, false)
+                scope.launch { data.writeShowDay(day, false) }
                 state = shown.copy(pendingHideDay = null)
             },
             onDismiss = { state = state.copy(pendingHideDay = null) },
@@ -529,7 +537,7 @@ fun CourseSettingsScreen(
             onLeft = { state = state.copy(pendingStartDate = null, startDateDraft = null) },
             rightText = "继续",
             onRight = {
-                data.writeStartDate(pending.newDate, pending.newWeek)
+                scope.launch { data.writeStartDate(pending.newDate, pending.newWeek) }
                 state = state.copy(
                     pendingStartDate = null,
                     startDateDraft = null,
@@ -556,15 +564,17 @@ fun CourseSettingsScreen(
                 if (trimmed.isEmpty()) {
                     state = state.copy(renameError = "请填写课表名称")
                 } else {
-                    val ok = data.writeScheduleName(trimmed)
-                    state = if (ok) {
-                        state.copy(
-                            renameDraft = null,
-                            renameError = null,
-                            data = state.data.copy(scheduleName = trimmed),
-                        )
-                    } else {
-                        state.copy(writeError = "保存失败，请重试")
+                    scope.launch {
+                        val ok = data.writeScheduleName(trimmed)
+                        state = if (ok) {
+                            state.copy(
+                                renameDraft = null,
+                                renameError = null,
+                                data = state.data.copy(scheduleName = trimmed),
+                            )
+                        } else {
+                            state.copy(writeError = "保存失败，请重试")
+                        }
                     }
                 }
             },
@@ -583,22 +593,24 @@ fun CourseSettingsScreen(
                 if (newDate.isEmpty()) {
                     state = state.copy(startDateDraft = null)
                 } else {
-                    val result = data.prepareStartDate(newDate)
-                    state = if (result.needsConfirm) {
-                        state.copy(
-                            startDateDraft = null,
-                            pendingStartDate = PendingStartDateUi(
-                                newDate = newDate,
-                                oldWeek = result.oldWeek,
-                                newWeek = result.newWeek,
-                            ),
-                        )
-                    } else {
-                        data.writeStartDate(newDate, result.newWeek)
-                        state.copy(
-                            startDateDraft = null,
-                            data = state.data.copy(startDate = newDate),
-                        )
+                    scope.launch {
+                        val result = data.prepareStartDate(newDate)
+                        state = if (result.needsConfirm) {
+                            state.copy(
+                                startDateDraft = null,
+                                pendingStartDate = PendingStartDateUi(
+                                    newDate = newDate,
+                                    oldWeek = result.oldWeek,
+                                    newWeek = result.newWeek,
+                                ),
+                            )
+                        } else {
+                            data.writeStartDate(newDate, result.newWeek)
+                            state.copy(
+                                startDateDraft = null,
+                                data = state.data.copy(startDate = newDate),
+                            )
+                        }
                     }
                 }
             },
