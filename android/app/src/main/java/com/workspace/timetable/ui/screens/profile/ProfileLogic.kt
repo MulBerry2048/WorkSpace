@@ -180,41 +180,92 @@ fun durationText(tenths: Int): String = String.format(java.util.Locale.US, "%.1f
  * @param termWeeks 学期总周数。
  * @param minutesPerPeriod 单节分钟；取不到时调用方传 45（40 §4.3 第 4 项）。
  */
+/**
+ * 学期参数是否可用于周次判定。
+ *
+ * 原项目 `ProfileViewModel.isCourseHeldOn` 的第一行是
+ * `val (start, semesterWeeks) = timetables.scheduleWeekContext(c.scheduleId) ?: return false`
+ * ——**拿不到开学日就判这门课「未上过」**，而不是回退到「课表创建日」。
+ *
+ * 这个区别不是风格问题，是 B3 的直接成因：
+ * 设备上 `timetable.1.startDate` 不存在，`createdAt` 恰好是今天，
+ * 于是「开学日 = 今天」→ 第 1 周 → `weekBits` 的 bit0 命中 → 三门课全算已上过，
+ * 数字从 0 变成 2、时长从 0.0 变成 1.5。原项目在同一份数据上给 0。
+ *
+ * 所以 [CoursePeriodProjection.termStart] 允许为 null，null 表示「学期未知」，
+ * 判定一律按「未上过」处理。
+ */
 data class CoursePeriodProjection(
     val weekDay: Int,
     val periodStart: Int,
     val periodEnd: Int,
     val weekMask: Long?,
-    val termStart: LocalDate,
+    /** 学期开学日；**null = 学期未设置**，此时该课一节课都不算已上过（与原项目一致）。 */
+    val termStart: LocalDate?,
     val termWeeks: Int,
     val minutesPerPeriod: Int = 45,
+    /** 每周起始日：1 = 周一、7 = 周日（`timetable.<id>.weekStartDay`，50 §6.1）。 */
+    val weekStartDay: Int = 1,
 ) {
     /** 该课程的单次节数跨度：末节 − 首节 + 1，至少 1（40 §4.3 第 2 项）。 */
     val span: Int get() = if (periodEnd >= periodStart) periodEnd - periodStart + 1 else 1
 }
 
 /**
+ * 计算 [date] 落在学期的第几周（**1 起算**），按 [CoursePeriodProjection.weekStartDay] 归一。
+ *
+ * 与原项目 `WeekMath.weekIndexOf(start, date, weekStartDay)` 同口径：
+ * 先把开学日与目标日都归一到各自所在自然周的首日，再算相差几周，最后 +1。
+ *
+ * **为什么必须 1 起算**：`weekBits` 的语义是「第 1 周对应 bit0」，
+ * 也就是 `1 shl (week - 1)`。若用「距开学日的天数 / 7」直接当周号（0 起算）
+ * 再去 `1L shl weekIndex`，等于把掩码整体错位一周：
+ * 第 2 周会被当成第 1 周、第 1 周会被当成第 0 周。
+ */
+fun weekOrdinalOf(termStart: LocalDate, date: LocalDate, weekStartDay: Int): Int {
+    val anchorStart = weekStartOf(termStart, weekStartDay)
+    val anchorDate = weekStartOf(date, weekStartDay)
+    val days = ChronoUnit.DAYS.between(anchorStart, anchorDate)
+    return (days / 7).toInt() + 1
+}
+
+/** 把某日归一到它所在自然周的首日（[weekStartDay]：1 = 周一、7 = 周日）。 */
+private fun weekStartOf(date: LocalDate, weekStartDay: Int): LocalDate {
+    val dow = date.dayOfWeek.value // 周一=1 … 周日=7
+    val offset = if (weekStartDay == 7) {
+        dow % 7 // 周日=0、周一=1 … 周六=6
+    } else {
+        dow - 1
+    }
+    return date.minusDays(offset.toLong())
+}
+
+/**
  * 判定某门课在某个日期是否「已上过」，命中则返回节数跨度，否则 0。
  *
- * 三重条件同时成立才算命中（40 §4.3 第 2 项逐字）：
+ * 三重条件同时成立才算命中（40 §4.3 第 2 项逐字，与
+ * 原项目 `ProfileViewModel.isCourseHeldOn` 逐条对应）：
  *  1. 该日星期与课程星期一致；
- *  2. 该日落在该课程所在课表的学期周范围内；
- *  3. 该周的位掩码包含该周。
+ *  2. 该日落在该课程所在课表的学期周范围内（第 1 ~ termWeeks 周）；
+ *  3. 该周的位掩码包含该周（第 n 周 → bit n-1）。
+ *
+ * **「学期未知」一律不算已上过**：`termStart == null` 或 `termWeeks <= 0` 时直接返回 0，
+ * 与原项目 `scheduleWeekContext(...) ?: return false` 一致。
  *
  * **不含未来日期**由调用方保证（[periodRange] 的终点已经是「今天 + 1 天」）。
  */
 fun courseSpanOnDate(course: CoursePeriodProjection, date: LocalDate): Int {
     if (course.weekDay !in 1..7) return 0
     if (date.dayOfWeek.value != course.weekDay) return 0
+    val termStart = course.termStart ?: return 0 // 学期未设置 → 不判已上过
     if (course.termWeeks <= 0) return 0
-    val daysFromTermStart = ChronoUnit.DAYS.between(course.termStart, date)
+    val daysFromTermStart = ChronoUnit.DAYS.between(termStart, date)
     if (daysFromTermStart < 0) return 0
-    // 学期周号：从开学日起每 7 天一周，第 1 周为 0..6 天。
-    val weekIndex = (daysFromTermStart / 7).toInt()
-    if (weekIndex >= course.termWeeks) return 0
+    val week = weekOrdinalOf(termStart, date, course.weekStartDay)
+    if (week < 1 || week > course.termWeeks) return 0
     val mask = course.weekMask ?: return course.span
-    if (weekIndex !in 0..62) return 0
-    val bit = 1L shl weekIndex
+    if (week > 63) return 0
+    val bit = 1L shl (week - 1) // 第 n 周 → bit n-1
     return if (mask and bit != 0L) course.span else 0
 }
 

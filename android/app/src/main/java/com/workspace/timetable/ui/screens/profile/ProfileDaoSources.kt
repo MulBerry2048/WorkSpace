@@ -7,6 +7,7 @@ import com.workspace.timetable.core.log.AppLogger
 import com.workspace.timetable.data.settings.SettingsStore
 import com.workspace.timetable.domain.repository.PlanRepository
 import com.workspace.timetable.domain.repository.ProjectRepository
+import com.workspace.timetable.domain.repository.SettingsRepository
 import com.workspace.timetable.domain.repository.TimetableRepository
 import com.workspace.timetable.domain.repository.TodoRepository
 import com.workspace.timetable.system.backup.BackupBuildResult
@@ -125,6 +126,13 @@ class DaoProfileStats @Inject constructor(
     private val timetableRepository: TimetableRepository,
     private val projectRepository: ProjectRepository,
     private val settingsStore: SettingsStore,
+    /**
+     * 读**真实**学期开学日（`setting` 表 `timetable.<id>.startDate`）。
+     *
+     * B3 修复新增：原来没注入它，只能拿 `TimetableEntity.createdAt` 当开学日，
+     * 那是「建课表的时刻」不是「学期第一天」，两者差一整个学期。
+     */
+    private val settingsRepository: SettingsRepository,
 ) : ProfileStatsProvider {
 
     /**
@@ -164,21 +172,31 @@ class DaoProfileStats @Inject constructor(
         }
 
         // 课程：当前课表的课程投影。取不到课表时为空表（页面显示 0，不是崩溃）。
-        val scheduleId = runCatching {
-            timetableRepository.ensureWritableSchedule().id
+        //
+        // ⚠ 这里**必须按每门课自己的 schedule 取学期参数**，不能取「当前时间表」一个值：
+        // `schedule` 与 `timetable` 是 1:N（`ScheduleEntity.timetableId` 指向 timetable），
+        // 一门课属于哪个 schedule 由 `course.scheduleId` 决定，
+        // 而每个 schedule 各有自己的 `semesterWeeks`。当前工程只创建一个 schedule、
+        // 全量课程都挂在它下面，所以「每课各自取」与「取一次」结果相同；
+        // 但按课取是**结构上正确**的写法，将来支持多课表时不需要再改这里。
+        val schedule = runCatching {
+            timetableRepository.ensureWritableSchedule()
         }.getOrNull()
+        val scheduleId = schedule?.id
         val courses = if (scheduleId != null) {
             runCatching { timetableRepository.getCourses(scheduleId) }.getOrDefault(emptyList())
         } else {
             emptyList()
         }
+        // 该课表的真实学期参数（B3 修复）：
+        //  - 开学日：`setting` 表 `timetable.<timetableId>.startDate`，**读不到就是 null**
+        //  - 学期周数：`schedule.semesterWeeks`（设备实测 19，原来硬编码成 18）
+        val termStart = resolveTermStart(schedule?.timetableId)
+        val termWeeks = schedule?.semesterWeeks?.takeIf { it > 0 } ?: TERM_WEEKS_FALLBACK
+        val minutesPerPeriod = schedule?.timetableId?.let { tid ->
+            runCatching { timetableRepository.getTimetable(tid) }.getOrNull()?.periodDurationMin
+        } ?: DEFAULT_PERIOD_MINUTES
         val courseProjections = courses.map { course ->
-            val timetableId = runCatching { settingsStore.currentTimetableId() }.getOrDefault(0L)
-            val timetable = if (timetableId > 0) {
-                runCatching { timetableRepository.getTimetable(timetableId) }.getOrNull()
-            } else {
-                null
-            }
             CourseProjection(
                 notSoftDeleted = course.deletedAt == null,
                 period = CoursePeriodProjection(
@@ -188,9 +206,10 @@ class DaoProfileStats @Inject constructor(
                     // weekBits 是 Int 位掩码，CoursePeriodProjection 用 Long：
                     // 按无符号语义扩展，避免第 32 周之后被符号位污染。
                     weekMask = course.weekBits.toLong() and 0xFFFFFFFFL,
-                    termStart = termStartOf(timetable?.createdAt, today, zone),
-                    termWeeks = timetable?.let { TERM_WEEKS_FALLBACK } ?: TERM_WEEKS_FALLBACK,
-                    minutesPerPeriod = timetable?.periodDurationMin ?: DEFAULT_PERIOD_MINUTES,
+                    termStart = termStart,
+                    termWeeks = termWeeks,
+                    minutesPerPeriod = minutesPerPeriod,
+                    weekStartDay = weekStartDay,
                 ),
             )
         }
@@ -231,18 +250,51 @@ class DaoProfileStats @Inject constructor(
         const val DEFAULT_PERIOD_MINUTES = 45
 
         /**
-         * 学期总周数兜底：`TimetableEntity` 没有「学期周数」字段，
-         * 课表按 18 周排（与常见学期一致）。周次是否命中主要由 `weekBits` 决定，
-         * 本值只用于「超出学期范围」的上界裁剪。
+         * 学期总周数兜底：**仅在读不到 `schedule.semesterWeeks` 时**才用。
+         *
+         * B3 修复前这里恒返回 18 并被无条件使用（`timetable?.let { 18 } ?: 18`
+         * 这个表达式两侧都是 18，等价于直接写 18），而设备上真实的
+         * `schedule.semesterWeeks = 19`。现在优先读库，读不到才落到这个值。
          */
-        const val TERM_WEEKS_FALLBACK = 18
+        const val TERM_WEEKS_FALLBACK = 18    }
 
-        /**
-         * 学期开学日：`TimetableEntity` 没有独立开学日字段，取课表创建时刻所在日期
-         * 作为学期起点。这是**已知近似**——若将来数据模型补 `termStart`，改这一处即可。
-         */
-        fun termStartOf(createdAtMillis: Long?, today: LocalDate, zone: ZoneId): LocalDate =
-            createdAtMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: today
+    /**
+     * 学期开学日（B3 修复的核心）。
+     *
+     * ## 只认一个来源，读不到就返回 null —— 不做「猜」
+     *
+     * 权威来源是 `setting` 表的 `timetable.<timetableId>.startDate`，由用户在
+     * 「课程表设置」里填（写入方 `CourseSettingsScreen.tkey()` 用的就是这个键）。
+     * 原项目 `ProfileViewModel.isCourseHeldOn` 的第一行是：
+     *
+     * ```
+     * val (start, semesterWeeks) = timetables.scheduleWeekContext(c.scheduleId) ?: return false
+     * ```
+     *
+     * 即**拿不到开学日 → 这门课判「未上过」**。`scheduleWeekContext` 内部对
+     * `startDate` 缺失时同样 `?: return null`，不做任何回退。
+     *
+     * ## 为什么这里绝不能回退到 `createdAt`
+     *
+     * 旧实现用 `TimetableEntity.createdAt`（建课表的时刻）当开学日。设备上
+     * `startDate` 不存在、`createdAt` 恰好是**今天**，于是：
+     * 开学日 = 今天 → 今天算第 1 周 → `weekBits`（524287 = 第 1~19 周全命中）
+     * 的 bit0 = 1 → 三门课全部判成「已上过」→ 已完成课时 0 变 2、时长 0.0 变 1.5。
+     * 原项目在同一份数据上给 0 / 0.0，因为它在没有开学日时根本不判。
+     *
+     * 这个「宁可判 0 也不猜一个开学日」的取舍是有意的：把没上过的课算成上过，
+     * 比少算更糟——学生看到「已完成 2 课时」却一节课没上，会以为数据错了。
+     */
+    private suspend fun resolveTermStart(timetableId: Long?): LocalDate? {
+        if (timetableId == null || timetableId <= 0L) return null
+        val raw = runCatching { settingsRepository.timetableStartDate(timetableId) }.getOrNull()
+        return parseIsoDate(raw)
+    }
+
+    /** 解析 `yyyy-MM-dd`；格式不对返回 null（交给下一级回退，不抛异常）。 */
+    private fun parseIsoDate(raw: String?): LocalDate? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { LocalDate.parse(raw.trim()) }.getOrNull()
     }
 }
 
