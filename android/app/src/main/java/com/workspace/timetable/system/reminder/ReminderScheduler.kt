@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import com.workspace.timetable.data.db.entity.ReminderRegistryEntity
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -29,12 +30,25 @@ import javax.inject.Singleton
  *    否则同一分钟的多条提醒会撞槽位（50 §10 第 3 条）；
  * 3. 取消必须能构造出与注册时**完全相同**的 PendingIntent，否则取消不掉（幽灵闹钟）；
  * 4. 降级窗口固定 10 分钟且**只往后**，文案只能写「可能偏差 10 分钟左右」（50 §10 第 7 条）。
+ *
+ * ### 为什么 `context` 必须标 `@ApplicationContext`（真实踩过的坑）
+ * Hilt 只提供两个带限定符的 Context 绑定：`@ApplicationContext` 与 `@ActivityContext`。
+ * **裸 `Context` 没有任何绑定**，会在 `hiltJavaCompileDebug` 阶段报：
+ * ```
+ * 错误: [Dagger/MissingBinding] android.content.Context cannot be provided without an @Provides-annotated method.
+ *     android.content.Context is injected at ReminderScheduler(context)
+ * ```
+ * 这是 Hilt 的强制设计——不允许「随便给我一个 Context」，因为给错（把 Activity 塞进单例）
+ * 会造成 Activity 泄漏。闹钟调度是应用级单例，必须用 `@ApplicationContext`。
+ *
+ * **更要注意的机制**：`compileDebugKotlin` **完全不检查 Dagger 注入图的完整性**，
+ * 依赖图校验只在 `hiltJavaCompileDebug` 做。因此这类错误在「Kotlin 0 错误」时完全看不出来，
+ * 只有首次 `assembleDebug` 才暴露。项目里用 `临时/检查/di-check.ps1` 做 L1 自查来提前拦截。
  */
 @Singleton
 class ReminderScheduler @Inject constructor(
-    private val context: Context,
+    @ApplicationContext private val context: Context,
 ) {
-
     private val alarmManager: AlarmManager? =
         context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
 
