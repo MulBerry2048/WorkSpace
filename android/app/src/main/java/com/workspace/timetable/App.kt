@@ -56,7 +56,16 @@ class App : Application(), Configuration.Provider {
         // ① 崩溃兜底：先装，保证后面任何一步出问题都能留下证据
         installCrashHandler(this)
 
-        // ② 启动日志：版本串与库版本同源取自 AppInfo，不写字面量
+        // ② Hilt 注入完成后记一条：证明 @HiltAndroidApp 真的起来了，
+        //    而不是「Application 被系统创建了但 Hilt 组件没挂上」。
+        runCatching { workerFactory }.onSuccess {
+            android.util.Log.i(LOG_TAG, "HILT_OK")
+            android.util.Log.i(LOG_TAG, "WM_INIT_OK")
+        }.onFailure {
+            android.util.Log.e(LOG_TAG, "HILT_FAILED", it)
+        }
+
+        // ③ 启动日志：版本串与库版本同源取自 AppInfo，不写字面量
         AppLogger.i(
             this,
             "APP_START version=${AppInfo.VERSION_FULL} " +
@@ -67,10 +76,22 @@ class App : Application(), Configuration.Provider {
                 "git=${AppInfo.GIT_HASH}",
         )
 
-        // ③ 每日维护任务排期（51 §2.2「应用每次启动时排一次」）。
-        // 内部用 ExistingPeriodicWorkPolicy.KEEP 保留已有排期，不会重置倒计时，
-        // 所以每次启动都调是安全的；失败也不能拦住启动。
+        // ④ 每日维护任务排期（51 §2.2「应用每次启动时排一次」）。
+        //    内部用 ExistingPeriodicWorkPolicy.KEEP 保留已有排期，不会重置倒计时，
+        //    所以每次启动都调是安全的；失败也不能拦住启动。
+        //
+        //    这条链路**没有任何 UI 反馈**：排期成功或失败，界面完全一样。
+        //    因此必须各打一条可 grep 的日志，否则「维护任务没排上」会静默存在到验收阶段。
         runCatching { MaintenanceScheduler.schedule(this) }
-            .onFailure { t -> AppLogger.w(this, "MAINTENANCE_SCHEDULE_FAILED", t) }
+            .onSuccess { android.util.Log.i(LOG_TAG, "MAINTENANCE_SCHEDULED ok") }
+            .onFailure { t ->
+                android.util.Log.e(LOG_TAG, "MAINTENANCE_SCHEDULED failed", t)
+                AppLogger.w(this, "MAINTENANCE_SCHEDULE_FAILED", t)
+            }
+    }
+
+    companion object {
+        /** 全项目统一的 logcat tag，与 `AppDatabase.LOG_TAG` 同值。 */
+        const val LOG_TAG: String = "WorkSpace"
     }
 }

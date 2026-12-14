@@ -126,6 +126,9 @@ abstract class AppDatabase : RoomDatabase() {
          * 必须走 `RoomDatabase.Callback` 的 `onOpen` / `onCreate` 里 `db.execSQL`。
          */
         const val SQL_ENABLE_FOREIGN_KEYS: String = "PRAGMA foreign_keys = ON"
+
+        /** 全项目统一的 logcat tag，供装机验证时一条命令筛出启动链路日志。 */
+        const val LOG_TAG: String = "WorkSpace"
     }
 
     /**
@@ -133,6 +136,13 @@ abstract class AppDatabase : RoomDatabase() {
      *
      * `onCreate` **不预置课表**（03 §11.7 第 18 条）：预置会让用户永远看不到空态，
      * 也就没有入口知道自己该建课表。
+     *
+     * ### 为什么这里打 `DB_OPENED` / `FK_ENABLED` 两条日志
+     *
+     * 数据库打开与外键开关是**最典型的「没有 UI 的链路」**：编译能过、运行不崩、
+     * 界面一切正常，但外键若真的没开，`ON DELETE CASCADE` 与 `SET NULL` 会全部失效，
+     * 表现是「删了课表但节次还在」「删了工程但待办仍挂着」——这类问题在验收阶段极难发现。
+     * 打一条可 `logcat | grep` 的日志，是把隐式行为变成可观测事实的最便宜手段。
      */
     class Callback(
         private val seedSettings: (SupportSQLiteDatabase) -> Unit,
@@ -144,12 +154,23 @@ abstract class AppDatabase : RoomDatabase() {
             // 建库当次也开外键：onOpen 对首次创建不保证先于业务读写
             db.execSQL(SQL_ENABLE_FOREIGN_KEYS)
             seedSettings(db)
+            logOpened()
         }
 
         override fun onOpen(db: SupportSQLiteDatabase) {
             super.onOpen(db)
             db.execSQL(SQL_ENABLE_FOREIGN_KEYS)
             onOpened(db)
+            logOpened()
+        }
+
+        /** 两条可 grep 的启动日志（tag 固定 `WorkSpace`，便于装机验证时一条命令筛出）。 */
+        private fun logOpened() {
+            // 日志失败绝不允许影响开库
+            runCatching {
+                android.util.Log.i(LOG_TAG, "DB_OPENED v$DB_VERSION")
+                android.util.Log.i(LOG_TAG, "FK_ENABLED")
+            }
         }
     }
 }
