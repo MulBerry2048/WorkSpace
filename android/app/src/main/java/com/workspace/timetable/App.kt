@@ -6,6 +6,7 @@ import androidx.work.Configuration
 import com.workspace.timetable.core.AppInfo
 import com.workspace.timetable.core.log.AppLogger
 import com.workspace.timetable.core.log.installCrashHandler
+import com.workspace.timetable.system.worker.MaintenanceScheduler
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -16,15 +17,13 @@ import javax.inject.Inject
  * 1. **挂全局未捕获异常兜底**：崩溃栈落本机文件供「导出日志」带走，
  *    然后把异常交回默认处理器（**不吞崩溃**，吞掉会让进程停在未定义状态）；
  * 2. **写一条启动日志**：带完整版本串与库版本，供排查「用户报的版本与真实库对不上」这类问题；
- * 3. **提供 WorkManager 的 [Configuration]**：DailyMaintenanceWorker 用 `@HiltWorker` +
- *    `@AssistedInject`，必须由 [HiltWorkerFactory] 实例化，否则 Worker 永远拿不到依赖
- *    （届时它会在运行时静默失败，提醒补排与软删清理一起停摆）；
- * 4. Hilt 组件挂载（`@HiltAndroidApp`）。
+ * 3. **排一次每日维护任务**：提醒补排 + 软删清理 + 自动备份共用它（51 §2.2）；
+ * 4. Hilt 组件挂载（`@HiltAndroidApp`）与 WorkManager 的 [Configuration]。
  *
  * 业务规则归 domain 层、数据访问归 data 层、界面归 ui 层，这里一概不碰。
  *
- * 维护任务的排期时机由界面就绪后触发（见 `system` 包的排期器），
- * 不在 `onCreate` 里做同步重活——那会拖慢冷启动首帧。
+ * WorkManager 必须由 [HiltWorkerFactory] 建，否则 `@HiltWorker` 的 Worker 拿不到依赖，
+ * 届时它会在运行时静默失败，提醒补排与软删清理一起停摆——这类失败没有崩溃栈，最难发现。
  */
 @HiltAndroidApp
 class App : Application(), Configuration.Provider {
@@ -67,5 +66,11 @@ class App : Application(), Configuration.Provider {
                 "buildTime=${AppInfo.BUILD_TIME} " +
                 "git=${AppInfo.GIT_HASH}",
         )
+
+        // ③ 每日维护任务排期（51 §2.2「应用每次启动时排一次」）。
+        // 内部用 ExistingPeriodicWorkPolicy.KEEP 保留已有排期，不会重置倒计时，
+        // 所以每次启动都调是安全的；失败也不能拦住启动。
+        runCatching { MaintenanceScheduler.schedule(this) }
+            .onFailure { t -> AppLogger.w(this, "MAINTENANCE_SCHEDULE_FAILED", t) }
     }
 }
