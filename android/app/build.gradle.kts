@@ -87,6 +87,14 @@ android {
 
     // Room 导出的 schema 供迁移比对；挂进 androidTest assets 以便迁移测试读取
     sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
+
+    // 单测走 JUnit 5（Jupiter）：需要显式打开 useJUnitPlatform，否则 test 任务找不到用例
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all { it.useJUnitPlatform() }
+        }
+    }
 }
 
 // Room schema 导出目录（ksp 是顶层扩展，不能写在 android { } 里面）
@@ -125,4 +133,7 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.hilt.work)
     ksp(libs.androidx.hilt.compiler)
+
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
