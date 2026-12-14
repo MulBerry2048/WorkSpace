@@ -1,0 +1,441 @@
+package com.workspace.timetable.ui.screens.timetable.render
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.workspace.timetable.ui.common.LockFontScale
+import com.workspace.timetable.ui.screens.timetable.geometry.GridGeometry
+import com.workspace.timetable.ui.screens.timetable.logic.PeriodMath
+import com.workspace.timetable.ui.screens.timetable.logic.PeriodTime
+import com.workspace.timetable.ui.screens.timetable.model.CourseBlock
+import com.workspace.timetable.ui.tokens.Course
+import com.workspace.timetable.ui.tokens.Tokens
+
+/**
+ * 课表网格的绘制层（10 §2.4 / §2.6 / §2.7 / §2.8 / §3.1）。
+ *
+ * 本文件只做「画」：几何全部由 [GridGeometry] 算出，颜色/字号全部取自 [Tokens]，
+ * **不出现任何 `Color(0x…)` 字面量与像素硬编码**。
+ *
+ * 层叠顺序即 z 序，不得调换（10 §2.8）：
+ * 1 背景 tint → 2 周交替底色 → 3 网格线 → 4 今日竖条 → 5 行标列（z=5）
+ * → 6 邻周幽灵屏 → 7 中央无课提示 → 8 主课程块 → 9 当前时间红线
+ */
+
+/** 单个日期格（10 §2.6）。 */
+@Composable
+internal fun WeekDayCell(
+    dayOfWeek: Int,
+    dayNumber: Int,
+    isToday: Boolean,
+    sameWeekdayMarker: Boolean,
+    dimmed: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val weekdayColor = when {
+        isToday || sameWeekdayMarker -> Tokens.Color.primary
+        else -> Tokens.Color.textTertiary
+    }
+    val dayColor = when {
+        isToday || sameWeekdayMarker -> Tokens.Color.primary
+        else -> Tokens.Color.textSecondary
+    }
+    val background = if (sameWeekdayMarker) Tokens.Color.primarySoft else Color.Transparent
+    val alpha = if (dimmed) 0.45f else 1f
+
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .background(background, RoundedCornerShape(Tokens.Dim.radiusSm))
+            .padding(vertical = Tokens.Dim.space1),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = WEEKDAY_LABELS[dayOfWeek] ?: "",
+            style = Tokens.Type.caption,
+            color = weekdayColor.copy(alpha = alpha),
+            maxLines = 1,
+        )
+        Text(
+            text = dayNumber.toString(),
+            style = Tokens.Type.weekbarDate,
+            color = dayColor.copy(alpha = alpha),
+            maxLines = 1,
+        )
+        if (isToday) {
+            // 今日短横：16dp × 3dp、两端全圆角、主色，距日期下沿 2dp（10 §2.6）
+            Spacer(Modifier.height(Tokens.Dim.space1))
+            Spacer(
+                Modifier
+                    .width(16.dp)
+                    .height(3.dp)
+                    .background(Tokens.Color.primary, RoundedCornerShape(Tokens.Dim.radiusFull)),
+            )
+        }
+    }
+}
+
+/**
+ * 节次轴单格（10 §2.7）。
+ *
+ * 硬约束：
+ * - 每格高**严格等于**实际行高（不得为放下三行而抬高，10 §9 第 8 条）；
+ * - 内部文字**锁死系统字体缩放 1 倍**（10 §9 第 9 条）；
+ * - 退化规则见 [PeriodMath.showTimeLines]。
+ */
+@Composable
+internal fun PeriodAxisCell(
+    indexNum: Int,
+    actualRowHeight: Dp,
+    timeLines: Int,
+    startText: String,
+    endText: String,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .height(actualRowHeight)
+            .fillMaxWidth()
+            .background(Tokens.Color.bgPage),
+    ) {
+        // 锁 1 倍字体缩放：节次轴属于「尺标」而非正文（10 §2.7、§9 第 9 条）
+        LockFontScale {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Tokens.Dim.space1, vertical = Tokens.Dim.space1),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = indexNum.toString(),
+                    style = Tokens.Type.caption.copy(fontSize = 12.sp),
+                    color = Tokens.Color.textSecondary,
+                    maxLines = 1,
+                )
+                if (timeLines >= 1) {
+                    Text(
+                        text = startText,
+                        style = Tokens.Type.micro,
+                        color = Tokens.Color.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip,
+                    )
+                }
+                if (timeLines >= 2) {
+                    Text(
+                        text = endText,
+                        style = Tokens.Type.micro,
+                        color = Tokens.Color.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 课程块（10 §3.1）。
+ *
+ * 关键取舍（00 §8 明令）：**中文中间截断未实现 → 按尾部截断实现**；
+ * 课程名**不加「…」截断符**，按块高算能放几行画几行（1~6 行），放不下的整行不画。
+ * 交通做法是给 `maxLines` 而不给 `TextOverflow.Ellipsis`。
+ */
+@Composable
+internal fun CourseBlockCard(
+    block: CourseBlock,
+    actualRowHeight: Dp,
+    columnWidth: Dp,
+    blockHeight: Dp,
+    titleFontSizeSp: Float,
+    opacity: Float,
+    pressed: Boolean,
+    highlight: Boolean,
+    narrowScreen: Boolean,
+    fontScale: Float,
+    onClick: (CourseBlock) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val baseColor = Tokens.Color.ofKey(block.colorKey)
+    // 按下态：不透明度提到 100%，不缩放、不加涟漪（10 §3.1）
+    val effectiveOpacity = if (pressed) 1f else opacity
+    val textColor = resolveTextColor(
+        baseColor = baseColor,
+        opacity = effectiveOpacity,
+        tone = Course.TextTone.Auto,
+    )
+    val blockWidth = (columnWidth - 2.dp)
+
+    Box(
+        modifier = modifier
+            .width(blockWidth.coerceAtLeast(8.dp))
+            .height(blockHeight)
+            .background(
+                color = baseColor.copy(alpha = effectiveOpacity),
+                shape = RoundedCornerShape(Tokens.Dim.radiusXs),
+            )
+            .then(
+                if (highlight) {
+                    Modifier.semantics { contentDescription = TEXT_HIGHLIGHT }
+                } else {
+                    Modifier
+                },
+            )
+            .clickable { onClick(block) }
+            .padding(horizontal = Tokens.Dim.space1, vertical = Tokens.Dim.space1),
+    ) {
+        val blockHeightDp = blockHeight.value
+        val showOnlyFirstChar = narrowScreen || blockHeightDp < 28f
+        val hideLocationRow = blockHeightDp < 28f ||
+            fontScale >= PeriodMath.LARGE_FONT_SCALE ||
+            block.location.isNullOrBlank()
+        val locationRowDp = if (hideLocationRow) 0f else 14f
+        val available = (blockHeightDp - 4f - locationRowDp).coerceAtLeast(0f)
+        val lineHeight = titleFontSizeSp + 1f
+        // 课程名行数：按块高算能放几行，夹在 1~6（10 §3.1 算式）
+        val nameLines = (available / lineHeight).toInt().coerceIn(1, 6)
+        val cappedLines = if (fontScale >= PeriodMath.LARGE_FONT_SCALE) {
+            nameLines.coerceAtMost(2)
+        } else {
+            nameLines
+        }
+
+        if (showOnlyFirstChar) {
+            // 只显示首字：整块居中，不画教室（10 §3.1）
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = block.name.take(1),
+                    style = Tokens.Type.blockTitle.copy(fontSize = titleFontSizeSp.sp),
+                    color = textColor,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else {
+            Column {
+                Text(
+                    text = block.name,
+                    style = Tokens.Type.blockTitle.copy(fontSize = titleFontSizeSp.sp),
+                    color = textColor,
+                    maxLines = cappedLines,
+                    // 不加「…」截断符（10 §9 第 15 条）：放不下的整行不画
+                    overflow = TextOverflow.Clip,
+                )
+                if (!hideLocationRow) {
+                    Text(
+                        text = block.location.orEmpty(),
+                        style = Tokens.Type.micro,
+                        color = textColor.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 卡片文字色 4 档（10 §3.1）：自动档按「白字 vs 实际可见底色」的对比度 ≥ 3.0 定。
+ *
+ * 已量结论（10 §3.1 实测）：blue / red / purple 保留白字，
+ * orange / green / teal / pink / slate 转深字。这里用同一个对比度门槛判定，
+ * 不写死名单——换主题或换不透明度时仍然正确。
+ */
+internal fun resolveTextColor(
+    baseColor: Color,
+    opacity: Float,
+    tone: Course.TextTone,
+): Color = when (tone) {
+    Course.TextTone.White -> Course.inkWhite
+    Course.TextTone.Dark -> Course.inkDark
+    // 自定义档已禁用，选中等同自动（10 §3.1）
+    Course.TextTone.Auto, Course.TextTone.Custom -> {
+        val luminance = relativeLuminance(baseColor, opacity)
+        val whiteContrast = (1.0 + 0.05) / (luminance + 0.05)
+        if (whiteContrast >= Course.AUTO_CONTRAST_THRESHOLD) Course.inkWhite else Course.inkDark
+    }
+}
+
+/**
+ * 课程色板色叠在页面底上后的相对亮度（用于对比度判定）。
+ *
+ * 简化：把「色板 × 不透明度」叠到页面底色上再算亮度，与 10 §3.1 的
+ * 「该卡片实际可见底色」口径一致。
+ */
+internal fun relativeLuminance(color: Color, opacity: Float, backdrop: Color = Color.White): Double {
+    val r = color.red * opacity + backdrop.red * (1f - opacity)
+    val g = color.green * opacity + backdrop.green * (1f - opacity)
+    val b = color.blue * opacity + backdrop.blue * (1f - opacity)
+    fun channel(c: Float): Double {
+        val v = c.toDouble()
+        return if (v <= 0.03928) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+/** 今日竖条（10 §2.8 第 4 层）：一整条从表头下沿直通网格底，不是格子内高亮。 */
+@Composable
+internal fun TodayColumnStrip(
+    columnWidth: Dp,
+    offsetX: Dp,
+    height: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .offset(x = offsetX)
+            .width(columnWidth)
+            .height(height)
+            .background(Tokens.Color.primarySoft),
+    )
+}
+
+/**
+ * 当前时间红线（10 §2.8 第 9 层）：线高 2dp、两端全圆角、`colorNow`，
+ * 左端 6dp 圆点、同色。横向**恒定从节次轴右缘到屏幕右缘，不随横向位移**。
+ */
+@Composable
+internal fun NowTimeLine(
+    axisWidth: Dp,
+    rowOffset: Dp,
+    capHeight: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .padding(start = axisWidth)
+            .offset(y = rowOffset)
+            .fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(
+            Modifier
+                .size(6.dp)
+                .background(Tokens.Color.now, RoundedCornerShape(Tokens.Dim.radiusFull)),
+        )
+        Spacer(
+            Modifier
+                .height(2.dp)
+                .fillMaxWidth()
+                .background(Tokens.Color.now, RoundedCornerShape(Tokens.Dim.radiusFull)),
+        )
+    }
+    @Suppress("UNUSED_EXPRESSION")
+    capHeight
+}
+
+/** 骨架网格（10 §4「加载中」）：13 行 × (节次轴灰条 + 7 列淡灰块)，圆角 4dp。 */
+@Composable
+internal fun SkeletonGrid(
+    axisWidth: Dp,
+    columnWidth: Dp,
+    rowHeight: Dp,
+    rowCount: Int,
+    columns: Int,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier.clipToBounds()) {
+        Column {
+            repeat(rowCount) {
+                Row {
+                    // 骨架行标条：A × R，内含 55% 宽的 10dp 高灰条（10 §3）
+                    Box(
+                        modifier = Modifier
+                            .width(axisWidth)
+                            .height(rowHeight)
+                            .padding(Tokens.Dim.space1),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Spacer(
+                            Modifier
+                                .fillMaxWidth(0.55f)
+                                .height(10.dp)
+                                .background(
+                                    Tokens.Color.skeleton,
+                                    RoundedCornerShape(Tokens.Dim.radiusXs),
+                                ),
+                        )
+                    }
+                    repeat(columns) {
+                        Box(
+                            modifier = Modifier
+                                .width(columnWidth)
+                                .height(rowHeight)
+                                .padding(Tokens.Dim.space1),
+                        ) {
+                            Spacer(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .fillMaxHeight()
+                                    .background(
+                                        // 列块再乘 0.55 不透明度（10 §4）
+                                        Tokens.Color.skeleton.copy(alpha = 0.55f),
+                                        RoundedCornerShape(Tokens.Dim.radiusXs),
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 星期单字表（10 §2.6：单字，不带「周」）。 */
+internal val WEEKDAY_LABELS: Map<Int, String> = mapOf(
+    1 to "一",
+    2 to "二",
+    3 to "三",
+    4 to "四",
+    5 to "五",
+    6 to "六",
+    7 to "日",
+)
+
+/** 空文本占位（用于无障碍描述，不放可见文案）。 */
+private const val TEXT_HIGHLIGHT: String = "定位高亮"
+
+/**
+ * 节次轴宽度（dp）→ [Dp]，直接转给绘制层。
+ */
+internal fun axisWidthDpOf(screenWidthDp: Float): Dp =
+    GridGeometry.axisWidthDp(screenWidthDp).dp
+
+/**
+ * 给定节次序号与时间表，取这一格的开始/结束时间文本。
+ */
+internal fun axisTextsFor(
+    indexNum: Int,
+    table: List<PeriodTime>,
+    periodMinutes: Int,
+    breakMinutes: Int,
+): Pair<String, String> = Pair(
+    PeriodMath.startTimeText(indexNum, table, periodMinutes, breakMinutes),
+    PeriodMath.endTimeText(indexNum, table, periodMinutes, breakMinutes),
+)
