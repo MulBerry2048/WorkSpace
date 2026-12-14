@@ -24,6 +24,7 @@ import com.workspace.timetable.ui.screens.profile.LicenseScreen
 import com.workspace.timetable.ui.screens.profile.PrivacyScreen
 import com.workspace.timetable.ui.screens.profile.ProfileScreen
 import com.workspace.timetable.ui.screens.profile.SettingsHomeScreen
+import com.workspace.timetable.ui.screens.timetable.CourseTableScreen
 import com.workspace.timetable.ui.screens.todo.TodoEditRouteEntry
 import com.workspace.timetable.ui.screens.todo.TodoRouteEntry
 import com.workspace.timetable.ui.screens.todo.TodoSettingsRouteEntry
@@ -97,9 +98,18 @@ private fun NavGraphBuilder.bindPrimaryTabs(
         popEnterTransition = { NavTransitions.noneEnter() },
         popExitTransition = { NavTransitions.noneExit() },
     ) { entry: NavBackStackEntry ->
-        @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<CourseTableRoute>()
-        PlaceholderCourseTablePage() // 待 eng-d1 替换为真实页面
+        // eng-d1 的真实页面（10/11/12 号文档）。
+        // courseId > 0 = 进来后定位并高亮该课；0 = 不定位。
+        // weekNumber > 0 = 跳到该周；0 = 用当前周（02 §3 行 1a/1b、§7.2）。
+        // resetSignal 接「再点课程表页签」的计数器：只让网格滚回顶部，
+        // **不改周次、不改日期**（02 §2.4、10 §2.9）。
+        CourseTableScreen(
+            courseId = route.courseId,
+            weekNumber = route.weekNumber,
+            onNavigate = navController.routeDispatcher(),
+            resetSignal = reselect.count,
+        )
     }
 
     composable<PlanRoute>(
