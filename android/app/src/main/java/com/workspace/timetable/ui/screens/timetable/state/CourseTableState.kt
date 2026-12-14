@@ -18,6 +18,7 @@ import com.workspace.timetable.ui.nav.TimetableListRoute
 import com.workspace.timetable.ui.screens.timetable.geometry.GridGeometry
 import com.workspace.timetable.ui.screens.timetable.gesture.WeekPagerMath
 import com.workspace.timetable.ui.screens.timetable.logic.CourseDetailLogic
+import com.workspace.timetable.ui.screens.timetable.logic.PeriodTime
 import com.workspace.timetable.ui.screens.timetable.model.CourseBlock
 import com.workspace.timetable.ui.screens.timetable.model.PageStateLogic
 import com.workspace.timetable.ui.screens.timetable.model.PageUiState
@@ -36,9 +37,7 @@ import kotlin.math.abs
  * - 浮层的「未保存备注」脏标志与「同目的地单实例保护」是 00 §8 要求补齐的两项。
  */
 @Stable
-class CourseTableState(
-    private val dataSource: CourseTableDataSource = InMemoryCourseTableDataSource(),
-) {
+class CourseTableState {
 
     // ═══ 数据 ═══════════════════════════════════════════════════════════
     var blocks: List<CourseBlock> by mutableStateOf(emptyList())
@@ -106,6 +105,36 @@ class CourseTableState(
     /** 系统今天是星期几（1 = 周一 … 7 = 周日），今日竖条与日期格的唯一判据（10 §9 第 14 条）。 */
     var systemWeekday: Int by mutableStateOf(1)
         private set
+
+    /**
+     * 第 1 周第一天的绝对日期（由 ViewModel 按「开学日 + 每周起始日」算出）。
+     *
+     * 为 null 时日期格退化为「周内第几天」，**不影响**周次、网格与课程块定位。
+     * 见 `CourseTableViewModel.resolveAnchor`。
+     */
+    var semesterAnchor: java.time.LocalDate? by mutableStateOf(null)
+        private set
+
+    /** 写入学期锚点（第 1 周第一天）。 */
+    fun setSemesterAnchor(anchor: java.time.LocalDate?) {
+        semesterAnchor = anchor
+    }
+
+    /**
+     * 当前「当天第几分钟」（0~1439），供当前时间红线定位（10 §2.8 第 9 层）。
+     *
+     * 由页面在每帧/每分钟刷新；**不参与**周次判断，也不触发数据重载。
+     */
+    var nowMinuteOfDay: Int by mutableStateOf(
+        java.time.LocalTime.now().let { it.hour * 60 + it.minute },
+    )
+        private set
+
+    /** 刷新当前分钟（页面每分钟调一次即可）。 */
+    fun refreshNow() {
+        val t = java.time.LocalTime.now()
+        nowMinuteOfDay = t.hour * 60 + t.minute
+    }
 
     /** 当前周（异步回传值，**不得**用于按周判断）。 */
     var currentWeek: Int by mutableStateOf(1)
@@ -253,6 +282,83 @@ class CourseTableState(
 
     // ═══ 动作：位移（拖动 / 惯性 / 归一化）══════════════════════════════
 
+    /** 横竖两轴策略（14 号文档「横竖手势」设置，默认「分开」）。 */
+    var axesMode: com.workspace.timetable.ui.screens.timetable.gesture.GestureArbitration.AxesMode
+        by mutableStateOf(
+            com.workspace.timetable.ui.screens.timetable.gesture.GestureArbitration.AxesMode.SEPARATE,
+        )
+
+    /** 是否有课块处于非空闲拖拽态（网格手势整段让路，11 §2.2 第 3 条）。 */
+    var courseDragActive: Boolean by mutableStateOf(false)
+
+    /** 惯性是否在跑（按下当帧必须掐掉，11 §2.4 状态 2）。 */
+    var inertiaRunning: Boolean by mutableStateOf(false)
+        private set
+
+    /** 惯性当前速度 px/s。 */
+    var inertiaSpeed: Float by mutableStateOf(0f)
+        private set
+
+    /** 回弹是否在跑（真出界才播，11 §5.2）。 */
+    var springRunning: Boolean by mutableStateOf(false)
+        private set
+
+    /** 掐掉在跑的惯性 / 收尾动画：位移停在被掐断处，**不归零**（11 §2.4 状态 2）。 */
+    fun stopInertia() {
+        inertiaRunning = false
+        inertiaSpeed = 0f
+        springRunning = false
+    }
+
+    /** 开始惯性滑行（11 §4）：预算层在此处夹取初速。 */
+    fun startFling(releaseSpeedPxS: Float) {
+        val page = pagePx(densityForGeometry)
+        if (page <= 0f) return
+        val budget = WeekPagerMath.flingBudgetPx(
+            dragDxPx = translationPx,
+            pagePx = page,
+        )
+        val tier = WeekPagerMath.tierFor(releaseSpeedPxS)
+        inertiaSpeed = WeekPagerMath.flingInitialSpeedPxS(releaseSpeedPxS, budget, tier)
+        inertiaRunning = true
+        gestureInProgress = true
+    }
+
+    /** 惯性一帧（由渲染帧循环驱动）；返回是否应继续。 */
+    fun stepFlingFrame(dtMs: Float, decayPerMs: Float, stopThresholdPxS: Float): Boolean {
+        if (!inertiaRunning) return false
+        val next = flingStep(inertiaSpeed, dtMs, decayPerMs)
+        inertiaSpeed = next
+        if (abs(next) <= stopThresholdPxS) {
+            inertiaRunning = false
+            gestureInProgress = false
+            return false
+        }
+        return true
+    }
+
+    /** 开始回弹到 0（真出界，11 §5.2）。 */
+    fun startSpringBack() {
+        springRunning = true
+        gestureInProgress = true
+    }
+
+    /** 回弹结束。 */
+    fun finishSpringBack() {
+        springRunning = false
+        gestureInProgress = false
+        translationPx = 0f
+    }
+
+    /** 手势被取消：**横向位移静默保留、不回弹**（11 §2.5）。 */
+    fun cancelGestureSilently() {
+        inertiaRunning = false
+        inertiaSpeed = 0f
+        springRunning = false
+        gestureInProgress = false
+        overscrollY = 0f
+    }
+
     /**
      * 拖动中累加位移：**1:1 跟手、分方向单侧夹**（11 §3.1 / §5.1）。
      *
@@ -269,6 +375,12 @@ class CourseTableState(
             totalWeeks = semesterWeeks,
             pagePx = page,
         )
+        // 拖动中重锚：走过一整屏就记帐（11 §7.1）
+        val (steps, residual) = WeekPagerMath.reanchorDuringDrag(translationPx, page)
+        if (steps != 0) {
+            commitWeek(syncBaseWeek + steps)
+            translationPx = residual
+        }
     }
 
     /**
@@ -535,6 +647,28 @@ class CourseTableState(
 
     // ═══ 数据装载（由外部调用）══════════════════════════════════════════
 
+    /** 节次时刻表（节次轴与详情浮层共用同一份，10 §2.7 / 12 §6.1）。 */
+    var periodSchedule: List<PeriodTime> by mutableStateOf(emptyList())
+        private set
+
+    /** 写入节次时刻（由 ViewModel 按 `PeriodEntity` 换算后调用）。 */
+    fun applyPeriodSchedule(table: List<PeriodTime>) {
+        periodSchedule = table
+    }
+
+    /** 学期周数（从课表设置读）。 */
+    fun setSemesterWeeks(weeks: Int) {
+        semesterWeeks = weeks.coerceIn(1, 30)
+        syncBaseWeek = syncBaseWeek.coerceIn(1, semesterWeeks)
+        systemWeek = systemWeek.coerceIn(1, semesterWeeks)
+        currentWeek = currentWeek.coerceIn(1, semesterWeeks)
+    }
+
+    /** 每周起始日（1 = 周一，7 = 周日）。 */
+    fun setWeekStartDay(day: Int) {
+        weekStartDay = if (day == 7) 7 else 1
+    }
+
     fun applyLoaded(
         blocks: List<CourseBlock>,
         totalCourseCount: Int,
@@ -583,14 +717,3 @@ fun rememberCourseTableState(): CourseTableState {
     val state = remember { CourseTableState() }
     return state
 }
-
-/**
- * 课表页数据源接口。
- *
- * 刻意定义在**页面侧**而不是 data/ 层：这样页面不 import 任何 data/domain 类型，
- * 由 DI 或 nav 层注入实现（eng-a-core 的 Repository 就位后写一个实现即可）。
- */
-interface CourseTableDataSource
-
-/** 假数据源：契约未就位时让渲染与交互先跑通。 */
-class InMemoryCourseTableDataSource : CourseTableDataSource
