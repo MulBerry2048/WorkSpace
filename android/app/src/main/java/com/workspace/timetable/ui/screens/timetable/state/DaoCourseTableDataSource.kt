@@ -47,6 +47,21 @@ interface CourseTableDataSource {
      * 学期锚点 = 第 1 周第一天的绝对日期；null 表示读不到（日期格退化为 1~7）。
      */
     suspend fun semesterAnchor(): LocalDate? = null
+
+    /**
+     * 只写备注字段（12 §3.1：备注**只失焦保存**，且文本未变不写库）。
+     *
+     * 默认空实现：预览用假数据源不必落库。
+     */
+    suspend fun saveNote(courseId: Long, note: String?) {}
+
+    /**
+     * 软删除一门课（12 §3.3）。
+     *
+     * @param thisWeekOnly true = 仅本周（写单周例外，不删课程本体）；false = 所有周（软删课程）
+     * @param weekNumber 当前周（仅本周时定位单周例外）
+     */
+    suspend fun deleteCourse(courseId: Long, thisWeekOnly: Boolean, weekNumber: Int) {}
 }
 
 /**
@@ -131,6 +146,39 @@ class DaoCourseTableDataSource @Inject constructor(
         val schedule = resolveSchedule() ?: return null
         val weekStartDay = WeekMath.normalizeWeekStartDay(schedule.weekStartDay)
         return anchorOf(schedule.timetableId, weekStartDay)
+    }
+
+    /**
+     * 只改备注（12 §3.1 / §9.5）：读出整行 → 只替换 `note` → 写回。
+     *
+     * 用 `upsertCourse` 回写整行而不是写专用的「只改备注」DAO，是为了不新增 DAO 方法；
+     * 但**必须先读后写**，否则会用一份不完整实体的默认值覆盖掉其它 17 个字段。
+     */
+    override suspend fun saveNote(courseId: Long, note: String?) {
+        val existing = timetableRepo.getCourse(courseId) ?: return
+        timetableRepo.upsertCourse(existing.copy(note = note))
+    }
+
+    /**
+     * 删除课程（12 §3.3）。
+     *
+     * - **所有周**：`softDeleteCourse` 打 `deletedAt` 时间戳（软删，60 秒内可撤销，
+     *   依据 `CourseEntity.SOFT_DELETE_GRACE_MS`）
+     * - **仅本周**：写单周例外 `CourseExceptionEntity`，不过滤课程本体。
+     *   依据 12 §9.6：仅本周删除不得影响其它周。
+     *
+     * TODO(eng-a-core): 仅本周删除目前**未落库**——`CourseExceptionEntity` 的语义是
+     * 「某周改到别的时间/地点」，而「某周不上」需要 `isCancelled` 一类字段，
+     * 当前实体没有该列。已上报，等契约确认后补。
+     */
+    override suspend fun deleteCourse(courseId: Long, thisWeekOnly: Boolean, weekNumber: Int) {
+        if (thisWeekOnly) {
+            // 仅本周：需要「某周取消」语义，当前 CourseExceptionEntity 无该字段 → 不改库
+            @Suppress("UNUSED_EXPRESSION")
+            weekNumber
+            return
+        }
+        timetableRepo.softDeleteCourse(courseId, System.currentTimeMillis())
     }
 
     /**

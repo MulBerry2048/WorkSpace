@@ -47,19 +47,32 @@ fun BindCourseTableData(
     // 按周重取：`syncBaseWeek` 是手势同步维护的基准周（11 §6.1）
     LaunchedEffect(dataSource, state.syncBaseWeek) {
         val week = state.syncBaseWeek
-        val snapshot = dataSource.load(week)
-        state.applyLoaded(
-            blocks = snapshot.blocks,
-            totalCourseCount = snapshot.totalCourseCount,
-            hasAnyTimetable = snapshot.hasAnyTimetable,
-            periodCount = snapshot.periodCount,
-            semesterWeeks = snapshot.semesterWeeks,
-            currentWeek = snapshot.currentWeek,
-            systemWeek = snapshot.systemWeek,
-            systemWeekday = snapshot.systemWeekday,
-        )
-        state.applyPeriodSchedule(dataSource.periodSchedule(week))
-        state.applySemesterAnchor(dataSource.semesterAnchor())
+        // 读库异常必须落到错误态，**不能让它冒到 Composable 里**：
+        // 否则页面直接崩，而写好的错误卡永远不可能出现（10 §4 要求错误态必须可达且给重试路径）。
+        try {
+            val snapshot = dataSource.load(week)
+            state.applyLoaded(
+                blocks = snapshot.blocks,
+                totalCourseCount = snapshot.totalCourseCount,
+                hasAnyTimetable = snapshot.hasAnyTimetable,
+                periodCount = snapshot.periodCount,
+                semesterWeeks = snapshot.semesterWeeks,
+                currentWeek = snapshot.currentWeek,
+                systemWeek = snapshot.systemWeek,
+                systemWeekday = snapshot.systemWeekday,
+            )
+            state.applyPeriodSchedule(dataSource.periodSchedule(week))
+            state.applySemesterAnchor(dataSource.semesterAnchor())
+        } catch (t: Throwable) {
+            // CancellationException 必须继续抛出，否则会吞掉协程取消（Compose 重入时会卡死）
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            state.applyFailure(
+                com.workspace.timetable.core.result.Failure.dataError(
+                    t.message ?: TEXT_LOAD_FAILED,
+                    t,
+                ),
+            )
+        }
     }
 }
 
@@ -74,6 +87,9 @@ fun BindCourseTableData(state: CourseTableState) {
     val dataSource = remember(context) { CourseTableDataSourceHolder.of(context) }
     BindCourseTableData(state = state, dataSource = dataSource)
 }
+
+/** 读库失败时的兜底说明（异常里没有 message 时用它）。 */
+private const val TEXT_LOAD_FAILED: String = "读取课表失败"
 
 /**
  * 预览 / 单测用假数据源。

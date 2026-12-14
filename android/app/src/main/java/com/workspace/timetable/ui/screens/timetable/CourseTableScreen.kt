@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -29,6 +31,7 @@ import com.workspace.timetable.ui.screens.timetable.sheet.DiscardNoteDialog
 import com.workspace.timetable.ui.screens.timetable.state.BindCourseTableData
 import com.workspace.timetable.ui.screens.timetable.state.rememberCourseTableState
 import com.workspace.timetable.ui.tokens.Tokens
+import kotlinx.coroutines.launch
 import com.workspace.timetable.ui.tokens.runtimeDims
 
 /**
@@ -55,11 +58,16 @@ fun CourseTableScreen(
 ) {
     val state = rememberCourseTableState()
     val dims = runtimeDims
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val dataSource = remember(context) {
+        com.workspace.timetable.ui.screens.timetable.state.CourseTableDataSourceHolder.of(context)
+    }
+    val scope = rememberCoroutineScope()
 
     // ── 数据装载（10 §4 / 12 §5）──────────────────────────────────────
     // `BindCourseTableData` 内部用 LaunchedEffect 按 `syncBaseWeek` 取数并调
     // `state.applyLoaded(...)`；这是页面上**唯一**的数据入口。
-    BindCourseTableData(state = state)
+    BindCourseTableData(state = state, dataSource = dataSource)
 
     // ── 一次性路由参数消费（10 §8.1 / 12 §5）───────────────────────────
     // `weekNumber` > 0 跳到该周；`courseId` > 0 定位并高亮。
@@ -78,6 +86,13 @@ fun CourseTableScreen(
         while (true) {
             state.refreshNow()
             kotlinx.coroutines.delay(60_000L)
+        }
+    }
+    // 底部提示条 2 秒后自动消失（「已删除」不能一直挂着）
+    LaunchedEffect(state.toastText) {
+        if (state.toastText != null) {
+            kotlinx.coroutines.delay(TOAST_DURATION_MS)
+            state.clearToast()
         }
     }
 
@@ -165,7 +180,12 @@ fun CourseTableScreen(
                 maxHeight = dims.sheetMaxHeight,
                 onScopeChange = { state.switchScope(it) },
                 onNoteChange = { state.updateNote(it) },
-                onNoteBlur = { state.commitNote { _, _ -> } },
+                onNoteBlur = {
+                    // 备注只失焦保存（12 §3.1）；未改动时不写库
+                    state.commitNote { courseId, note ->
+                        scope.launch { dataSource.saveNote(courseId, note) }
+                    }
+                },
                 onEdit = {
                     state.editFromDetail(alreadyOnBackStack = false, onNavigate = onNavigate)
                 },
@@ -184,7 +204,19 @@ fun CourseTableScreen(
             DeleteConfirmDialog(
                 courseName = pending.courseName,
                 scope = pending.scope,
-                onConfirm = { state.confirmDelete { } },
+                onConfirm = {
+                    state.confirmDelete { pendingDelete ->
+                        scope.launch {
+                            dataSource.deleteCourse(
+                                courseId = pendingDelete.courseId,
+                                thisWeekOnly = pendingDelete.scope ==
+                                    com.workspace.timetable.ui.screens.timetable.logic
+                                        .CourseDetailLogic.Scope.THIS_WEEK,
+                                weekNumber = state.visualWeek,
+                            )
+                        }
+                    }
+                },
                 onCancel = { state.cancelDelete() },
             )
         }
@@ -244,4 +276,7 @@ private fun CourseTableTopBar(
         onLeadingClick = onOpenDrawer,
     )
 }
+
+/** 底部提示条显示时长（2 秒）；「已删除」「已调整本周」都在这个时长后消失。 */
+private const val TOAST_DURATION_MS: Long = 2_000L
 

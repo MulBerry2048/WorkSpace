@@ -190,11 +190,13 @@ internal fun CourseBlockCard(
         opacity = effectiveOpacity,
         tone = Course.TextTone.Auto,
     )
-    val blockWidth = (columnWidth - 2.dp)
+    // 块宽 = 列宽 − 2 × 1dp 缝，且不小于 8dp（10 §2.4 逐字）
+    val blockWidth = (columnWidth - GridGeometry.BLOCK_GAP.dp * 2)
+        .coerceAtLeast(GridGeometry.MIN_BLOCK_WIDTH.dp)
 
     Box(
         modifier = modifier
-            .width(blockWidth.coerceAtLeast(8.dp))
+            .width(blockWidth)
             .height(blockHeight)
             .background(
                 color = baseColor.copy(alpha = effectiveOpacity),
@@ -238,22 +240,28 @@ internal fun CourseBlockCard(
                 )
             }
         } else {
-            Column {
+            // 必须 `fillMaxWidth`：`Column` 默认按子项内容宽排版，
+            // 不加约束时 Text 的可用宽度会被算成「内容宽」，
+            // 汉字按 1 字宽折行 → 出现「大学物/理」这种异常折行。
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = block.name,
                     style = Tokens.Type.blockTitle.copy(fontSize = titleFontSizeSp.sp),
                     color = textColor,
                     maxLines = cappedLines,
-                    // 不加「…」截断符（10 §9 第 15 条）：放不下的整行不画
+                    // 不加「…」截断符（10 §3.1：放不下的整行不画）
                     overflow = TextOverflow.Clip,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 if (!hideLocationRow) {
                     Text(
                         text = block.location.orEmpty(),
                         style = Tokens.Type.micro,
                         color = textColor.copy(alpha = 0.85f),
+                        // 教室行单行、超出直接裁切（10 §3.1 逐字）
                         maxLines = 1,
                         overflow = TextOverflow.Clip,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

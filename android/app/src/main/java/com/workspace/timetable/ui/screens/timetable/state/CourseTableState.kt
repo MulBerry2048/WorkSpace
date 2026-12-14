@@ -412,11 +412,6 @@ class CourseTableState {
         return false
     }
 
-    /** 回弹结束（弹簧到 0 后调用）。 */
-    fun settleToZero() {
-        translationPx = 0f
-    }
-
     /** 惯性滑行一帧（11 §4.4）。 */
     fun flingStep(speed: Float, dtMs: Float, decayPerMs: Float): Float {
         val page = pagePx(densityForGeometry)
@@ -705,12 +700,6 @@ class CourseTableState {
     /** 是否还在 `P=1` 这类退化几何下（pagePx 为 0 时不响应手势）。 */
     val geometryValid: Boolean
         get() = pagePx(densityForGeometry) > 0f
-
-    /** 位移绝对值是否超过一屏（调试与断言用）。 */
-    fun translationInScreens(): Float {
-        val page = pagePx(densityForGeometry)
-        return if (page <= 0f) 0f else abs(translationPx) / page
-    }
 }
 
 /** 从课表页打开课程编辑页时的来源标记（12 §8.3）。 */
