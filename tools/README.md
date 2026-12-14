@@ -174,6 +174,8 @@ $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF       # True 才算有 BO
 修复：`.gitattributes` 改 `*.ps1 -text`（禁止任何规范化，保原始字节）
 ```
 
+> 注：当时是 18 个脚本；现在 19 个（后来新增了 `privacy-guard.ps1`）。这处保留「18」是因为它记录的是**事故发生时的数量**。
+
 它与另一个已知事故构成一对：
 
 | 事故 | 形状 |
@@ -307,7 +309,7 @@ privacy-guard.ps1 在 ubuntu-latest + pwsh 7 上：**从未执行过**
 | `PSVersion` / `PSEdition` / `OS` / `DirSep` | 确认跑在 Linux + Core，分隔符是 `/` |
 | 仓库顶层内容列表 | 对照「输出」目录名是否以正确编码出现 |
 | `Test-Path 输出` 的布尔值 | 直接回答「中文目录名能否被识别」 |
-| `.ps1` 的 BOM / CRLF / LF 计数 | 确认 `-text` 规则下 checkout 出来的字节与 Windows 一致 |
+| `.ps1` 的 BOM / CRLF / LF 计数 | 确认 `-text` 规则下 checkout 出来的字节与仓库里一致（当前应为 `BOM=True` / `CRLF=0`） |
 | `git rev-parse HEAD` / `git status --porcelain` | 确认 checkout 干净 |
 
 **三种可能的结果及其含义：**
@@ -328,9 +330,20 @@ privacy-guard.ps1 在 ubuntu-latest + pwsh 7 上：**从未执行过**
 |---|---|---|
 | 相对路径计算 | 原写 `$doc.Replace($RepoDir + "\", "")`，Linux 上 `$RepoDir` 用 `/`，Replace 找不到目标 → 日志打绝对路径 | 改为按 `[IO.Path]::DirectorySeparatorChar` 取平台分隔符，并兜底替换另一种 |
 | `输出/` 目录 | 中文目录名，Linux 上能否识别**未实测** | 加降级：找不到时打 WARN + 打印尝试路径 + 打印仓库顶层内容，且**不静默通过**（汇总里显式列「跳过项」） |
-| `*.ps1` 的 `-text` 规则 | git 原样存储 blob，checkout 到 Linux 不转换（保持 BOM + CRLF） | pwsh 7 在 Linux 上能执行带 BOM 的脚本；该风险由 smoke step 打印实际字节来确认 |
+| `*.ps1` 的 `-text` 规则 | git **原样存储 blob**，不做任何规范化（既不改换行、也不剥 BOM）。当前 19 个脚本的实际字节是 **BOM + 纯 LF（CRLF=0）**；`-text` 保证它们 checkout 到任何平台都是这个字节。 | 无需处置。但要理解 `-text` 的语义是「禁止规范化」，不是「保 CRLF」——见下方警告 |
 | 大小写敏感 | Linux 文件系统大小写敏感、Windows 不敏感；若有仅大小写不同的路径会冲突 | 已检查：338 个跟踪文件**无大小写重复**，此风险为零 |
 | `core.hooksPath` | 是**本地配置**，CI 里不会自动设，钩子不在 CI 生效 | 无影响：CI 靠 workflow 强制，钩子只服务本地「防手滑」 |
+| `.githooks/pre-commit` | 是 `#!/bin/sh` 脚本：**绝不能有 BOM，也必须是 LF**（BOM 会让 sh 把 `\xEF\xBB\xBF#!/bin/sh` 当成命令名；CRLF 会让 `sh` 报 `\r: not found`） | 已实测：前 8 字节 `23 21 2F 62 69 6E 2F 73`（`#!/bin/sh`），BOM=False，CRLF=0 ✅ |
+
+> ⚠️ **不要把这些 `.ps1` 改成 CRLF。**
+> 它们现在是 **BOM + 纯 LF**（19 个逐个实测，CRLF 全为 0），Windows 的 PS 5.1 与 Linux 的 pwsh 7 都能正确执行；
+> 改 CRLF 只会制造整文件 diff，且没有任何收益。**真正必须保的是 BOM**（PS 5.1 解析中文的前提），不是 CRLF。
+>
+> 两种脚本对换行的要求不同，别混：
+> | 脚本类型 | BOM | 换行 | 为什么 |
+> |---|---|---|---|
+> | `.ps1`（PowerShell） | **必须** | LF 即可 | BOM 是 PS 5.1 按 UTF-8 而非 GBK 解析中文的前提；换行两种都吃 |
+> | `.githooks/pre-commit`（sh） | **绝不能有** | **必须 LF** | sh 会把 BOM 当成命令的一部分；CRLF 会报 `\r: not found` |
 
 > **这一节存在的理由**：我们反复吃过「本地能跑 ≠ 别人那能跑」的亏——未跟踪文件未入库（本地能编译、HEAD 破窗）、`.gitattributes` 剥 BOM（本地能跑、clone 后 18 个脚本全炸）、钩子 shebang 坏了（「拦住了」但钩子从未运行）。第 3 层要跨操作系统跑，是同一类风险的放大版。**承认「没验证过」比假装验证过安全。**
 
