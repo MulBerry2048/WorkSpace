@@ -146,6 +146,126 @@ if ($unresolved.Count -eq 0) {
 }
 
 Write-Host ""
+Write-Host "=== ③ Noop 绑定 vs 真实实现（第 4 类孤儿接线：占位实现未替换）===" -ForegroundColor Cyan
+#
+# 【它防的是什么】
+# 真实实现已经写好，但 DI 绑定还指着 Noop，界面上的日志说「尚未接入」。
+# 实例（本工程真实发生过）：DomainModule 的 bindAutoBackupRunner(impl: NoopAutoBackupRunner)
+#   而 BackupRepository 的 autoBackup 早已实现
+#   → 用户以为有 7 份滚动备份，实际一份都没有，且不会报错、不会崩溃。
+#
+# 【为什么只 WARN 不阻断】
+# 有些 Noop 是有意保留的：实现它需要某个依赖（如 Context / 系统能力），
+# 而那个依赖当前不可得。这类「明知故留」不该挡住交付，但必须打印出来，
+# 让人知道「这里有个功能没接」，而不是假装它接好了。
+$noopBindings = @()
+$diDir = Join-Path $pkg "di"
+if (Test-Path $diDir) {
+    $diFiles = Get-ChildItem $diDir -Recurse -Filter *.kt -ErrorAction SilentlyContinue
+    foreach ($df in $diFiles) {
+        $dlines = [System.IO.File]::ReadAllLines($df.FullName, [System.Text.Encoding]::UTF8)
+        for ($k = 0; $k -lt $dlines.Length; $k++) {
+            # 匹配形如：fun bindXxx(impl: NoopYyy): Zzz  /  bindXxx(impl: NoopYyy)
+            #         也匹配全限定名：impl: com.x.y.NoopZzz
+            #
+            # 【为什么要把点号纳入 —— 反向验证暴露的漏判】
+            # 我第一版只写 `(Noop\w+|\w*No[Oo]p\w+)`，它匹配不了 `com.a.b.NoopC`，
+            # 于是「注入一个合法的 Noop 绑定」时检查器完全没反应（假通过）。
+            # 现在把限定名段也吞进来，再取最后一段判 Noop。
+            $m = [regex]::Match($dlines[$k], '\b(?:bind\w+)\s*\(\s*\w+\s*:\s*((?:[a-zA-Z_]\w*\.)*(?:Noop\w+|NoOp\w+))\s*\)')
+            if (-not $m.Success) { continue }
+            $noopFull = $m.Groups[1].Value
+            # 取最后一段作为类名（去掉包名）
+            $noopClass = ($noopFull -split '\.')[-1]
+            $lineNo = $k + 1
+
+            # 从 Noop 类的声明里找出它实现的接口
+            $iface = ""
+            foreach ($sf in (Get-ChildItem $pkg -Recurse -Filter *.kt -ErrorAction SilentlyContinue)) {
+                $slines = [System.IO.File]::ReadAllLines($sf.FullName, [System.Text.Encoding]::UTF8)
+                for ($q = 0; $q -lt $slines.Length; $q++) {
+                    if ($slines[$q] -match ("\b(?:class|object)\s+" + [regex]::Escape($noopClass) + "\b")) {
+                        # 形如 class NoopXxx : SomeInterface {   或  class NoopXxx(...) : SomeInterface
+                        $im = [regex]::Match($slines[$q], ':\s*([A-Z]\w*)')
+                        if ($im.Success) { $iface = $im.Groups[1].Value }
+                        break
+                    }
+                }
+                if ($iface) { break }
+            }
+
+            # 找该接口是否存在「非 Noop」的实现类
+            #
+            # 【正则为什么必须这么宽 —— 一次实测的反向验证】
+            # 我第一版用：
+            #   '\bclass\s+(\w+)\s*(?:@\w+\s*)?(?:\([^)]*\))?\s*:\s*[^\{]*\bIFACE\b'
+            # 结果漏掉了真实实现，把「已修好的孤儿接线」误报成「无真实实现」。
+            # 漏的原因是真实声明长这样（Kotlin 的注解可以带包名点号，构造器参数还能跨行）：
+            #   class AutoBackupRunnerImpl @Inject constructor(
+            #       private val repo: BackupRepository,
+            #       ...
+            #   ) : AutoBackupRunner
+            #   → `\([^)]*\)` 匹配不了跨行参数，且 `:` 与接口之间隔了很多行。
+            #
+            # 所以改成「按类取整块文本再判」：从 class 声明行开始，累积到出现 `{` 或空行，
+            # 在这段里找接口名。这样跨行构造器与多个注解都不影响。
+            $realImpls = @()      # ★ 必须在 if 之前初始化：为空时 $realImpls.Contains() 会抛 null 调用
+            if ($iface) {
+                $escIface = [regex]::Escape($iface)
+                foreach ($sf in (Get-ChildItem $pkg -Recurse -Filter *.kt -ErrorAction SilentlyContinue)) {
+                    $slines = [System.IO.File]::ReadAllLines($sf.FullName, [System.Text.Encoding]::UTF8)
+                    for ($si = 0; $si -lt $slines.Length; $si++) {
+                        $cm = [regex]::Match($slines[$si], '\bclass\s+([A-Z]\w*)')
+                        if (-not $cm.Success) { continue }
+                        $implName = $cm.Groups[1].Value
+                        if ($implName -match 'Noop|NoOp') { continue }
+
+                        # 从声明行往后拼最多 12 行，直到遇到 `{`（类体开始）或连续空行
+                        $chunk = $slines[$si]
+                        for ($sj = $si + 1; $sj -lt [Math]::Min($si + 12, $slines.Length); $sj++) {
+                            $chunk += "`n" + $slines[$sj]
+                            if ($slines[$sj] -match '\{') { break }
+                            if ([string]::IsNullOrWhiteSpace($slines[$sj]) -and $sj -gt $si + 3) { break }
+                        }
+                        if ($chunk -match ("\b" + $escIface + "\b")) {
+                            if (-not $realImpls.Contains($implName)) { $realImpls += $implName }
+                        }
+                    }
+                }
+            }
+
+            $noopBindings += [pscustomobject]@{
+                File      = $df.Name
+                Line      = $lineNo
+                NoopClass = $noopClass
+                Interface = $(if ($iface) { $iface } else { '(未识别接口)' })
+                RealImpls = $realImpls
+            }
+        }
+    }
+}
+
+if ($noopBindings.Count -eq 0) {
+    Write-Host "  通过：di/ 下没有 Noop 绑定" -ForegroundColor Green
+} else {
+    $orphan = @($noopBindings | Where-Object { $_.RealImpls.Count -gt 0 })
+    Write-Host ("  统计：di/ 下 Noop 绑定 {0} 处，其中「真实实现已存在但绑定仍指 Noop」{1} 处" -f $noopBindings.Count, $orphan.Count) -ForegroundColor DarkGray
+    foreach ($nb in $noopBindings) {
+        if ($nb.RealImpls.Count -gt 0) {
+            Write-Host ("  ⚠ {0}:{1}  {2} 绑定仍指向 {3}" -f $nb.File, $nb.Line, $nb.Interface, $nb.NoopClass) -ForegroundColor Yellow
+            Write-Host ("      而真实实现已存在：{0}" -f ($nb.RealImpls -join ', ')) -ForegroundColor Yellow
+            Write-Host ("      危害：功能看起来接了，实际走的是空实现；不报错、不崩溃，最难发现") -ForegroundColor DarkYellow
+        } else {
+            Write-Host ("    · {0}:{1}  {2} → {3}（无真实实现，属有意保留）" -f $nb.File, $nb.Line, $nb.Interface, $nb.NoopClass) -ForegroundColor DarkGray
+        }
+    }
+    if ($orphan.Count -gt 0) {
+        Write-Host "  处置：把绑定改指真实实现，或确认 Noop 是有意保留并在 KDoc 写明原因" -ForegroundColor Yellow
+        Write-Host "  ★ 本项只 WARN 不阻断（有意保留的 Noop 不该挡住交付，但必须被看见）" -ForegroundColor DarkGray
+    }
+}
+
+Write-Host ""
 if ($fail -eq 0) {
     Write-Host "DI 注入图自查：通过 ✓" -ForegroundColor Green
     Write-Host "（注意：这是 L1 静态推断，不能替代 hiltJavaCompileDebug 的真实校验；但能提前抓出裸 Context 与漏绑定。）" -ForegroundColor DarkGray

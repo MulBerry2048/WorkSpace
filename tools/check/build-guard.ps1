@@ -29,26 +29,84 @@ $ErrorActionPreference = "Stop"
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 # ═══════════════════════════════════════════════════ 定位工程与日志目录
+#
+# 【命名规范（总组长要求）：不许用裸 $RepoRoot】
+# 同一个 `$RepoRoot` 在本工程历史上有两种语义，已造成 3 次错误传递：
+#   · arch-check 等      ：$RepoRoot = <仓库>\android   （指 android/）
+#   · placeholder-check  ：$RepoRoot = <仓库>           （指仓库根）
+# 现在统一用带语义后缀的变量，`$RepoRoot` 仅作临时别名并标注 deprecated：
+#   $RepoDir    仓库根（含 .git 的那层）
+#   $AndroidDir android/ 目录（含 gradlew.bat 的那层）
+#   $SessionDir 会话目录（临时/ 所在的那层；交付后可能不存在，本脚本会自建）
+#   $PkgDir     包根 com\workspace\timetable
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
-    $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-    # 脚本在 <对话>/临时/检查/，工程在 <对话>/仓库/android
-    $RepoRoot = Join-Path $here "..\..\仓库\android"
+    # 【双探测：每层同时查 自身\.git 与 自身\仓库\.git】
+    # 本工程有两种布局：
+    #   ① 交付后：脚本在 <仓库根>\tools\check\  → 祖先链上「自身\.git」命中
+    #   ② 会话期：脚本在 <对话目录>\临时\检查\  → 祖先链上没有 .git，
+    #             .git 在 「<对话目录>\仓库\.git」（**兄弟目录，不是祖先**）
+    # 只向上探测 .git 在布局②必然失败，必须同时查兄弟目录。
+    $probe = $PSScriptRoot
+    $repoRootFound = $null
+    while ($probe) {
+        if (Test-Path (Join-Path $probe ".git")) { $repoRootFound = $probe; break }
+        $sibling = Join-Path $probe "仓库"
+        if (Test-Path (Join-Path $sibling ".git")) { $repoRootFound = $sibling; break }
+        $parent = Split-Path $probe -Parent
+        if ($parent -eq $probe) { break }
+        $probe = $parent
+    }
+    if (-not $repoRootFound) {
+        Write-Host "[ERROR] 找不到仓库根（从 $PSScriptRoot 向上探测 .git 失败，exit 4）" -ForegroundColor Red
+        exit 4
+    }
+    $RepoDir = $repoRootFound
+} else {
+    # 调用方显式传了 -RepoRoot：兼容「传 android 目录」与「传仓库根」两种历史习惯
+    $given = (Resolve-Path $RepoRoot -ErrorAction SilentlyContinue)
+    if (-not $given) {
+        Write-Host "[ERROR] 指定目录不存在：$RepoRoot（exit 4）" -ForegroundColor Red
+        exit 4
+    }
+    $givenPath = $given.Path
+    if (Test-Path (Join-Path $givenPath "gradlew.bat")) {
+        # 传的是 android/
+        $AndroidDir = $givenPath
+        $RepoDir    = Split-Path $AndroidDir -Parent
+    } else {
+        # 传的是仓库根
+        $RepoDir    = $givenPath
+        $AndroidDir = Join-Path $RepoDir "android"
+    }
 }
-if (-not (Test-Path $RepoRoot)) {
-    Write-Host "[ERROR] 工程目录不存在：$RepoRoot（exit 4）" -ForegroundColor Red
+if (-not $AndroidDir) { $AndroidDir = Join-Path $RepoDir "android" }
+$SessionDir = Split-Path $RepoDir -Parent
+$PkgDir     = Join-Path $AndroidDir "app\src\main\java\com\workspace\timetable"
+$RepoRoot   = $AndroidDir   # @deprecated 仅为兼容旧代码，新代码请用 $RepoDir / $AndroidDir
+
+if (-not (Test-Path $AndroidDir)) {
+    Write-Host "[ERROR] 工程目录不存在：$AndroidDir（exit 4）" -ForegroundColor Red
     exit 4
 }
-$RepoRoot = (Resolve-Path $RepoRoot).Path
-$gradlew = Join-Path $RepoRoot "gradlew.bat"
+$AndroidDir = (Resolve-Path $AndroidDir).Path
+$gradlew = Join-Path $AndroidDir "gradlew.bat"
 if (-not (Test-Path $gradlew)) {
     Write-Host "[ERROR] 找不到 gradlew.bat：$gradlew（exit 4）" -ForegroundColor Red
     exit 4
 }
 
-$tempRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-$logDir = Join-Path $tempRoot "构建日志"
-$lockDir = Join-Path $tempRoot "构建锁"
-New-Item -ItemType Directory -Force -Path $logDir, $lockDir | Out-Null
+# 锁与日志：从 $SessionDir 派生，**找不到就自建**
+# 交付后买方没有 临时/ 目录，必须能自建，否则第一次构建就失败。
+$logDir  = Join-Path $SessionDir "临时\构建日志"
+$lockDir = Join-Path $SessionDir "临时\构建锁"
+try {
+    foreach ($d in @($logDir, $lockDir)) {
+        if (-not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+    }
+} catch {
+    Write-Host "[ERROR] 日志/锁目录创建失败：$($_.Exception.Message)（exit 4）" -ForegroundColor Red
+    exit 4
+}
 if (-not (Test-Path $logDir)) {
     Write-Host "[ERROR] 日志目录不可写：$logDir" -ForegroundColor Red
     exit 4

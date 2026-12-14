@@ -301,8 +301,62 @@ try {
     $summaryPath = Join-Path $logDir ("ascii-test-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
 
     $sb = New-Object System.Text.StringBuilder
+    # ── 三样「缺一即无效」的元信息 + 自动作废自检 ──────────────────
+    #
+    # 为什么必须记这三样：
+    # 本工程曾把「09:30 那次测试通过」当成「当前代码通过」引用了十几份报告，
+    # 而那之后测试文件在 11:07 被改过、修复提交 4d16b91 在 11:14 才落地。
+    # 结论是「曾经通过」，但被当成了「现在通过」。
+    #
+    # 光写「时刻 + commit」还要人去比对，不构成机制。
+    # 所以这里让脚本自己算「被测源码 mtime 最大值」，
+    # 若它晚于本次构建开始时刻 → 直接打「结果可能过期」。
+    $headNow = ""
+    try {
+        Push-Location $RepoRoot
+        $headNow = (& git rev-parse HEAD 2>$null | Select-Object -First 1)
+        Pop-Location
+    } catch { try { Pop-Location } catch { } }
+    if ([string]::IsNullOrWhiteSpace($headNow)) { $headNow = "(git 不可用)" }
+
+    $srcMaxMtime = $null
+    try {
+        $srcRoot = Join-Path $RepoRoot "app\src"
+        if (Test-Path $srcRoot) {
+            $newest = Get-ChildItem $srcRoot -Recurse -Filter *.kt -ErrorAction SilentlyContinue |
+                      Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($newest) { $srcMaxMtime = $newest.LastWriteTime }
+        }
+    } catch { }
+
+    $staleWarn = ""
+    if ($srcMaxMtime -and $srcMaxMtime -gt $buildStart) {
+        $staleWarn = "⚠ 结果可能已过期：被测源码 mtime 最大值 $($srcMaxMtime.ToString('HH:mm:ss')) 晚于构建开始 $($buildStart.ToString('HH:mm:ss'))"
+    }
+
     [void]$sb.AppendLine("# run-tests-ascii.ps1 运行摘要")
-    [void]$sb.AppendLine("# 时刻: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
+    [void]$sb.AppendLine("# ============================================================")
+    [void]$sb.AppendLine("# 本摘要的三样元信息缺一即视为无效：")
+    [void]$sb.AppendLine("#   ① 验证时刻（精确到秒）")
+    [void]$sb.AppendLine("#   ② 当时 HEAD（代码变了结论就作废）")
+    [void]$sb.AppendLine("#   ③ 被测源码 mtime 最大值（证明测的是定稿后的代码）")
+    [void]$sb.AppendLine("# ============================================================")
+    [void]$sb.AppendLine("验证时刻  : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
+    [void]$sb.AppendLine("当时 HEAD : $headNow")
+    if ($srcMaxMtime) {
+        [void]$sb.AppendLine("源码 mtime: $($srcMaxMtime.ToString('yyyy-MM-dd HH:mm:ss'))  (app\src 下最新 .kt)")
+    } else {
+        [void]$sb.AppendLine("源码 mtime: (无法获取)")
+    }
+    [void]$sb.AppendLine("构建开始  : $($buildStart.ToString('yyyy-MM-dd HH:mm:ss'))")
+    if ($staleWarn) {
+        [void]$sb.AppendLine("")
+        [void]$sb.AppendLine("# ★★★ $staleWarn")
+        [void]$sb.AppendLine("# ★★★ 处置：复跑一次；在此之前的任何「通过」结论不可用于交付说明。")
+    } else {
+        [void]$sb.AppendLine("新鲜度    : OK（源码 mtime 早于构建开始，测的是当前代码）")
+    }
+    [void]$sb.AppendLine("")
     [void]$sb.AppendLine("# 【为什么在 ASCII 副本跑】主仓库路径含中文 + JDK sun.jnu.encoding=GBK，")
     [void]$sb.AppendLine("#   Gradle 写入 test worker 的 classpath 文件路径会乱码，JVM 找不到测试类。")
     [void]$sb.AppendLine("#   根因与实测证据见提交 4d16b91。这不是绕过问题，是绕开一个已定位的环境缺陷。")

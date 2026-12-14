@@ -1,4 +1,4 @@
-# 自检工具（tools/）
+﻿# 自检工具（tools/）
 
 本目录是「里程碑持久性检查」的实现。**任一检查退步，即代表对应里程碑被破坏。**
 
@@ -134,7 +134,65 @@ while ($probe) {
 
 ---
 
-## 五、几个检查背后的「为什么」
+## 五、交付前必做清单（七条全过才算「可交付」）
+
+| # | 检查项 | 命令 | 通过标准 |
+|---|---|---|---|
+| ① | 工作区 == HEAD | `git diff HEAD --stat` | 输出为空 |
+| ② | 与远端同步 | `git rev-list --left-right --count HEAD...origin/main` | `0	0`（两个 0） |
+| ③ | 单测有实测证据 | 查 `app/build/test-results/testDebugUnitTest/*.xml` | `tests=N failures=0`，**XML 的 mtime 晚于被测源码 mtime**，且摘要里记了当时的 HEAD |
+| ④ | **干净 clone 全量自检** | `git clone <repo> <新目录>`，再 `tools\check\check-all.ps1 -SkipBuild` | 总 `EXIT=0`（「已裁定保留」项非 0 不阻断） |
+| ⑤ | **脚本 BOM 保留** | `git check-attr text -- tools/check/arch-check.ps1` | 输出 `text: unset`；且 blob 前 3 字节 = `EF BB BF` |
+| ⑥ | APK 可复现 | 比对 `输出/*.apk` 的 SHA256 | 与 `输出/版本说明.md` 记录的值一致 |
+| ⑦ | 台账双路径 | 把 `临时/` 改名后跑 `placeholder-check` 与 `todo-check` | 仍 `EXIT=0`（自动用 `tools/contracts/`） |
+
+### 第 ⑤ 条的关键陷阱：不能用 PowerShell 管道判 BOM
+
+```powershell
+# ❌ 错：管道会丢掉 BOM，导致误判「BOM 丢了」
+git cat-file blob <sha> | Out-String        # 结果里首字符不是 U+FEFF
+
+# ✅ 对：用 cmd /c 重定向取原始字节
+cmd /c "git cat-file blob <sha> > $tmp"
+$b = [System.IO.File]::ReadAllBytes($tmp)
+$b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF       # True 才算有 BOM
+```
+
+这跟「`adb exec-out screencap -p` 必须用 `cmd /c` 重定向」是同一个陷阱：**PowerShell 的管道与 `>` 重定向会破坏二进制与 BOM**。用错工具会把好文件判成坏的。
+
+### 为什么第 ④ ⑤ 两条不可省
+
+本工程实测过一次「只有交付才暴露」的缺陷：
+
+```
+本地：18 个 .ps1 全部 UTF-8 with BOM，跑得好好的 → 本地测试永远绿
+入库：.gitattributes 里 `*.ps1 text eol=crlf` 让 git 做文本规范化，
+      而规范化会连 BOM 一起剥掉 → 索引里存的是无 BOM 内容
+买方：clone 出来 → PS 5.1 见无 BOM → 按系统 ANSI 代码页（GBK）解析中文
+      → 满屏「意外的标记」「字符串缺少终止符」→ 18 个脚本一个都跑不起来
+修复：`.gitattributes` 改 `*.ps1 -text`（禁止任何规范化，保原始字节）
+```
+
+它与另一个已知事故构成一对：
+
+| 事故 | 形状 |
+|---|---|
+| 未跟踪文件被引用方提交 | 本地能**编译** ≠ 别人能编译（HEAD 破窗） |
+| `.ps1` BOM 被 git 剥掉 | 本地能**运行** ≠ 别人能运行 |
+
+**共同形状：「本地状态」与「仓库状态」不一致，而本地测试无法发现。唯一检测方法是「从干净 clone 跑一遍」。**
+
+### 诚实声明
+
+本工程曾把「源码里 19 个 `@Test`」当作「19/19 通过」引用了十几份报告，后经核查发现证据链断裂（最后一次真实成功早于测试文件的修改），于 **2026-12-14 12:20:09** 补做实测才使该声明成立。
+
+同类情况还有：`build-guard` 的 5 个退出码中，`exit 0` 与 `exit 1` 在交付时**尚未全部实测**——我们明确标注「未测」而不是「通过」。
+
+**原则：任何「通过」类结论，必须附「验证时刻 + 当时 HEAD」；若源码在那之后变过，结论自动作废。**
+
+---
+
+## 六、几个检查背后的「为什么」
 
 ### `fake-data-check` 为什么分三段
 
@@ -180,7 +238,7 @@ WARN （不阻断） ：净减少 —— 正常重构/替换也会命中，打�
 
 ---
 
-## 六、维护约定
+## 七、维护约定
 
 1. 新增检查脚本时，**必须**：
    - UTF-8 **with BOM** 保存（本机只有 PowerShell 5.1，无 BOM 会按 GBK 解析中文导致语法错误）
