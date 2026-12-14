@@ -12,6 +12,13 @@ import javax.inject.Inject
 /**
  * 用户与系统簇 5 个数据面的**真实实现**（生产装配用）。
  *
+ * ## 命名约定
+ *
+ * 一律用 `Dao*` 前缀，与全工程既有惯例对齐
+ * （`DaoTodoDataPort` / `DaoCourseTableDataSource` / `DaoPlanDataPort` / `DaoCourseEditRepo`）。
+ * **不引入 `Real*` 或 `Store*` 前缀**——两种前缀表示同一类东西会让后来者猜。
+ * 唯一例外是关于页的 `AppInfoAboutSource`：它不是 DAO 来源而是构建常量来源，故单列命名。
+ *
  * ## 本文件的位置与作用
  *
  * 本簇此前只有 Fake 实现，`ScreenBindings.kt` 调用页面时依赖默认参数落到 Fake 上，
@@ -44,7 +51,7 @@ import javax.inject.Inject
  * `putAndVerify` 返回 false 即表示写后读回不一致，此时抛异常，由页面转成
  * 「保存失败，请重试」提示（40 §6.4：写失败界面保持新值、不回滚）。
  */
-class StoreProfileSettings @Inject constructor(
+class DaoProfileSettings @Inject constructor(
     private val store: SettingsStore,
 ) : ProfileSettingsSource {
 
@@ -226,7 +233,7 @@ class DaoProfileStats @Inject constructor(
  *   与真实建库种子表同源（此处以常量表表达；若 eng-a-core 的 `AppSeed` 暴露快照，
  *   改成读它即可，届时只有本文件一行要改）。
  */
-class StoreSettingsSummary @Inject constructor(
+class DaoSettingsSummary @Inject constructor(
     private val store: SettingsStore,
     private val timetableRepository: TimetableRepository,
     private val todoRepository: TodoRepository,
@@ -313,7 +320,7 @@ class StoreSettingsSummary @Inject constructor(
  * 即「写库成功但界面要等下次重组才变」。这一缺口在回报中标注，需 eng-c-design 的
  * 主题来源暴露写入面后接上（本文件改三行）。
  */
-class StoreAppearanceSource @Inject constructor(
+class DaoAppearanceSource @Inject constructor(
     private val store: SettingsStore,
     private val timetableRepository: TimetableRepository,
     private val systemProbe: AppearanceSystemProbe? = null,
@@ -400,7 +407,7 @@ interface AppearanceApplier {
  *
  * 也就是说：**本类不会伪造「导出成功」，但「清空」存在提示与实际不符的已知问题。**
  */
-class StoreDataManageSource @Inject constructor(
+class DaoDataManageSource @Inject constructor(
     private val store: SettingsStore,
     private val timetableRepository: TimetableRepository,
     private val todoRepository: TodoRepository,
