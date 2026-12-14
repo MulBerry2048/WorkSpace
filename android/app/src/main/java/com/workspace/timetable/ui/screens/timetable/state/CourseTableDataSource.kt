@@ -44,8 +44,9 @@ fun BindCourseTableData(
     state: CourseTableState,
     dataSource: CourseTableDataSource,
 ) {
-    // 按周重取：`syncBaseWeek` 是手势同步维护的基准周（11 §6.1）
-    LaunchedEffect(dataSource, state.syncBaseWeek) {
+    // 按周重取：`syncBaseWeek` 是手势同步维护的基准周（11 §6.1）；
+    // `dataRevision` 是写库后的重读信号（删除 / 仅本周跳过写完必须重取，否则界面还是旧课块）
+    LaunchedEffect(dataSource, state.syncBaseWeek, state.dataRevision) {
         val week = state.syncBaseWeek
         // 读库异常必须落到错误态，**不能让它冒到 Composable 里**：
         // 否则页面直接崩，而写好的错误卡永远不可能出现（10 §4 要求错误态必须可达且给重试路径）。

@@ -214,6 +214,9 @@ fun CourseTableScreen(
                                         .CourseDetailLogic.Scope.THIS_WEEK,
                                 weekNumber = state.visualWeek,
                             )
+                            // 写完库必须重读：仅本周删除写的是 course_exception，
+                            // 不重读界面还挂着旧课块（用户会以为没删）
+                            state.invalidateData()
                         }
                     }
                 },

@@ -2,6 +2,7 @@ package com.workspace.timetable.ui.screens.timetable.state
 
 import android.content.Context
 import com.workspace.timetable.data.db.entity.CourseEntity
+import com.workspace.timetable.data.db.entity.CourseExceptionEntity
 import com.workspace.timetable.data.db.entity.ScheduleEntity
 import com.workspace.timetable.data.db.entity.TimetableEntity
 import com.workspace.timetable.data.settings.SettingsStore
@@ -11,6 +12,7 @@ import com.workspace.timetable.domain.repository.TimetableRepository
 import com.workspace.timetable.domain.time.WeekMath
 import com.workspace.timetable.domain.timetable.PeriodSchedule
 import com.workspace.timetable.domain.timetable.TimetableTimes
+import com.workspace.timetable.ui.screens.timetable.logic.CourseWeekFilter
 import com.workspace.timetable.ui.screens.timetable.logic.PeriodMath
 import com.workspace.timetable.ui.screens.timetable.logic.PeriodTime
 import com.workspace.timetable.ui.screens.timetable.model.CourseBlock
@@ -92,14 +94,43 @@ class DaoCourseTableDataSource @Inject constructor(
             ScheduleEntity.MAX_SEMESTER_WEEKS,
         )
         val week = baseWeek.coerceIn(1, semesterWeeks)
+        // 该课表下的全部单周例外（读一次，按周过滤在合并时做；表很小，不必再写 DAO 查询）。
+        //
+        // **不得用 runCatching 包住**：横滑换周会让 `BindCourseTableData` 的 LaunchedEffect
+        // 取消上一次读取，而 `runCatching` 会把 CancellationException 一并吞掉、
+        // 再用 getOrDefault 变成「没有例外」——结果就是刚被「仅本周删除」的那一周
+        // 在换周后又把课块画回来（实测复现）。取消必须继续抛出，真异常才降级为空表。
+        val exceptions = try {
+            configRepo.getExceptions(schedule.id)
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            emptyList()
+        }
         val weekStartDay = WeekMath.normalizeWeekStartDay(schedule.weekStartDay)
         val today = LocalDate.now()
         val anchor = anchorOf(schedule.timetableId, weekStartDay)
         val systemWeek = WeekMath.weekIndexOf(anchor, today).coerceIn(1, semesterWeeks)
 
-        val blocks = allCourses
+        val rawBlocks = allCourses
             .filter { isWeekHit(it.weekBits, week) }
             .map { it.toBlock(week = week) }
+        // 单周例外叠加（03 §2.14 / 10 §5：**不得**直接读主表星期与节次）。
+        // 少了这一步，「仅本周删除」就算写了库，界面也没可见变化（D7）。
+        val blocks = CourseWeekFilter.apply(
+            week = week,
+            blocks = rawBlocks,
+            exceptions = exceptions.map {
+                CourseWeekFilter.ExceptionRow(
+                    courseId = it.courseId,
+                    weekIndex = it.weekIndex,
+                    dayOfWeek = it.dayOfWeek,
+                    startPeriod = it.startPeriod,
+                    endPeriod = it.endPeriod,
+                    skipped = it.skipped,
+                )
+            },
+        )
 
         return CourseTableSnapshot(
             blocks = blocks,
@@ -160,22 +191,36 @@ class DaoCourseTableDataSource @Inject constructor(
     }
 
     /**
-     * 删除课程（12 §3.3）。
+     * 删除课程（12 §3.3 / 03 §2.14）。
      *
      * - **所有周**：`softDeleteCourse` 打 `deletedAt` 时间戳（软删，60 秒内可撤销，
      *   依据 `CourseEntity.SOFT_DELETE_GRACE_MS`）
-     * - **仅本周**：写单周例外 `CourseExceptionEntity`，不过滤课程本体。
-     *   依据 12 §9.6：仅本周删除不得影响其它周。
+     * - **仅本周**：往 `course_exception` 写一行 `skipped = true`，主表行**完全不动**。
+     *   依据 12 §9.6 / 03 §10.2 第 18 条：仅本周删除必须写例外表的「本周不上」，
+     *   **不得**软删主表行（那会让用户选「仅本周」后从此每学期都没有那节课）。
      *
-     * TODO(eng-a-core): 仅本周删除目前**未落库**——`CourseExceptionEntity` 的语义是
-     * 「某周改到别的时间/地点」，而「某周不上」需要 `isCancelled` 一类字段，
-     * 当前实体没有该列。已上报，等契约确认后补。
+     * 主表原值来源：`dayOfWeek / startPeriod / endPeriod` 按 `CourseExceptionEntity` 注释要求
+     * 「skipped 为真时本列无意义，填主表原值」——先从主表读出该行（含软删行也要能读，
+     * 但软删后本就不渲染，这里按未删行处理）。
+     *
+     * 幂等：`TimetableConfigRepository.upsertException` 已按「课程 + 周次」先查旧行拿主键再覆盖
+     * （03 §4.2「同一（课程, 周次）只有一条例外」），所以同一周重复删不会长行。
      */
     override suspend fun deleteCourse(courseId: Long, thisWeekOnly: Boolean, weekNumber: Int) {
         if (thisWeekOnly) {
-            // 仅本周：需要「某周取消」语义，当前 CourseExceptionEntity 无该字段 → 不改库
-            @Suppress("UNUSED_EXPRESSION")
-            weekNumber
+            // 周号非法时**不得回落成所有周删除**（12 §7：那会误删整学期）
+            if (weekNumber < 1) return
+            val course = timetableRepo.getCourse(courseId) ?: return
+            configRepo.upsertException(
+                CourseExceptionEntity(
+                    courseId = courseId,
+                    weekIndex = weekNumber,
+                    dayOfWeek = course.dayOfWeek,
+                    startPeriod = course.startPeriod,
+                    endPeriod = course.endPeriod,
+                    skipped = true,
+                ),
+            )
             return
         }
         timetableRepo.softDeleteCourse(courseId, System.currentTimeMillis())

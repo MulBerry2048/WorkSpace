@@ -199,6 +199,20 @@ class CourseTableState {
     var toastText: String? by mutableStateOf(null)
         private set
 
+    /**
+     * 数据重读信号：每次写入（删除 / 仅本周跳过）后自增一次。
+     *
+     * `BindCourseTableData` 的 `LaunchedEffect` 以它为第二个键，自增即重新取一次数。
+     * 不加这个信号的话，「仅本周删除」写库成功了界面却还挂着旧课块——用户看到的仍是没删。
+     */
+    var dataRevision: Int by mutableStateOf(0)
+        private set
+
+    /** 请求重新读一次课表数据（写完库后调）。 */
+    fun invalidateData() {
+        dataRevision++
+    }
+
     // ═══ 路由参数（一次性）══════════════════════════════════════════════
     fun consumeRouteParams() {
         // 一次性参数被消费后必须清除，否则复用目的地会重放（10 §8.1）
