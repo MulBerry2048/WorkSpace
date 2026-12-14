@@ -20,11 +20,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -78,6 +80,8 @@ fun TodoTimeline(
      * （30 号文档第 9 节第 9 条）。
      */
     onDoubleTap: ((viewportWidth: Double, tapX: Double) -> Unit)? = null,
+    /** 事件块（待办/课程/日程合并），由调用方按绝对日期装好。空表 = 只画底色与刻度。 */
+    blocks: List<TimelineBlock> = emptyList(),
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         TimelineTitleRow(onOpenSettings = onOpenSettings)
@@ -104,6 +108,7 @@ fun TodoTimeline(
                 nowMinuteOfToday = nowMinuteOfToday,
                 viewDateIsToday = viewDateIsToday,
                 eventMinHeight = eventMinHeight,
+                blocks = blocks,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
@@ -312,7 +317,7 @@ private fun TimelineRuler(
     }
 }
 
-/** 事件区：纵向可滚动；当前时刻竖线与圆点叠加其上。 */
+/** 事件区：天底色 + 事件块 + 当前时刻竖线。 */
 @Composable
 private fun TimelineEventArea(
     spanHours: Double,
@@ -322,18 +327,63 @@ private fun TimelineEventArea(
     nowMinuteOfToday: Double?,
     viewDateIsToday: Boolean,
     eventMinHeight: Dp,
+    blocks: List<TimelineBlock>,
     modifier: Modifier = Modifier,
 ) {
     // Tokens.Color.* 是 @Composable getter，先在组合作用域取好
     val bandColor = Tokens.Color.bgSubtle.copy(alpha = 0.5f)
     val dividerColor = Tokens.Color.divider
     val nowColor = Tokens.Color.now
+    val doneTextColor = Tokens.Color.textTertiary
     Canvas(modifier = modifier.fillMaxWidth()) {
         val perHour = TimelineZoom.pxPerHour(size.width.toDouble(), spanHours)
         if (perHour <= 0.0) return@Canvas
         val span = TimelineZoom.clampSpan(spanHours)
+        val minBlockPx = eventMinHeight.toPx()
 
         drawDayBands(scrollPx, perHour, bandColor, dividerColor)
+
+        // 事件块：按绝对日期定位到对应天列，纵向按分钟定位（§3.8）
+        blocks.forEach { block ->
+            val dayStartPx = block.absoluteDayIndex * TimelineZoom.dayWidthPx(
+                size.width.toDouble(), span,
+            ) - scrollPx
+            // 块宽 = 一天宽度减去两侧 2dp 内缩，避免相邻天的块贴在一起
+            val inset = 2.dp.toPx()
+            val left = dayStartPx + inset
+            val right = dayStartPx + TimelineZoom.dayWidthPx(size.width.toDouble(), span) - inset
+            if (right <= 0f || left >= size.width) return@forEach
+
+            val topMinute = block.startMinute ?: block.endMinute ?: return@forEach
+            val bottomMinute = block.endMinute ?: block.startMinute ?: return@forEach
+            val top = topMinute / 60.0 * perHour
+            // 高度有下限：过短的事件也要能点到（§3.8 最小高度）
+            val bottom = maxOf(bottomMinute / 60.0 * perHour, top + minBlockPx.toDouble())
+            // 显式转 Float：Offset 的公开构造器只吃 (Float, Float)，
+            // 传 Double 会命中 internal 的 packedValue 构造器
+            val leftF = left.toFloat()
+            val topF = top.toFloat()
+            val widthF = (right - left).toFloat()
+            val heightF = (bottom - top).toFloat()
+
+            val blockColor = if (block.done) block.color.copy(alpha = 0.4f) else block.color
+            drawRoundRect(
+                color = blockColor,
+                topLeft = Offset(leftF, topF),
+                size = Size(widthF, heightF),
+                cornerRadius = CornerRadius(4.dp.toPx()),
+            )
+            // 完成态加一个内缩描边，避免只靠透明度区分（深浅色下都看得见）
+            if (block.done) {
+                drawRoundRect(
+                    color = doneTextColor,
+                    topLeft = Offset(leftF, topF),
+                    size = Size(widthF, heightF),
+                    cornerRadius = CornerRadius(4.dp.toPx()),
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+            }
+        }
 
         // 当前时刻红线：只要「今天」那一列在视口内就画（第 9 节第 54 条），
         // 不限定「视图日期正好是今天」。
@@ -355,10 +405,6 @@ private fun TimelineEventArea(
                 )
             }
         }
-
-        // 事件块由上层数据驱动（当前契约未提供课程 / 日程块装载，见回报「数据缺口」一节）。
-        @Suppress("UNUSED_EXPRESSION")
-        eventMinHeight
     }
 }
 

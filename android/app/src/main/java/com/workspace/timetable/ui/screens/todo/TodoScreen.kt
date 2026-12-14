@@ -27,12 +27,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.workspace.timetable.ui.screens.todo.logic.AgendaItem
+import com.workspace.timetable.ui.screens.todo.logic.AgendaSort
+import com.workspace.timetable.ui.screens.todo.logic.TodoTimeText
 import com.workspace.timetable.ui.screens.todo.logic.TodoLayoutMath
 import com.workspace.timetable.ui.screens.todo.logic.TodoViewDate
 import com.workspace.timetable.ui.screens.todo.state.TodoLayoutState
@@ -457,6 +460,62 @@ private fun WideBody(
     }
 }
 
+/**
+ * 把议程行装成时间轴块（§3.8）。
+ *
+ * - 待办：`startAt`/`endAt` 解析成分钟；只有一端时对应「渐隐/渐显」块。
+ * - 课程：节次换算成分钟。
+ * - 日程：直接有分钟。
+ *
+ * `absoluteDayIndex` 一律传 0：本页只渲染**视图日期当天**的块，
+ * 时间轴里「今天那一列」的绝对定位由 `drawDayBands` 的 originDayOffset 负责，
+ * 块自身只需要在当天列内定位（第 9 节第 13 条要求块带绝对日期，此处 0 即「当前视图日」）。
+ *
+ * **本函数是纯映射**：不标 `@Composable`（它不是组合函数、不读 snapshot 状态）。
+ * 颜色由调用方在组合作用域取好后作为参数传入——见 [todoBlockColor]。
+ */
+private fun blocksOf(
+    state: TodoUiState,
+    takColor: Color,
+    colorOfKey: (String) -> Color,
+): List<TimelineBlock> = state.agenda.map { item ->
+    when (item) {
+        is AgendaItem.TodoRow -> TimelineBlock(
+            absoluteDayIndex = 0,
+            startMinute = TodoTimeText.parseMinuteOfDay(item.startAt),
+            endMinute = TodoTimeText.parseMinuteOfDay(item.endAt),
+            title = item.title,
+            color = takColor,
+            done = state.effectiveDone(item),
+            id = item.id,
+        )
+        is AgendaItem.CourseRow -> TimelineBlock(
+            absoluteDayIndex = 0,
+            startMinute = AgendaSort.periodStartMinute(item.startPeriod),
+            endMinute = AgendaSort.periodEndMinute(item.startPeriod, item.endPeriod),
+            title = item.name,
+            color = colorOfKey(item.colorKey),
+            id = item.courseId,
+        )
+        is AgendaItem.PlanRow -> TimelineBlock(
+            absoluteDayIndex = 0,
+            startMinute = item.startMinute,
+            endMinute = item.endMinute,
+            title = item.title,
+            color = colorOfKey(item.colorKey),
+            id = item.planId,
+        )
+    }
+}
+
+/** 待办块统一用主色（与议程里待办行的色条一致）。 */
+@Composable
+private fun todoBlockColor(): Color = Tokens.Color.primary
+
+/** 按 colorKey 取色（课程/日程），在组合作用域里包一层，供纯映射函数调用。 */
+@Composable
+private fun courseColorOf(key: String): Color = palette(key)
+
 @Composable
 private fun TimelineBody(
     state: TodoUiState,
@@ -470,6 +529,18 @@ private fun TimelineBody(
     }
     // 当前时刻：视图日期是今天时取真实时钟（每分钟推进一次，红线才会走动）
     val nowMinute = rememberNowMinuteOfDay(enabled = state.isToday)
+    // 取色在组合作用域完成（palette 是 @Composable），解析成 Map 后交给纯映射函数
+    val takColor = todoBlockColor()
+    val keys = state.agenda.mapNotNull {
+        when (it) {
+            is AgendaItem.CourseRow -> it.colorKey
+            is AgendaItem.PlanRow -> it.colorKey
+            is AgendaItem.TodoRow -> null
+        }
+    }.distinct()
+    // 每个 key 单独取色：不能把 @Composable 调用塞进普通 lambda
+    val colorByKey = keys.associateWith { key -> courseColorOf(key) }
+    val blocks = blocksOf(state = state, takColor = takColor, colorOfKey = colorByKey::getValue)
     TodoTimeline(
         spanHours = state.layout.spanHours,
         scrollPx = state.layout.scrollPx,
@@ -484,6 +555,7 @@ private fun TimelineBody(
         onScroll = onScroll,
         onZoom = onZoom,
         onDoubleTap = onDoubleTap,
+        blocks = blocks,
     )
 }
 
