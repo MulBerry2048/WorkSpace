@@ -48,6 +48,10 @@ import kotlin.time.Duration.Companion.milliseconds
  * 40 个，194 个参数会让类在启动时被校验器拒绝（编译通过、安装成功、一启动就崩）。因此每组
  * ≤40 项，令牌本体 [DesignTokens] 只有 10 个参数，194 项以成员属性转发。
  * **新增令牌必须同时改：分组类、令牌本体、亮色实例、暗色实例、[TokenAudit] 的期望数。**
+ *
+ * 另有一组 [SupplementalSizeTokens]（4 项：开关轨道 40×22、圆点 18、状态点 6）**不计入 194**，
+ * 它是 41/42/43 号文档正文引用、04 号文档未列进令牌表的几何值，收进来是为了消灭页面里的字面量。
+ * 验收时 **194 这个数字仍按 04 号文档口径核**，补充组单独核。
  */
 object Tokens {
 
@@ -240,23 +244,25 @@ object Tokens {
             @Composable @ReadOnlyComposable get() = Tokens.current.colors2.cSlate
 
         /**
-         * 按颜色键取色板色（04 §2.4 / 10 §3.1）。未知键回落 [cSlate]。
+         * 按颜色键取色板色。**未知键回落 [cSlate]**（10 §3.1 渲染口径）。
          *
-         * 注意两处文档的边界（04 与 10 各说了一件事，不是同一件事）：
-         *  - 本函数服务「渲染」：给一个已落库的 key，取它的颜色。未知 → `slate`（10 §3.1 原文
-         *    「未知 key 一律回落 slate」）。
-         *  - 「默认取色」（课程没有颜色时该给哪个 key）是另一件事，见 [contentKeyForSeed]，
-         *    按 04 §2.4 的 id 取模规则算，未知 → 7 个内容色之一。
+         * ⚠️ 与 [contentKeyForSeed] 是**两件事**，别混：
+         * - 本函数回答「手里已有 key，画什么色」→ 渲染，未知回落**灰**（渲染必须有确定结果）；
+         * - [contentKeyForSeed] 回答「没有颜色，该分配哪个 key」→ 分配，只在 **7 个内容色**里取，**永不回落灰**
+         *   （灰是完成态专用色）。
+         * 一句话：**渲染可以回落到灰，分配永远不回落到灰。**
          */
         @Composable
         @ReadOnlyComposable
         fun ofKey(key: String): ComposeColor = palette(key)
 
         /**
-         * 按 04 §2.4「默认取色规则」的归一化种子取一个**内容色**：
-         * `下标 = ((id % 7) + 7) % 7`，7 为内容色个数；灰（slate）不是内容色，永不由此返回。
+         * 按 04 §2.4「默认取色规则」的归一化种子取一个**内容色键**：
+         * `下标 = ((id % 7) + 7) % 7`，7 为内容色个数；灰（slate）不是内容色，**永不由此返回**。
          *
          * 这是确定性规则，同一批数据每次算出的颜色相同，便于复现与比对。
+         *
+         * ⚠️ 与 [ofKey] 是两件事（详见 [ofKey] 的说明）。
          */
         @Composable
         @ReadOnlyComposable
@@ -511,6 +517,16 @@ object Tokens {
         val emptyMaxHeight: Dp @Composable @ReadOnlyComposable get() = Tokens.current.sizes3.emptyMaxHeight
         /** 节次分段最小宽 40dp。 */
         val periodSegMinWidth: Dp @Composable @ReadOnlyComposable get() = Tokens.current.sizes3.periodSegMinWidth
+
+        // ── 补充尺寸（4 项，不计入 194，见 SupplementalSizeTokens）─────────────
+        /** 开关轨道宽 40dp（05 §5.1「轨道尺寸 40 × 22dp」）。 */
+        val switchTrackWidth: Dp @Composable @ReadOnlyComposable get() = Tokens.current.supplemental.switchTrackWidth
+        /** 开关轨道高 22dp。 */
+        val switchTrackHeight: Dp @Composable @ReadOnlyComposable get() = Tokens.current.supplemental.switchTrackHeight
+        /** 开关圆点直径 18dp（距四周各 2dp，行程 18dp）。 */
+        val switchKnobSize: Dp @Composable @ReadOnlyComposable get() = Tokens.current.supplemental.switchKnobSize
+        /** 状态提示圆点直径 6dp（权限提示条、状态行）。 */
+        val warningDotSize: Dp @Composable @ReadOnlyComposable get() = Tokens.current.supplemental.warningDotSize
     }
 
     /**
@@ -1048,9 +1064,50 @@ data class MotionTokens(
     }
 }
 
+/**
+ * 补充尺寸令牌（4 项）。
+ *
+ * **不是 04 号文档第 1 节列出的 194 项之一**，而是 41/42/43 号文档正文里写死、06 §4.3 又重复引用
+ * 的几个控件几何值。把它们收进令牌而不是让各页面写字面量，理由与 04 §1 的硬约定一致：
+ * 颜色只允许出现在令牌表里，尺寸同理只允许出现在令牌表里。
+ *
+ * 因此：
+ * - [TokenAudit.TOTAL] 仍是 **194**（04 号文档口径，验收按它核）；
+ * - 本组单独计数为 `SUPPLEMENT`，见 [TokenAudit.SUPPLEMENT]；
+ * - 这些都是**尺寸**不是颜色，所以不影响「暗色项数 == 浅色项数」这条。
+ *
+ * 来源逐项：
+ * | 字段 | 值 | 来源 |
+ * |---|---|---|
+ * | [switchTrackWidth] | 40dp | 05 §5.1「轨道尺寸 40 × 22dp」、04 §4.3 |
+ * | [switchTrackHeight] | 22dp | 同上 |
+ * | [switchKnobSize] | 18dp | 05 §5.1「圆点尺寸 18dp，距轨道四周各 2dp」 |
+ * | [warningDotSize] | 6dp | 05 §8.2 提醒卡权限提示条的状态点、42 号文档状态行 |
+ */
+@Immutable
+data class SupplementalSizeTokens(
+    /** 开关轨道宽 40dp。 */
+    val switchTrackWidth: Dp,
+    /** 开关轨道高 22dp。 */
+    val switchTrackHeight: Dp,
+    /** 开关圆点直径 18dp（距轨道四周各 2dp，行程 = 40 − 18 − 2×2 = 18dp）。 */
+    val switchKnobSize: Dp,
+    /** 状态提示圆点直径 6dp（权限提示条、状态行）。 */
+    val warningDotSize: Dp,
+) {
+    init {
+        require(TOKEN_COUNT == 4) { "SupplementalSizeTokens 应为 4 项，实际 $TOKEN_COUNT" }
+    }
+
+    companion object {
+        const val TOKEN_COUNT: Int = 4
+    }
+}
+
 /** 比例组（4 项，04 §1.5）。无单位小数。 */
 @Immutable
 data class RatioTokens(
+
     /** `--timeline-min-span` 1/24。 */
     val timelineMinSpan: Float,
     /** `--timeline-max-span` 5/1440。 */
@@ -1132,6 +1189,13 @@ data class DesignTokens(
     val fontsFamily: FontFamilyTokens,
     /** 缓动 4 项。 */
     val easing: EasingTokens,
+    /**
+     * 补充尺寸 4 项（开关轨道 40×22、圆点 18、状态点 6）。
+     *
+     * **不计入 194**：194 是 04 号文档第 1 节的口径，本组是 41/42/43 号文档正文引用、
+     * 04 号文档未列进令牌表的几何值。放在这里是为了消灭各页面的字面量。
+     */
+    val supplemental: SupplementalSizeTokens,
 ) {
     /** 本令牌集包含的令牌总项数，恒为 194。 */
     val tokenCount: Int get() = TokenAudit.TOTAL
@@ -1368,6 +1432,12 @@ val LightTokens: DesignTokens = DesignTokens(
         easeAccelerate = CubicBezierEasing(0.3f, 0f, 1f, 1f),
         easeSpring = CubicBezierEasing(0.34f, 1.56f, 0.64f, 1f),
     ),
+    supplemental = SupplementalSizeTokens(
+        switchTrackWidth = 40.dp,
+        switchTrackHeight = 22.dp,
+        switchKnobSize = 18.dp,
+        warningDotSize = 6.dp,
+    ),
 )
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -1470,10 +1540,19 @@ object TokenAudit {
     /** 缓动组项数（04 §1.6：4）。 */
     const val EASING: Int = EasingTokens.TOKEN_COUNT
 
-    /** 总项数，恒为 194。 */
+    /** 总项数，恒为 194（04 号文档第 1 节口径，验收按此核）。 */
     const val TOTAL: Int = COLOR + SIZE + FONT + MOTION + RATIO + FONT_FAMILY + EASING
 
-    /** 分组明细，供验收对照 04 §1 的小计。 */
+    /**
+     * 补充尺寸项数（4）：开关轨道 40×22、圆点 18、状态点 6。
+     *
+     * **不计入 [TOTAL]**——04 号文档第 1 节没有这 4 项，它们是 41/42/43 号文档正文引用、
+     * 06 §4.3 又重复引用的几何值。单列出来是为了让「194」这个验收数字保持干净，
+     * 同时让页面不必写 `40.dp` / `22.dp` / `18.dp` 字面量。
+     */
+    const val SUPPLEMENT: Int = SupplementalSizeTokens.TOKEN_COUNT
+
+    /** 分组明细，供验收对照 04 §1 的小计（合计恒 194，不含补充组）。 */
     val groups: List<Pair<String, Int>>
         get() = listOf(
             "颜色" to COLOR,
@@ -1485,7 +1564,11 @@ object TokenAudit {
             "缓动" to EASING,
         )
 
-    /** 分组项数之和是否等于 194。 */
+    /** 补充尺寸明细（4 项，**不计入 194**，见 [SUPPLEMENT]）。 */
+    val supplementalGroups: List<Pair<String, Int>>
+        get() = listOf("补充尺寸" to SUPPLEMENT)
+
+    /** 分组项数之和是否等于 194（04 号文档口径）。 */
     val isConsistent: Boolean get() = groups.sumOf { it.second } == 194
 }
 
@@ -1573,15 +1656,27 @@ object Course {
     const val AUTO_CONTRAST_THRESHOLD: Double = 3.0
 }
 
-/**
- * 按颜色键取色板色（**渲染**口径：未知键回落 `slate`，见 [Course.renderKey]）。
- *
- * 之所以是 @Composable：色板取自令牌集，必须跟随主题（虽然 8 个色板深浅色同值，
- * 仍统一走令牌，避免出现第二套色值来源）。
- */
-@Composable
-@ReadOnlyComposable
-internal fun palette(key: String): ComposeColor {
+    /**
+     * 按颜色键取色板色（**渲染**口径：未知键回落 `slate`，见 [Course.renderKey]）。
+     *
+     * ═══ 两条取色路径的区别（总组长已批准定稿，不要以为是同一件事）═══
+     *
+     * 04 §2.4 与 10 §3.1 对「未知 key」给了两个看起来矛盾的结论。它们其实回答的是**两个不同问题**，
+     * 本文件把两件事拆成两个函数，各自遵守各自文档：
+     *
+     * | 问题 | 函数 | 规则 | 依据 |
+     * |---|---|---|---|
+     * | 「我手里有一个 key，要画成什么颜色？」（渲染） | [palette] / `Tokens.Color.ofKey` | 未知键 → **slate** | 10 §3.1「未知 key 一律回落 slate」——渲染必须给出确定结果，不能让课块消失 |
+     * | 「这门课没有颜色，该分给它哪个 key？」（默认取色） | `Tokens.Color.contentKeyForSeed` | 只在 **7 个内容色**里取，`((id%7)+7)%7` | 04 §2.4「归一化成 7 个内容色之一」——灰是完成态专用，绝不能分给内容 |
+     *
+     * 一句话记法：**渲染可以回落到灰，分配永远不回落到灰。**
+     *
+     * 之所以是 @Composable：色板取自令牌集，必须跟随主题（虽然 8 个色板深浅色同值，
+     * 仍统一走令牌，避免出现第二套色值来源）。
+     */
+    @Composable
+    @ReadOnlyComposable
+    internal fun palette(key: String): ComposeColor {
     val c = Tokens.current.colors
     return when (Course.renderKey(key)) {
         "blue" -> c.cBlue

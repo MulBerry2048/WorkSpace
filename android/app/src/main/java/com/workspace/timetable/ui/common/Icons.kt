@@ -320,20 +320,18 @@ fun LockFontScale(content: @Composable () -> Unit) {
 }
 
 /**
- * 顶栏图标到 [Glyph] 的映射（`TopBarGlyph` 定义在 TopBar.kt）。
+ * 顶栏图标（04 §7.2「顶栏图标 24dp」）。
  *
- * 顶栏图标统一 24dp（04 §7.2「顶栏图标 24dp」），纯装饰——描述由外层按钮统一给
+ * **类型边界说明（重要，避免调用方各写一套适配）**：
+ * `ui/common` 只有**一个**图标语义枚举 [Glyph]，顶栏不引入第二个窄类型。
+ * 因此顶栏的图标参数一律写 `Glyph.Plus` / `Glyph.Back` / `Glyph.Settings` 等，
+ * **不存在** `TopBarGlyph` 这个类型（它曾经存在，已按公共 API 责任原则删除——
+ * 让调用方在 `Glyph` 与 `TopBarGlyph` 之间来回转换，会把同一个适配问题复制到每个页面）。
+ *
+ * 绘制由 [GlyphIcon] 承担，尺寸固定 24dp；纯装饰，描述由外层按钮统一给
  * （05 §10.1：图标按钮的内容描述写动作结果，不写图标形状）。
  */
 @Composable
-internal fun TopBarGlyphIcon(glyph: TopBarGlyph) {
-    val target = when (glyph) {
-        TopBarGlyph.Back -> Glyph.Back
-        TopBarGlyph.Menu -> Glyph.Menu
-        TopBarGlyph.Close -> Glyph.Close
-        TopBarGlyph.Settings -> Glyph.Settings
-        TopBarGlyph.Add -> Glyph.Plus
-        TopBarGlyph.Import -> Glyph.Import
-    }
-    GlyphIcon(glyph = target, size = 24.dp, contentDescription = null)
+internal fun TopBarGlyphIcon(glyph: Glyph) {
+    GlyphIcon(glyph = glyph, size = 24.dp, contentDescription = null)
 }

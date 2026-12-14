@@ -506,14 +506,19 @@ fun WorkspaceSwitch(
     ) {
         Box(
             modifier = Modifier
-                .size(width = 40.dp, height = 22.dp)
+                // 轨道 40×22dp（05 §5.1，令牌 Tokens.Dim.switchTrackWidth/Height）
+                .size(width = Tokens.Dim.switchTrackWidth, height = Tokens.Dim.switchTrackHeight)
                 .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
                 .background(trackColor),
         ) {
             Box(
                 modifier = Modifier
-                    .padding(start = 2.dp + (18.dp * progress), top = 2.dp)
-                    .size(18.dp)
+                    // 圆点 18dp、距四周各 2dp、行程 18dp（05 §5.1）
+                    .padding(
+                        start = 2.dp + (Tokens.Dim.switchKnobSize * progress),
+                        top = 2.dp,
+                    )
+                    .size(Tokens.Dim.switchKnobSize)
                     .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
                     .background(Tokens.Color.bgSurface),
             )

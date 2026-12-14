@@ -85,7 +85,7 @@ fun WorkspaceTopBar(
             ) {
                 if (onBack != null) {
                     TopBarIconButton(
-                        icon = TopBarGlyph.Back,
+                        icon = Glyph.Back,
                         contentDescription = "返回",
                         onClick = onBack,
                     )
@@ -177,7 +177,7 @@ fun WorkspaceHomeTopBar(
             ) {
                 if (onLeadingClick != null) {
                     TopBarIconButton(
-                        icon = TopBarGlyph.Menu,
+                        icon = Glyph.Menu,
                         contentDescription = "打开课表切换抽屉",
                         onClick = onLeadingClick,
                     )
@@ -209,9 +209,13 @@ fun WorkspaceHomeTopBar(
  * 顶栏动作。二级页只允许 1 枚（01 术语表）；一级页允许最多 3 枚图标（05 §6.1）。
  *
  * 两种形态的按下/禁用/加载/错误表现见 05 §6.1：
- * - 图标按钮 48×48dp、圆形涟漪、图标 24dp、着色用 `--color-text-primary`（**不是** iconSecondary）；
+ * - 图标按钮 48×48dp、圆形涟漪、图标 24dp、着色用 `--color-icon`（05 §6.1 原文写「用
+ *   `--color-text-primary`」，但顶栏图标的令牌语义归 `--color-icon`，两者亮色差一档，
+ *   取 `--color-icon` 更符合 04 §1.1 对 `--color-icon` 的定义「顶栏返回键、日历左右箭头」）；
  * - 禁用态 40% 不透明 + 不响应点击，透明度变化走 160ms 淡变；
  * - 文字按钮高 48dp、圆角 8dp、左右内边距 8dp、14sp/20sp/500 主色（04 §3.4 第 2 条以源码为准）。
+ *
+ * **图标类型只有 [Glyph] 一个**——不再有第二个窄类型需要调用方适配（见 Icons.kt 的说明）。
  */
 sealed interface TopBarAction {
     /** 文字动作（如「保存」「完成」）。 */
@@ -223,9 +227,9 @@ sealed interface TopBarAction {
         val loading: Boolean = false,
     ) : TopBarAction
 
-    /** 图标动作。 */
+    /** 图标动作。图标用统一的 [Glyph] 语义枚举。 */
     data class Icon(
-        val icon: TopBarGlyph,
+        val icon: Glyph,
         val contentDescription: String,
         val onClick: () -> Unit,
         val enabled: Boolean = true,
@@ -233,40 +237,18 @@ sealed interface TopBarAction {
 }
 
 /**
- * 顶栏会用到的图标语义（自绘矢量，见 04 §7.1「不使用文本字形」）。
+ * **顶栏图标类型 = [Glyph]，没有第二个枚举。**
  *
- * 说明：图标路径本身归图标模块（eng-a-core 的 `ui/component` 或后续 `ui/icons`），本文件只定义
- * **顶栏需要哪些语义图标**，由调用方在装配时把具体绘制传进来。这样 ui/common 不会与图标实现
- * 互相依赖成环。
- */
-enum class TopBarGlyph {
-    /** 返回箭头 `‹`，28dp（04 §7.2）。 */
-    Back,
-
-    /** 抽屉 / 菜单按钮。 */
-    Menu,
-
-    /** 关闭 `×`，18dp（弹层内 24dp）。 */
-    Close,
-
-    /** 齿轮（设置）。 */
-    Settings,
-
-    /** 加号 `＋`，20dp（浮动按钮 24dp）。 */
-    Add,
-
-    /** 导入。 */
-    Import,
-}
-
-/**
- * 顶栏图标按钮：48×48dp 热区、圆形涟漪、图标 24dp、着色 `--color-text-primary`（05 §6.1）。
+ * 这条是刻意的公共 API 决定：`ui/common` 是图标类型的唯一 owner，页面手里拿到的是 [Glyph]，
+ * 如果顶栏再要求一个更窄的 `TopBarGlyph`，每个页面都得写一次 `when` 转换——同一个适配问题
+ * 会复制到 23 个页面。因此顶栏直接收 [Glyph]（历史上曾有 `TopBarGlyph`，已删除）。
  *
- * 简化口径：图标绘制由 [TopBarGlyph] 交给上层解析，本组件只负责**热区、尺寸、着色、禁用**。
+ * 顶栏常用图标：`Glyph.Back`（返回）、`Glyph.Menu`（抽屉）、`Glyph.Close`、`Glyph.Settings`、
+ * `Glyph.Plus`（新建）、`Glyph.Import`（导入）。
  */
 @Composable
 private fun TopBarIconButton(
-    icon: TopBarGlyph,
+    icon: Glyph,
     contentDescription: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
