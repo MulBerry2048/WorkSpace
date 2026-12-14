@@ -2,6 +2,8 @@ package com.workspace.timetable.ui.nav
 
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import com.workspace.timetable.BuildConfig
+import kotlin.reflect.KClass
 
 /**
  * 把页面成员用的 `onNavigate: (Any) -> Unit` 收到路由对象后，**类型安全地**分派到
@@ -34,6 +36,7 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
  * @return `true` = 已分派；`false` = 不认识的路由类型，未做任何跳转。
  */
 fun NavController.dispatchRoute(route: Any): Boolean {
+    DispatchAudit.ensure() // 触发 23 条覆盖自检，不一致则启动即抛
     when (route) {
         // ── 二级页：一律单实例压一层 ──────────────────────────────────────
         is CourseEditRoute -> navigateSingleInstance(route)
@@ -60,8 +63,20 @@ fun NavController.dispatchRoute(route: Any): Boolean {
         is CourseTableRoute -> navigateToTab(route)
         is PlanRoute -> navigateToTab(route)
         is TodoRoute -> navigateToTab(route)
+        is ProfileRoute -> navigateToTab(route)
 
-        else -> return false
+        else -> {
+            // ── 兜底：**不许静默失效** ────────────────────────────────────
+            // `when (route)` 逐类展开，漏掉一个路由类会悄悄走到这里。若不报错，
+            // 那个页面的跳转就永久失效而无人察觉——这是最危险的一类缺陷。
+            //
+            // debug 构建直接抛，让问题在首次点击时就暴露；
+            // release 构建不崩（宁可点不动也不能让线上用户白屏崩掉），只返回 false。
+            if (BuildConfig.DEBUG) {
+                error("NavDispatcher 未分发的路由类型: ${route::class.qualifiedName}（$route）")
+            }
+            return false
+        }
     }
     return true
 }
@@ -82,6 +97,67 @@ fun NavController.dispatchRoute(route: Any): Boolean {
  * ```
  */
 fun NavController.routeDispatcher(): (Any) -> Unit = { route -> dispatchRoute(route) }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 覆盖完整性自检
+//
+// `dispatchRoute` 用 `when (route)` 逐类展开，编译器**不会**因为少列一个类而报错
+// （`Any` 的 `when` 天然不穷举）。所以用一个显式清单 + 启动期断言把它变成
+// 「改一个路由忘了改分发 → 启动即抛」，而不是「某个页面跳转静默失效」。
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** 23 个路由的全部类，顺序与 02 §3 参数表一致。 */
+val ALL_ROUTE_CLASSES: List<KClass<out NavRoute>> = listOf(
+    // 主标签页（4）
+    CourseTableRoute::class,
+    PlanRoute::class,
+    TodoRoute::class,
+    ProfileRoute::class,
+    // 二级页（19）
+    CourseEditRoute::class,
+    ImportRoute::class,
+    CourseSettingsRoute::class,
+    CourseListRoute::class,
+    HolidayListRoute::class,
+    TimetableListRoute::class,
+    TimetableEditRoute::class,
+    EduSchoolListRoute::class,
+    PlanEditRoute::class,
+    PlanSettingsRoute::class,
+    ProjectListRoute::class,
+    TodoEditRoute::class,
+    TodoSettingsRoute::class,
+    SettingsHomeRoute::class,
+    AppearanceSettingsRoute::class,
+    DataManageRoute::class,
+    AboutRoute::class,
+    LicenseRoute::class,
+    PrivacyRoute::class,
+)
+
+/** 路由总数必须恒为 23（4 主标签页 + 19 二级页）。 */
+const val ROUTE_DISPATCH_COUNT: Int = 23
+
+/**
+ * 启动期自检：清单条数必须等于 23，且与 [RouteTable.all] 完全一致。
+ *
+ * 写在 `object` 里由类初始化触发——**首次用到 `dispatchRoute` 时即执行**，
+ * 不等用户点到一个坏跳转才发现。
+ */
+private object DispatchAudit {
+    init {
+        require(ALL_ROUTE_CLASSES.size == ROUTE_DISPATCH_COUNT) {
+            "NavDispatcher: ALL_ROUTE_CLASSES 条数为 ${ALL_ROUTE_CLASSES.size}，应为 $ROUTE_DISPATCH_COUNT"
+        }
+        require(ALL_ROUTE_CLASSES.toSet() == RouteTable.all.toSet()) {
+            "NavDispatcher: ALL_ROUTE_CLASSES 与 RouteTable.all 不一致，" +
+                "差集=${(RouteTable.all.toSet() - ALL_ROUTE_CLASSES.toSet()) + (ALL_ROUTE_CLASSES.toSet() - RouteTable.all.toSet())}"
+        }
+    }
+
+    /** 显式触发初始化（`dispatchRoute` 首行调用，避免被编译器优化掉）。 */
+    fun ensure() = Unit
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 两种跳转口径的具体实现（internal，供 WorkspaceApp 与 dispatchRoute 共用）

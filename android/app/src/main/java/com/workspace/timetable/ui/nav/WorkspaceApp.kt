@@ -189,7 +189,11 @@ fun WorkspaceApp() {
             popEnterTransition = { NavTransitions.popEnter() },
             popExitTransition = { NavTransitions.popExit() },
         ) {
-            bindAllScreens(onBack = { navController.popBackStack() })
+            bindAllScreens(
+                navController = navController,
+                reselect = reselect,
+                onBack = { navController.popBackStack() },
+            )
         }
 
         // ── 退出提示条（z=40）：底部自绘胶囊，贴底居中 ────────────────────
