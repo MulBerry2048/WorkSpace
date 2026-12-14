@@ -77,7 +77,7 @@ fun AboutScreen(
     onNavigate: (Any) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    aboutSource: AboutSource = remember { FakeAboutSource() },
+    aboutSource: AboutSource = remember { AppInfoAboutSource() },
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
@@ -670,13 +670,19 @@ interface AboutSource {
 }
 
 /**
- * **假数据**：关于页事实的临时实现。
+ * 关于页事实的**可注入实现**（非假数据）。
  *
- * 位置：`ui/screens/profile/AboutScreen.kt` 末尾的 [FakeAboutSource]。
- * 说明：本实现**没有编造任何版本号**——直接取 `core/AppInfo` 的真实值，
- * 因此关于页、用户页版本行、设置首页页脚三处必然一致（D6 单一来源要求）。
+ * 数据源：全部取自 `core/AppInfo` 真值（`VERSION_FULL` / `BUILD_TIME` / `DB_VERSION`），
+ * 与 `AppInfoVersionTest` + `AppDatabaseVersionTest` 钉住的值逐字节相同。
+ * 因此「关于页版本与 `AppInfo` 不一致」在结构上不可能发生。
+ *
+ * 为什么叫「可注入」而不是「假」：这层接口存在的目的是**可测性**——单测可注入一个
+ * 版本号不同的实现，验证页面是否真的显示注入值，而不是回落到常量。
+ * 它不提供任何假数据，**因此不加 `IS_FAKE` 标注**（加了反而是误导）。
+ *
+ * 生产装配：`ui/nav/ScreenBindings.kt` 的 `aboutSource` 参数默认走它。
  */
-class FakeAboutSource : AboutSource {
+class AppInfoAboutSource : AboutSource {
     override suspend fun load(): AboutFacts = AboutFacts(
         versionFull = AppInfo.VERSION_FULL,
         buildTime = AppInfo.BUILD_TIME,
