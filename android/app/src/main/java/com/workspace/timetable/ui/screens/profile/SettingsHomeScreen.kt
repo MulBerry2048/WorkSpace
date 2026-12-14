@@ -31,6 +31,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.workspace.timetable.core.AppInfo
+import com.workspace.timetable.ui.common.DialogButtonStyle
+import com.workspace.timetable.ui.common.DialogButtons
 import com.workspace.timetable.ui.nav.AboutRoute
 import com.workspace.timetable.ui.nav.AppearanceSettingsRoute
 import com.workspace.timetable.ui.nav.CourseSettingsRoute
@@ -427,6 +429,8 @@ private fun ResetDomainRow(domain: ResetDomain, changedCount: Int, onClick: () -
  * 恢复默认确认框：**两枚按钮**（取消 / 恢复），确认用危险色（41 §3.5 / §9 第 17 条）。
  *
  * 不得做成四选一：四枚按钮塞不下，且逐域确认才能写清「会改动哪几项」。
+ *
+ * 外壳与按钮统一走 `ui/common` 的 [DialogButtons]，本页不再自建按钮几何。
  */
 @Composable
 private fun ResetConfirmDialog(
@@ -452,34 +456,18 @@ private fun ResetConfirmDialog(
             Spacer(modifier = Modifier.height(Tokens.Dim.space3))
             Text(text = body, style = Tokens.Type.body, color = Tokens.Color.textSecondary)
             Spacer(modifier = Modifier.height(Tokens.Dim.space6))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = ArrangementEnd) {
-                Box(
-                    modifier = Modifier
-                        .heightIn(min = Tokens.Dim.dialogButtonHeight)
-                        .clickable(role = Role.Button, onClick = onDismiss)
-                        .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space2),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(text = "取消", style = Tokens.Type.bodyMedium, color = Tokens.Color.textSecondary)
-                }
-                Spacer(modifier = Modifier.width(Tokens.Dim.space2))
-                Box(
-                    modifier = Modifier
-                        .heightIn(min = Tokens.Dim.dialogButtonHeight)
-                        .clickable(role = Role.Button, onClick = onConfirm)
-                        .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space2),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    // 危险动作用危险色（41 §3.5）。
-                    Text(text = "恢复", style = Tokens.Type.bodyMedium, color = Tokens.Color.danger)
-                }
-            }
+            DialogButtons(
+                // 确认按钮写动词「恢复」，不写「确定」（05 §0 约定 5）。
+                confirmText = "恢复",
+                onConfirm = onConfirm,
+                dismissText = "取消",
+                onDismiss = onDismiss,
+                // 危险动作用危险色（41 §3.5）。
+                confirmStyle = DialogButtonStyle.Danger,
+            )
         }
     }
 }
-
-/** 行内布局常量：Arrangement.End 的别名，避免每处重复长全限定名。 */
-private val ArrangementEnd = androidx.compose.foundation.layout.Arrangement.End
 
 /** 通用底部提示条：圆角 12dp、主文字色 92% 底、页面底色字（41 §3.6）。 */
 @Composable

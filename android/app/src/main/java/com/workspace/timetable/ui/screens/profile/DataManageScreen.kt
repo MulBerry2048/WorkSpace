@@ -37,6 +37,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.workspace.timetable.core.AppInfo
+import com.workspace.timetable.ui.common.DialogButtonStyle
+import com.workspace.timetable.ui.common.DialogButtons
 import com.workspace.timetable.ui.tokens.Tokens
 import kotlinx.coroutines.launch
 
@@ -517,9 +519,12 @@ fun DataManageScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(Tokens.Dim.space6))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    DialogTextButton("确定", Tokens.Color.primary) { scopeDialogOpen = false }
-                }
+                // 「确定」改为动词「选好了」以外的语义化文案会偏离文档；此处动作是「确认当前勾选」，
+                // 文档 43 §3.6 原文即「确定」——保留原文，但按钮几何与样式统一走 ui/common。
+                DialogButtons(
+                    confirmText = "确定",
+                    onConfirm = { scopeDialogOpen = false },
+                )
             }
         }
 
@@ -549,9 +554,10 @@ fun DataManageScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(Tokens.Dim.space6))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    DialogTextButton("关闭", Tokens.Color.textSecondary) { freqDialogOpen = false }
-                }
+                DialogButtons(
+                    confirmText = "关闭",
+                    onConfirm = { freqDialogOpen = false },
+                )
             }
         }
 
@@ -591,38 +597,32 @@ fun DataManageScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(Tokens.Dim.space6))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    DialogTextButton("取消", Tokens.Color.textSecondary) {
+                // 「清空」在输入未匹配时**禁用**（置灰且不隐藏，43 §9 第 10 条）。
+                DialogButtons(
+                    confirmText = "清空",
+                    onConfirm = {
                         confirmClearAll = false
                         clearInput = ""
-                    }
-                    Spacer(modifier = Modifier.width(Tokens.Dim.space2))
-                    // 「清空」在输入未匹配时**禁用**（置灰且不隐藏，43 §9 第 10 条）。
-                    DialogTextButton(
-                        text = "清空",
-                        color = if (clearInputMatches(clearInput)) {
-                            Tokens.Color.danger
-                        } else {
-                            Tokens.Color.textDisabled
-                        },
-                        enabled = clearInputMatches(clearInput),
-                        onClick = {
-                            confirmClearAll = false
-                            clearInput = ""
-                            busyLabel = BusyLabel.CLEARING
-                            busyPercent = 0
-                            scope.launch {
-                                runCatching { dataSource.clearAll() }
-                                    .onFailure { snackbar = SAVE_FAILED_TOAST }
-                                // 清空成功后**保留「上次备份」原值**（43 §9 第 5 条）：这里不重置它。
-                                refresh()
-                                busyLabel = null
-                                busyPercent = null
-                                snackbar = CLEAR_ALL_TOAST
-                            }
-                        },
-                    )
-                }
+                        busyLabel = BusyLabel.CLEARING
+                        busyPercent = 0
+                        scope.launch {
+                            runCatching { dataSource.clearAll() }
+                                .onFailure { snackbar = SAVE_FAILED_TOAST }
+                            // 清空成功后保留「上次备份」原值（43 §9 第 5 条）：这里不重置它。
+                            refresh()
+                            busyLabel = null
+                            busyPercent = null
+                            snackbar = CLEAR_ALL_TOAST
+                        }
+                    },
+                    dismissText = "取消",
+                    onDismiss = {
+                        confirmClearAll = false
+                        clearInput = ""
+                    },
+                    confirmStyle = DialogButtonStyle.Danger,
+                    confirmEnabled = clearInputMatches(clearInput),
+                )
             }
         }
 
@@ -635,10 +635,9 @@ fun DataManageScreen(
             ) {
                 Text(text = CLEAR_DONE_BODY, style = Tokens.Type.body, color = Tokens.Color.textSecondary)
                 Spacer(modifier = Modifier.height(Tokens.Dim.space6))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    DialogTextButton("取消", Tokens.Color.textSecondary) { confirmClearDone = null }
-                    Spacer(modifier = Modifier.width(Tokens.Dim.space2))
-                    DialogTextButton("清除", Tokens.Color.danger) {
+                DialogButtons(
+                    confirmText = "清除",
+                    onConfirm = {
                         confirmClearDone = null
                         scope.launch {
                             runCatching { dataSource.clearDoneTodos() }
@@ -646,8 +645,11 @@ fun DataManageScreen(
                             refresh()
                             snackbar = clearDoneToast(doneToClear)
                         }
-                    }
-                }
+                    },
+                    dismissText = "取消",
+                    onDismiss = { confirmClearDone = null },
+                    confirmStyle = DialogButtonStyle.Danger,
+                )
             }
         }
 
@@ -660,10 +662,9 @@ fun DataManageScreen(
             ) {
                 Text(text = CLEAR_CACHE_BODY, style = Tokens.Type.body, color = Tokens.Color.textSecondary)
                 Spacer(modifier = Modifier.height(Tokens.Dim.space6))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    DialogTextButton("取消", Tokens.Color.textSecondary) { confirmClearCache = null }
-                    Spacer(modifier = Modifier.width(Tokens.Dim.space2))
-                    DialogTextButton("清除", Tokens.Color.primary) {
+                DialogButtons(
+                    confirmText = "清除",
+                    onConfirm = {
                         confirmClearCache = null
                         scope.launch {
                             runCatching { dataSource.clearCache() }
@@ -671,8 +672,12 @@ fun DataManageScreen(
                             refresh()
                             snackbar = clearCacheToast(cacheText)
                         }
-                    }
-                }
+                    },
+                    dismissText = "取消",
+                    onDismiss = { confirmClearCache = null },
+                    // 清除缓存是常规色，不是危险红（43 §3.6）。
+                    confirmStyle = DialogButtonStyle.Primary,
+                )
             }
         }
 
@@ -696,9 +701,10 @@ fun DataManageScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(Tokens.Dim.space6))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    DialogTextButton(RESULT_DIALOG_OK, Tokens.Color.primary) { resultDialog = null }
-                }
+                DialogButtons(
+                    confirmText = RESULT_DIALOG_OK,
+                    onConfirm = { resultDialog = null },
+                )
             }
         }
 
@@ -838,25 +844,6 @@ private fun CheckRow(label: String, checked: Boolean, onToggle: () -> Unit) {
             style = if (checked) Tokens.Type.bodyMedium else Tokens.Type.body,
             color = if (checked) Tokens.Color.primary else Tokens.Color.textPrimary,
         )
-    }
-}
-
-/** 弹框内的文本按钮。 */
-@Composable
-private fun DialogTextButton(
-    text: String,
-    color: Color,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .heightIn(min = Tokens.Dim.dialogButtonHeight)
-            .clickable(role = Role.Button, enabled = enabled, onClick = onClick)
-            .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space2),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text = text, style = Tokens.Type.bodyMedium, color = color)
     }
 }
 

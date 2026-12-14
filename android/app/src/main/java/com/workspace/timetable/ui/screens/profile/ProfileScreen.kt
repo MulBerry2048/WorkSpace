@@ -39,6 +39,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.Canvas
 import com.workspace.timetable.core.AppInfo
+import com.workspace.timetable.ui.common.DialogButtonStyle
+import com.workspace.timetable.ui.common.DialogCard
 import com.workspace.timetable.ui.nav.AboutRoute
 import com.workspace.timetable.ui.nav.DataManageRoute
 import com.workspace.timetable.ui.nav.SettingsHomeRoute
@@ -274,7 +276,8 @@ fun ProfileScreen(
             ProfileConfirmDialog(
                 title = ProfileText.AVATAR_DELETE_CONFIRM_TITLE,
                 body = ProfileText.AVATAR_DELETE_CONFIRM_BODY,
-                confirmText = "删除",
+                // 确认按钮写动词「删除」，不写「确定」（05 §0 约定 5）。
+                confirmVerb = "删除",
                 danger = true,
                 onConfirm = {
                     deleteAvatarConfirm = false
@@ -292,6 +295,7 @@ fun ProfileScreen(
                 hint = ProfileText.NAME_DIALOG_HINT,
                 counter = nameCounter(nameDraft),
                 singleLine = true,
+                confirmVerb = "保存",
                 onConfirm = {
                     // 去空格后为空 → 不写库、不关框（40 §5.3 第 3 步 / §9 第 14 条）。
                     val committed = commitName(nameDraft)
@@ -315,6 +319,7 @@ fun ProfileScreen(
                 hint = ProfileText.SIGNATURE_DIALOG_HINT,
                 counter = signatureCounter(signatureDraft),
                 singleLine = false,
+                confirmVerb = "保存",
                 onConfirm = {
                     signatureDialogOpen = false
                     val committed = commitSignature(signatureDraft)
@@ -907,52 +912,40 @@ private fun ProfileActionSheet(
     }
 }
 
-/** 确认框：标题 + 正文 + 两枚按钮（取消在左、确认在右）。 */
+/**
+ * 确认框。改用 `ui/common` 的 [DialogCard]，不再自建外壳与按钮。
+ *
+ * 05 §0 约定 5：确认按钮**写动词、不写「确定」**——[confirmVerb] 由调用方传入
+ * 「删除」这类动词，本组件不接受「确定」。
+ */
 @Composable
 private fun ProfileConfirmDialog(
     title: String,
     body: String,
-    confirmText: String,
+    confirmVerb: String,
     danger: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Tokens.Color.bgScrim)
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier
-                .width(Tokens.Dim.dialogWidth)
-                .background(Tokens.Color.bgSurface, RoundedCornerShape(Tokens.Dim.radiusLg))
-                .padding(Tokens.Dim.space7),
-        ) {
-            Text(text = title, style = Tokens.Type.dialogTitle, color = Tokens.Color.textPrimary)
-            Spacer(modifier = Modifier.height(Tokens.Dim.space3))
-            Text(text = body, style = Tokens.Type.body, color = Tokens.Color.textSecondary)
-            Spacer(modifier = Modifier.height(Tokens.Dim.space6))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                DialogButton(text = "取消", color = Tokens.Color.textSecondary, onClick = onDismiss)
-                Spacer(modifier = Modifier.width(Tokens.Dim.space2))
-                DialogButton(
-                    text = confirmText,
-                    color = if (danger) Tokens.Color.danger else Tokens.Color.primary,
-                    onClick = onConfirm,
-                )
-            }
-        }
-    }
+    DialogCard(
+        title = title,
+        body = body,
+        confirmText = confirmVerb,
+        onConfirm = onConfirm,
+        dismissText = "取消",
+        onDismiss = onDismiss,
+        confirmStyle = if (danger) DialogButtonStyle.Danger else DialogButtonStyle.Primary,
+    )
 }
 
 /**
  * 输入框对话框：标题 + 输入框 + 右下角计数 + 两枚按钮
  * （40 §3.5 修改昵称框；签名框沿用同一形状，只是单/多行与计数上限不同）。
+ *
+ * 外壳与按钮走 `ui/common` 的 [DialogCard]，输入框作为其 `content` 注入——
+ * 这样按钮几何、危险色、禁用态全部由公共组件保证，本页不再重复实现一遍。
+ *
+ * @param confirmVerb 确认按钮**动词**文案（05 §0 约定 5）；昵称框「保存」、签名框「保存」。
  */
 @Composable
 private fun ProfileInputDialog(
@@ -962,90 +955,51 @@ private fun ProfileInputDialog(
     hint: String,
     counter: String,
     singleLine: Boolean,
+    confirmVerb: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Tokens.Color.bgScrim)
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.Center,
+    DialogCard(
+        title = title,
+        body = "",
+        confirmText = confirmVerb,
+        onConfirm = onConfirm,
+        dismissText = "取消",
+        onDismiss = onDismiss,
+        confirmStyle = DialogButtonStyle.Primary,
     ) {
-        Column(
+        androidx.compose.foundation.text.BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = singleLine,
+            textStyle = Tokens.Type.input.copy(color = Tokens.Color.textPrimary),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(Tokens.Color.primary),
             modifier = Modifier
-                .width(Tokens.Dim.dialogWidth)
-                .background(Tokens.Color.bgSurface, RoundedCornerShape(Tokens.Dim.radiusLg))
-                .padding(Tokens.Dim.space7),
-        ) {
-            Text(text = title, style = Tokens.Type.dialogTitle, color = Tokens.Color.textPrimary)
-            Spacer(modifier = Modifier.height(Tokens.Dim.space4))
-            androidx.compose.foundation.text.BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = singleLine,
-                textStyle = Tokens.Type.input.copy(color = Tokens.Color.textPrimary),
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(Tokens.Color.primary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = Tokens.Dim.fieldHeight)
-                    .background(Tokens.Color.bgSubtle, RoundedCornerShape(Tokens.Dim.radiusSm))
-                    .padding(Tokens.Dim.space4),
-                decorationBox = { inner ->
-                    if (value.isEmpty()) {
-                        Text(
-                            text = hint,
-                            style = Tokens.Type.input,
-                            color = Tokens.Color.textTertiary,
-                        )
-                    }
-                    inner()
-                },
-            )
-            Spacer(modifier = Modifier.height(Tokens.Dim.space2))
-            Text(
-                text = counter,
-                style = Tokens.Type.caption,
-                color = Tokens.Color.textTertiary,
-                textAlign = TextAlign.End,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(modifier = Modifier.height(Tokens.Dim.space6))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                DialogButton(text = "取消", color = Tokens.Color.textSecondary, onClick = onDismiss)
-                Spacer(modifier = Modifier.width(Tokens.Dim.space2))
-                DialogButton(text = "确定", color = Tokens.Color.primary, onClick = onConfirm)
-            }
-        }
+                .fillMaxWidth()
+                .heightIn(min = Tokens.Dim.fieldHeight)
+                .background(Tokens.Color.bgSubtle, RoundedCornerShape(Tokens.Dim.radiusSm))
+                .padding(Tokens.Dim.space4),
+            decorationBox = { inner ->
+                if (value.isEmpty()) {
+                    Text(
+                        text = hint,
+                        style = Tokens.Type.input,
+                        color = Tokens.Color.textTertiary,
+                    )
+                }
+                inner()
+            },
+        )
+        Spacer(modifier = Modifier.height(Tokens.Dim.space2))
+        Text(
+            text = counter,
+            style = Tokens.Type.caption,
+            color = Tokens.Color.textTertiary,
+            textAlign = TextAlign.End,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
-
-/** 对话框按钮：高 40dp、最小宽 64dp、左右内边距 16dp（43 §3.6 通用几何）。 */
-@Composable
-private fun DialogButton(text: String, color: Color, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .heightIn(min = Tokens.Dim.dialogButtonHeight)
-            .widthIn(min = dialogButtonMinWidth())
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space2),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text = text, style = Tokens.Type.bodyMedium, color = color)
-    }
-}
-
-/**
- * 对话框按钮最小宽 64dp（43 §3.6「按钮高 40dp、左右内边距 16dp、最小宽 64dp」）。
- *
- * 令牌母表里没有 64dp 这一项（`--dialog-button-height` 只定义了高），而 04 §1 又要求
- * 页面不得另写数值。折中：由已定义的两项令牌相加得到该值，既满足「全部取自 Tokens」，
- * 也不引入新的字面量。若 eng-c-design 后续在 `ui/common` 的对话框按钮里补了专用令牌，
- * 这里换成那一个即可。
- */
-@Composable
-private fun dialogButtonMinWidth(): androidx.compose.ui.unit.Dp =
-    Tokens.Dim.dialogButtonHeight + Tokens.Dim.space7 // 40 + 24 = 64dp
 
 /** 底部提示条：圆角 12dp、深底浅字（40 §3.6）。 */
 @Composable

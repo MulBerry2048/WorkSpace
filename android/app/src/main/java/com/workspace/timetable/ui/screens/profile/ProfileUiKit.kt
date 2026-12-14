@@ -89,31 +89,15 @@ enum class Glyph {
 }
 
 /**
- * 本簇用到、但令牌母表里**没有对应项**的三个尺寸。
+ * 开关圆点与轨道之间的内边距：`(22 − 18) / 2 = 2dp`。
  *
- * 令牌的 194 项里没有「开关轨道」「开关圆点」「警告圆点」这三项（`--checkbox-size` 是
- * 勾选框 24dp，不是开关）。04 §1 要求页面不得另写数值，而这三项的取值在
- * 41 §2.4 / 42 §2.4 / 43 §3.1 里是**文档写死的**（40×22dp 轨道、18dp 圆点、6dp 警告点）。
- *
- * 处理方式：集中成一处带出处的常量，既不散落在各组件里，也便于 eng-c-design 一旦在
- * `ui/common` 补了专用令牌就一次性替换。**已在回报的「ui/common 缺口清单」中登记。**
+ * 这不是一个独立令牌——`Tokens.Dim.switchKnobSize` 与 `Tokens.Dim.switchTrackHeight`
+ * 已经定义了圆点与轨道，2dp 是两者的**算术差**，由这两个令牌算出即可，
+ * 不需要也不能再补第 5 个令牌（04 §9 第 11 条：不得让令牌表膨胀出可推导的项）。
  */
-private object MissingTokens {
-    /** 开关轨道宽 40dp（42 §2.4「开关 40×22dp 轨道」）。 */
-    val switchTrackWidth: Dp = 40.dp
-
-    /** 开关轨道高 22dp（同上）。 */
-    val switchTrackHeight: Dp = 22.dp
-
-    /** 开关圆点 18dp（同上「18dp 圆点」）。 */
-    val switchKnob: Dp = 18.dp
-
-    /** 开关圆点与轨道内边距 2dp：22 − 18 = 4，上下各 2。 */
-    val switchKnobInset: Dp = 2.dp
-
-    /** 警告圆点直径 6dp（41 §2.4「警告圆点 直径 6dp」）。 */
-    val warningDot: Dp = 6.dp
-}
+@Composable
+private fun switchKnobInset(): androidx.compose.ui.unit.Dp =
+    (Tokens.Dim.switchTrackHeight - Tokens.Dim.switchKnobSize) / 2
 
 /**
  * 画一个 [Glyph]。
@@ -453,7 +437,7 @@ fun WkMenuRow(
             Spacer(modifier = Modifier.width(Tokens.Dim.space3))
             Box(
                 modifier = Modifier
-                    .size(MissingTokens.warningDot)
+                    .size(Tokens.Dim.warningDotSize)
                     .background(Tokens.Color.warning, RoundedCornerShape(Tokens.Dim.radiusFull)),
             )
         }
@@ -512,18 +496,18 @@ fun WkSwitch(
     ) {
         Box(
             modifier = Modifier
-                .width(MissingTokens.switchTrackWidth)
-                .height(MissingTokens.switchTrackHeight)
+                .width(Tokens.Dim.switchTrackWidth)
+                .height(Tokens.Dim.switchTrackHeight)
                 .background(
                     color = if (checked) Tokens.Color.primary else Tokens.Color.switchOff,
                     shape = RoundedCornerShape(Tokens.Dim.radiusFull),
                 )
-                .padding(MissingTokens.switchKnobInset),
+                .padding(switchKnobInset()),
             contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
             Box(
                 modifier = Modifier
-                    .size(MissingTokens.switchKnob)
+                    .size(Tokens.Dim.switchKnobSize)
                     .background(Tokens.Color.bgSurface, RoundedCornerShape(Tokens.Dim.radiusFull)),
             )
         }
