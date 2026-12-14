@@ -1,5 +1,9 @@
 # WorkSpace
 
+此工程由Deepseek建立，目前使用的版本是Deepseek v4.1 falsh
+vibecoding记录：
+  - 20261214-至今：Deepseek v4.1 falsh
+
 一个用来管理**课程、日程与待办**的跨平台工具。计划覆盖 Web、Windows、Android、iOS、macOS、Linux。
 
 本仓库当前处于 **Android 端首个内测版（v0.0.1-alpha）** 的开发阶段。
