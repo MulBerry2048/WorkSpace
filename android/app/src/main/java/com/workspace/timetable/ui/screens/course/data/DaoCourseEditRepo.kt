@@ -12,6 +12,7 @@ import com.workspace.timetable.ui.screens.course.logic.ConflictFinder
 import com.workspace.timetable.ui.screens.course.logic.CourseSecDefaults
 import com.workspace.timetable.ui.screens.course.logic.Scope
 import com.workspace.timetable.ui.screens.course.logic.SettingsBounds
+import com.workspace.timetable.ui.screens.course.logic.ThisWeekExceptionPlan
 import com.workspace.timetable.ui.screens.course.logic.WeekBits
 import com.workspace.timetable.ui.screens.course.logic.WeekContext
 import com.workspace.timetable.ui.screens.course.model.AFTER_START_NONE
@@ -302,11 +303,12 @@ class DaoCourseEditRepo(
 
         val colorKey = resolveColor(state, schedule, existing)
 
-        // 「仅本周」：位置三字段写例外表，主表其余字段照写（13 §1.2）
+        // 「仅本周」：位置三字段写例外表，主表位置**一个都不动**（13 §1.2 / 13 §5.9 第 7 步）
         val thisWeek = state.scope == Scope.THIS_WEEK
         if (thisWeek) {
             val anchor = editOldRows.minByOrNull { it.id }
             if (anchor != null) {
+                // 只改非位置字段；dayOfWeek / startPeriod / endPeriod 留在主表原值不动
                 val updated = anchor.copy(
                     location = state.info.location.trim().ifBlank { null },
                     teacher = state.info.teacher.trim().ifBlank { null },
@@ -321,13 +323,31 @@ class DaoCourseEditRepo(
                 runCatching { timetableRepo.upsertCourse(updated) }
                 val week = state.weekOfContext.coerceAtLeast(1)
                 runCatching {
+                    // 先读现状，再决定写什么（不盲目 upsert）。
+                    //
+                    // 决策逻辑抽在 `ThisWeekExceptionPlan` 里（纯函数、有单测），此处只负责取数与落库：
+                    // - 该周已有 `skipped = true`（用户此前做过「仅本周删除」）→ **编辑即恢复**，
+                    //   复用该行主键、把 skipped 翻成 false 并写新位置；
+                    // - 该周已有位置例外（skipped = false）→ 整行覆盖成新位置（13 §6.2「已存在则覆盖」）；
+                    // - 该周没有例外行 → 新建一条 skipped = false 的位置例外。
+                    //
+                    // 依据：13 §6.2 写入表（`skipped=false`）、03 §7.3（先查例外主键再整行写入，skipped 为假）、
+                    //       12 §4.2（编辑与删除是两个独立动作，编辑不继承删除留下的状态）。
+                    val existing = runCatching { configRepo.getException(anchor.id, week) }.getOrNull()
+                    val plan = ThisWeekExceptionPlan.decide(
+                        existing = ThisWeekExceptionPlan.classify(existing?.skipped, existing?.id),
+                        existingId = existing?.id ?: 0L,
+                    )
                     configRepo.upsertException(
                         CourseExceptionEntity(
+                            // 复用旧行主键，避免唯一索引冲突（同课程同周只有一条例外，03 §4.2）
+                            id = plan.reuseId,
                             courseId = anchor.id,
                             weekIndex = week,
                             dayOfWeek = days.first(),
                             startPeriod = state.whenState.startPeriod,
                             endPeriod = state.whenState.endPeriod,
+                            skipped = plan.skipped,
                         ),
                     )
                 }

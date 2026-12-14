@@ -55,10 +55,25 @@ object CourseDetailLogic {
      *
      * [wire] 是进路由的字符串取值（12 §6.4：作用范围必须原样传下去）。
      * 空串的含义由 [fromWire] 定义：**不是从浮层进来的入口 → 按所有周处理**（12 §9.2）。
+     *
+     * ## 为什么是驼峰 `thisWeek` / `allWeeks`（D8 修复）
+     *
+     * 原先这里写的是下划线 `this_week` / `all_weeks`，而下游认的是驼峰：
+     * - `ui/screens/course/logic/CourseLogic.kt` 的 `Scope.THIS_WEEK = "thisWeek"`
+     * - `ui/nav/ParamMap.kt` 的 `SCOPES = setOf("thisWeek", "allWeeks")`
+     * - `docs/13_课程编辑.md` §1.2 的取值规则表写的也是 `thisWeek` / `allWeeks`
+     *
+     * 于是浮层把 `"this_week"` 塞进路由，`Scope.resolve` 拿它跟 `"thisWeek"` 比，
+     * **永远不等、恒落 `allWeeks`** —— 用户选「仅本周」改一次节次，整学期那门课都被改了
+     * （正是 12 §9.2 明令禁止的反例）。
+     *
+     * 现在**三处统一为驼峰**，并由 `CourseScopeAlignmentTest` 断言钉住，防止再次漂移。
+     * 已核实该字面量**没有任何持久化**（DB 列 / SharedPreferences / 备份 JSON / 导出 CSV 均无），
+     * 所以改值不会让老数据读不出来。
      */
     enum class Scope(val wire: String) {
-        THIS_WEEK("this_week"),
-        ALL_WEEKS("all_weeks"),
+        THIS_WEEK("thisWeek"),
+        ALL_WEEKS("allWeeks"),
         ;
 
         companion object {
