@@ -27,6 +27,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * [PlanDataPort] 的真实实现：只依赖 domain 层 Repository 与 data 层 [SettingsStore]。
@@ -231,11 +233,31 @@ internal class DaoPlanDataPort(
         version += 1
     }
 
-    /** 写操作统一入口：在 IO 域执行，成功后刷新快照。失败不静默——记录后仍刷新。 */
+    /**
+     * 写操作统一入口：在 IO 域执行，**串行**后刷新快照。失败不静默——记录后仍刷新。
+     *
+     * ### 为什么必须串行（D5 根因）
+     *
+     * 一次「编辑保存」会连着发两笔写：`updatePlan(新行)` 与
+     * `replaceDeliverables(归属, ...)`。两者原先各起一个协程**并发**跑，而
+     * `replaceDeliverables` 内部的 `savePlan` 会 `getRule` 读当前行、再**整行**写回。
+     * 并发时它读到的是 `updatePlan` 生效**之前**的旧行，于是把用户刚改的标题又盖回去
+     * ——`upsertRule` 明明执行成功（返回 1），库里却还是旧值。
+     *
+     * 新建态不走这条路（先 `insertPlan` 拿 id，且新行的值与表单一致），所以「新建正常、
+     * 编辑丢改动」。
+     *
+     * 用 [Mutex] 把「读-改-写」整段串起来，第二笔写的前置读取必然看到第一笔的结果。
+     * 写操作都是点击型的一次性动作（不在每帧重组路径上），串行不会卡 UI。
+     */
+    private val writeLock = Mutex()
+
     private fun write(block: suspend () -> Unit) {
         scope.launch {
-            runCatching { block() }
-            runCatching { refresh() }
+            writeLock.withLock {
+                runCatching { block() }
+                runCatching { refresh() }
+            }
         }
     }
 
