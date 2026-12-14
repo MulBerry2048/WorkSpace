@@ -73,8 +73,7 @@ import kotlinx.coroutines.runBlocking
  * | 缺口 | 现状 |
  * |---|---|
  * | 交付物增删改 | `ProjectRepository` 只有 `getDeliverables`，无写方法。改用 [PlanRepository.savePlan] 的 `deliverables` 参数整组覆盖（计划归属）；**工程归属的交付物当前写不进去** |
- * | 删除计划规则 | `PlanRepository` 无 `deleteRule`。当前降级为空操作 + 日志，**登记待 eng-b 补** |
- * | 删除工程 | `ProjectRepository` 无 `deleteProject`。同上 |
+ * | 删除工程 | `ProjectRepository` 无 `deleteProject`。当前仅解除关联，工程行删不掉 |
  * | 批量删计划例外 | `PlanRepository` 无 `deleteInstancesOfRule`。当前逐条写 `NORMAL` 状态代替，语义不等价 |
  * | 单工程自动进度开关 | `ProjectRepository` 无 `setAutoProgress(id,...)`。改用 `upsertProject` 整行写 |
  *
@@ -296,21 +295,22 @@ internal class DaoPlanDataPort(
     }
 
     /**
-     * 硬删规则整行，连带例外实例（20 §5.3）。
+     * 硬删规则整行，连带例外实例（20 §5.3 / 03 §9 L950）。
      *
-     * ⚠️ **降级**：`PlanRepository` 未提供 `deleteRule`。当前为空操作（数据不变），
-     * 已在文件头缺口表登记，待 eng-b 补 `suspend fun deleteRule(id: Long)` 后接一行。
-     * 之所以不偷偷用别的写方式绕过：那会在 ui 层拼跨表删除，违反分层铁律。
+     * 走 [PlanRepository.deleteRule] 的单事务：①显式删该规则交付物（无外键，不删成孤儿行）
+     * ②清「其它工程把本计划当作一项挂上」的关联行（`project_item` 也无外键）
+     * ③删规则行，`plan_instance` 由外键级联带走。
+     *
+     * **快照不在这里做**：03 §9 L950 要求「删除前必须先把规则与其全部例外抓成快照」，
+     * 由调用方（`PlanScreen` 删除确认分支）在调用本方法之前抓取，本方法只负责删。
+     *
+     * 返回值（被连带删掉的交付物件数）**不阻塞等待**：本 Port 的写路径是异步的
+     * （见类 KDoc「同步 Port 背后的异步真库」），页面靠 `version++` 重组确认删除结果，
+     * 若在这里 `runBlocking` 拿返回值会把主线程阻塞在磁盘 IO 上（ANR）。
      */
     override fun deletePlan(id: Long) {
-        // TODO(eng-b): PlanRepository.deleteRule(id) 就位后删除下一行注释并接上
-        // write { planRepository.deleteRule(id) }
-        runCatching {
-            android.util.Log.w(
-                "DaoPlanDataPort",
-                "deletePlan($id) 未生效：PlanRepository 缺 deleteRule，见文件头缺口表",
-            )
-        }
+        if (id <= 0L) return // 主键无效直接跳过，不产生无意义的事务
+        write { planRepository.deleteRule(id) }
     }
 
     /** 该规则在 `plan_instance` 的已有行数（21 §5.7.2：必须查库现数，不能用快照）。 */
