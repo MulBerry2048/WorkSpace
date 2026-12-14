@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +40,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.workspace.timetable.core.AppInfo
 import com.workspace.timetable.domain.event.DataRestoredEvent
 import com.workspace.timetable.ui.common.DialogButtonStyle
@@ -122,6 +129,58 @@ fun ProfileScreen(
     var signatureDraft by remember { mutableStateOf("") }
     var snackbar by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+
+    // ── 头像（40 §3.1 / §5.2：选完 → 静默裁 1:1 并写入）────────────────────
+    /**
+     * 已解码的头像位图。
+     *
+     * 本工程**没有引 Coil**（不为一张头像加依赖），所以手动解码当前 URI。
+     * `LaunchedEffect(avatarUri)` 让「换头像」「删头像」两条路径都自动重解一次。
+     */
+    var avatarBmp by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(avatarUri) {
+        val uri = avatarUri
+        avatarBmp = if (uri.isNullOrBlank()) {
+            null
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use { ins ->
+                        android.graphics.BitmapFactory.decodeStream(ins)
+                            ?.asImageBitmap()
+                    }
+                }.getOrNull()
+            }
+        }
+    }
+
+    /**
+     * 一次待执行的裁切任务（40 §5.2 / `P-04:121`）。
+     *
+     * **存 Uri 而不是存闭包**：闭包每次重组都是新实例，拿它当 `LaunchedEffect` 的 key
+     * 会让 effect 反复重启（实测表现为「选完图没反应、头像不变、目录都没建」）。
+     * `Uri` 是值对象，同一张图返回的 Uri 相等，effect 只跑一次。
+     */
+    var avatarCropUri by remember { mutableStateOf<String?>(null) }
+
+    // 系统图片选择器：Android 13+ 走 Photo Picker，低版本由 androidx 自动回退到
+    // ACTION_OPEN_DOCUMENT。`ImageOnly` 即 mimeTypes=image/*。
+    // **不传 crop 参数**——Photo Picker 不支持，裁切一律在页面内完成（`P-04:166`）。
+    val avatarPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { picked ->
+        if (picked == null) return@rememberLauncherForActivityResult
+        // Photo Picker 的授权天然跨重启，但低版本回退路径不保证，先尽力持久化一次，
+        // 否则重启后头像变白块（`P-04:185`）。
+        runCatching {
+            ctx.contentResolver.takePersistableUriPermission(
+                picked,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+        avatarCropUri = picked.toString()
+    }
 
     /**
      * 本次组合开始时的「数据已恢复」序号（43 §6.5 L472）。
@@ -220,6 +279,23 @@ fun ProfileScreen(
         }
     }
 
+    // 裁切 + 落盘在 IO 线程做，**完成后才写库**：写库是最后一步，
+    // 这样「裁切失败」与「写库失败」不会互相掩盖。
+    // （放在 persist 之后：局部函数不能前向引用。）
+    LaunchedEffect(avatarCropUri) {
+        val uri = avatarCropUri ?: return@LaunchedEffect
+        val out = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { cropAvatarToFile(ctx, android.net.Uri.parse(uri))() }.getOrNull()
+        }
+        if (out.isNullOrBlank()) {
+            // 解码失败：保留原头像 + 提示（40 §3.5 文案表逐字）
+            snackbar = ProfileText.TOAST_IMAGE_FAILED
+        } else {
+            persist(ProfileKeys.PROFILE_AVATAR_URI, out) { avatarUri = out }
+        }
+        avatarCropUri = null
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -241,22 +317,39 @@ fun ProfileScreen(
                     .padding(horizontal = Tokens.Dim.pagePadding),
             ) {
                 item {
-                    Text(
-                        text = "用户",
-                        style = Tokens.Type.display,
-                        color = Tokens.Color.textPrimary,
-                        // 标题行 64dp（40 §2.1 第 2 行）。令牌没有 64dp 项，用 48 + 16 相加表达。
+                    // 标题行 **整行固定 64dp、内容垂直居中**。
+                    //
+                    // 与原项目 `ProfileScreen.kt:157` 一致：
+                    // `Box(Modifier.fillMaxWidth().height(64.dp)
+                    //      .padding(start = pagePadding, end = pagePadding),
+                    //      contentAlignment = CenterStart)`。
+                    //
+                    // **不能用 `padding(top/..)` 代替**：原来写成
+                    // `heightIn(min = 48+16) + padding(top=16, bottom=8)`，盒子也是 64dp，
+                    // 但文字由「padding 推下去」而不是「64dp 内居中」，实测标题低 11px。
+                    //
+                    // **也不再额外加横向 padding**：外层 LazyColumn 已经有
+                    // `contentPadding` 的左右 16dp（本页所有 item 共用），这里再加一次
+                    // 会让标题左缘从 48 变成 91（右移 43px）。
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = titleRowMinHeight())
-                            .padding(top = Tokens.Dim.space5, bottom = Tokens.Dim.space3),
-                    )
+                            .height(titleRowHeight()),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(
+                            text = "用户",
+                            style = Tokens.Type.display,
+                            color = Tokens.Color.textPrimary,
+                        )
+                    }
                 }
                 item {
                     AvatarBlock(
                         displayName = displayName,
                         signature = signature,
                         avatarUri = avatarUri,
+                        avatarBmp = avatarBmp,
                         saving = saving,
                         loading = loading,
                         onAvatarClick = { avatarActionOpen = true },
@@ -322,8 +415,15 @@ fun ProfileScreen(
                 actions = listOf(
                     SheetAction(ProfileText.AVATAR_CHANGE, danger = false) {
                         avatarActionOpen = false
-                        // 系统图片选择器由导航/系统层实现；当前只关闭弹层。
-                        snackbar = ProfileText.TOAST_IMAGE_FAILED
+                        // 拉起系统图片选择器（Android 13+ Photo Picker，低版本 androidx
+                        // 自动回退 ACTION_OPEN_DOCUMENT）。**不传 crop**：Photo Picker 不支持，
+                        // 裁切在本页 cropAvatarToFile 内完成（40 §5.2 / `P-04:166`）。
+                        avatarPicker.launch(
+                            androidx.activity.result.PickVisualMediaRequest(
+                                androidx.activity.result.contract.ActivityResultContracts
+                                    .PickVisualMedia.ImageOnly,
+                            ),
+                        )
                     },
                     SheetAction(ProfileText.AVATAR_DELETE, danger = true) {
                         avatarActionOpen = false
@@ -409,12 +509,12 @@ fun ProfileScreen(
 private const val NAME_EMPTY_BLOCKED = "昵称不能为空"
 
 /**
- * 标题行最小高 64dp（40 §2.1 第 2 行「标题行 64dp」）。
+ * 标题行高 64dp（40 §2.1 第 2 行「标题行 64dp」）。
  *
  * 令牌里没有 64dp 项，用「触控最小 48 + 间距 16」相加表达，不引入新的字面量。
  */
 @Composable
-private fun titleRowMinHeight(): androidx.compose.ui.unit.Dp =
+private fun titleRowHeight(): androidx.compose.ui.unit.Dp =
     Tokens.Dim.touchMin + Tokens.Dim.space5
 
 /** 资料写入失败的提示（40 §6.4 共用失败提示口径）。 */
@@ -567,6 +667,8 @@ private fun AvatarBlock(
     displayName: String,
     signature: String,
     avatarUri: String?,
+    /** 已解码的头像位图；null 表示没有头像（回落「姓氏首字」或人形图标）。 */
+    avatarBmp: androidx.compose.ui.graphics.ImageBitmap?,
     saving: Boolean,
     loading: Boolean,
     onAvatarClick: () -> Unit,
@@ -589,15 +691,26 @@ private fun AvatarBlock(
         ) {
             if (loading) {
                 // 骨架态不画人形图标，只留底色圆（40 §7 首行）。
+            } else if (avatarBmp != null) {
+                // 有头像图：1:1 centerCrop 铺满圆（40 §3.1「头像永远按 1:1 centerCrop 显示」）。
+                // 图本身已是 256×256 方形（cropAvatarToFile 裁好），Crop 只兜底旧数据/异常图。
+                Image(
+                    bitmap = avatarBmp,
+                    contentDescription = "头像",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(Tokens.Dim.avatarSize)
+                        .clip(RoundedCornerShape(Tokens.Dim.radiusFull)),
+                )
             } else {
                 val initial = avatarInitial(displayName)
-                if (initial != null && avatarUri == null) {
+                if (initial != null) {
                     Text(
                         text = initial,
                         style = Tokens.Type.title,
                         color = Tokens.Color.primary,
                     )
-                } else if (avatarUri == null) {
+                } else {
                     WkGlyph(
                         glyph = Glyph.Person,
                         tint = Tokens.Color.primary,
@@ -614,7 +727,10 @@ private fun AvatarBlock(
                 )
             }
         }
-        Spacer(modifier = Modifier.width(Tokens.Dim.space4))
+        // 头像圆与文字之间 **16dp**（原项目 `Spacer(Modifier.width(t.space5))`）。
+        // 用 12dp 会让文字整体左移 12px（实测文字左缘 255 vs 原项目 267），
+        // 并使「点击设置昵称」的可用宽度变窄、铅笔图标相对位置偏移。
+        Spacer(modifier = Modifier.width(Tokens.Dim.space5))
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -628,6 +744,7 @@ private fun AvatarBlock(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                // 昵称与铅笔之间 **4dp**（原项目 `WkPencil(... Modifier.padding(start = t.space2))`）
                 Spacer(modifier = Modifier.width(Tokens.Dim.space2))
                 WkGlyph(
                     glyph = Glyph.Pencil,
@@ -635,7 +752,9 @@ private fun AvatarBlock(
                     size = Tokens.Dim.iconSm,
                 )
             }
-            Spacer(modifier = Modifier.height(Tokens.Dim.space1))
+            // 昵称与签名之间 **4dp**（原项目 `Spacer(Modifier.height(t.space2))`）。
+            // 写成 2dp 会让签名上移 5~6px，并把整块内容高度拉短。
+            Spacer(modifier = Modifier.height(Tokens.Dim.space2))
             // 签名：默认空态文案是界面原文；点击打开编辑框（D7 补齐的编辑入口）。
             Text(
                 text = signature.ifBlank { ProfileText.SIGNATURE_EMPTY },
@@ -649,7 +768,78 @@ private fun AvatarBlock(
     }
 }
 
-/** 统计卡：周期四段 + 环形图 + 六项（40 §2.5 / §3.2）。 */
+// ═══════════════════════════════════════════════════════════════════════════
+// 头像裁切（40 §5.2 / 原项目 `ProfileScreen.kt:350-377` 逐行对齐）
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * 把用户选中的图片裁成 **1:1 居中方形** 并落盘到应用私有目录，返回可长期读取的
+ * 字符串 URI。
+ *
+ * ## 为什么不直接把选中的 URI 存进去（40 §5.2 / `P-04:166` / `:185`）
+ *
+ * - Photo Picker 的 URI 是临时转授权，低版本回退的 `ACTION_OPEN_DOCUMENT` 更是；
+ *   用户清理相册或换机后原图可能消失，头像会变白块。
+ * - 头像永远按 1:1 `centerCrop` 显示（40 §3.1），存原图等于每次进页面都解一张
+ *   几千万像素的图再裁——本工程没有 Coil，手写解码会直接 OOM。
+ *
+ * ## 三条与原项目逐字一致的参数
+ *
+ * 1. **居中裁正方形**：边长取 `min(w, h)`，起点在两个方向的 `(边长差)/2`；
+ * 2. **缩到 256×256**（双线性）：头像最大显示 64dp，1.3× 字体也不超过 84dp，
+ *    256px 足够且一张 JPEG 只有十几 KB；
+ * 3. **JPEG 质量 90**。
+ *
+ * ## 回收（原项目的三个 `!==` 判同一对象）
+ *
+ * `createBitmap` 在「本来就是正方形」时**可能直接返回原对象**（实现相关），
+ * `createScaledBitmap` 在「尺寸刚好 256」时同理。所以三处回收都必须先判
+ * 「不是同一个对象」再 `recycle()`，否则会把还要用的位图回收掉，
+ * 后续 `compress` 直接抛 `IllegalStateException: Can't compress a recycled bitmap`。
+ *
+ * @return 闭包。**必须在 IO 线程调用**；解码失败返回 null（调用方提示并保留原头像）。
+ */
+private fun cropAvatarToFile(
+    ctx: android.content.Context,
+    src: android.net.Uri,
+): () -> String? = {
+    val dir = java.io.File(ctx.filesDir, "avatar").apply { mkdirs() }
+    val out = java.io.File(dir, "avatar_1x1.jpg")
+    val bmp = ctx.contentResolver.openInputStream(src)?.use { ins ->
+        android.graphics.BitmapFactory.decodeStream(ins)
+    }
+    if (bmp == null) {
+        null
+    } else {
+        val side = minOf(bmp.width, bmp.height)
+        val x = (bmp.width - side) / 2
+        val y = (bmp.height - side) / 2
+        val square = android.graphics.Bitmap.createBitmap(bmp, x, y, side, side)
+        val scaled = android.graphics.Bitmap.createScaledBitmap(square, AVATAR_SIDE_PX, AVATAR_SIDE_PX, true)
+        java.io.FileOutputStream(out).use { fos ->
+            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, AVATAR_JPEG_QUALITY, fos)
+        }
+        // 三处回收都必须先判「不是同一对象」（见 KDoc）
+        if (square !== bmp) square.recycle()
+        if (scaled !== square) scaled.recycle()
+        bmp.recycle()
+        android.net.Uri.fromFile(out).toString()
+    }
+}
+
+/** 头像落盘边长 256px（40 §5.2：64dp 显示 ×1.3 字体也不超过 84dp，256 足够）。 */
+private const val AVATAR_SIDE_PX = 256
+
+/** 头像 JPEG 质量 90（40 §5.2）。 */
+private const val AVATAR_JPEG_QUALITY = 90
+
+/**
+ * 统计卡：周期四段 + 环形图 + 六项（40 §2.5 / §3.2）。
+ *
+ * 内边距 16dp：原项目 `WkCard` 自带 16dp 而新工程 `WkCard` 是纯外壳（0 内边距），
+ * 所以这里只补 **一层** 16dp，不能补两层——补两层会把卡顶到六项之间撑出 32dp，
+ * 实测让「本周」偏 +45px、菜单组偏 +89px，比不补更糟。
+ */
 @Composable
 private fun StatsCard(
     period: StatPeriod,
@@ -678,14 +868,49 @@ private fun StatsCard(
                 )
             } else {
                 val rate = completionRate(stats.doneTodoCount, stats.openTodoCount)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CompletionRing(
-                        rate = rate,
-                        refreshing = refreshing,
-                        subText = completionSubText(stats.doneTodoCount, stats.openTodoCount),
-                    )
-                    Spacer(modifier = Modifier.width(Tokens.Dim.space5))
-                    Column(modifier = Modifier.weight(1f)) {
+                // 主体 192dp（40 §2.5 闭合算式：3×64 + 2×8 = 192）。
+                // ⚠ `Row` **不能**写 `verticalAlignment = CenterVertically`：
+                // 交叉轴设成 Center 时，子项的 `fillMaxHeight()` 会被「按内容居中」压成
+                // 内容高（环只有 88dp），于是环贴在自己的内容位置上、相对六项列下沉。
+                // 原项目这里用的是默认的 Top 对齐 + 子项自己 `fillMaxHeight()`，
+                // 环的位置由「容器撑满行高 + CenterStart」决定，才是 40 §2.5
+                // 「靠左垂直居中」的写法。实测写 Center 会让环偏低 165px。
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = statsBodyMinHeight()),
+                ) {
+                    // 环形图容器：**宽度 = 环径 + 12dp、高度撑满整行、内容靠左居中**。
+                    //
+                    // 这三项一个都不能省（原项目 `ProfileScreen.kt:557` 同样是
+                    // `Box(Modifier.width(ringChartSize + space4).fillMaxHeight(),
+                    // contentAlignment = CenterStart)`）：
+                    //  - `width(ringChartSize + space4)`：右侧留 12dp 给六项列，
+                    //    直接用 `size(ringSize)` 会让环紧贴六项、间距少 12dp；
+                    //  - `fillMaxHeight()` + `CenterStart`：**环在行内垂直居中**。
+                    //    只写 `size(ringSize)` 时环会贴行顶，实测比原项目低 122px
+                    //    （环的绝对位置 = 行顶 + (行高 - 环径)/2，少了这一项就少了半个差值）。
+                    Box(
+                        modifier = Modifier
+                            .width(Tokens.Dim.ringChartSize + Tokens.Dim.space4)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        CompletionRing(
+                            rate = rate,
+                            refreshing = refreshing,
+                            subText = completionSubText(stats.doneTodoCount, stats.openTodoCount),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(Tokens.Dim.space3))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        // 行距 8dp 交给 `Arrangement.spacedBy`，不手写 `Spacer`：
+                        // 两者在「3 行 × 64dp + 2 × 8dp = 192dp」这个闭合算式里等价，
+                        // 但 spacedBy 不会在最后一行后面多留一个尾巴，也不会在
+                        // 单列窄屏分支下变成 5 次手动间隔（原项目同样用 spacedBy）。
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.statCellGap),
+                    ) {
                         // 六项顺序固定 2 列 × 3 行（40 §3.2：顺序固定不可变）。
                         val cells = listOf(
                             "已完成待办" to "${stats.doneTodoCount}",
@@ -695,8 +920,7 @@ private fun StatsCard(
                             "已完成交付物" to "${stats.doneDeliverableCount}",
                             "课程数量" to "${stats.courseCount}",
                         )
-                        cells.chunked(2).forEachIndexed { rowIndex, pair ->
-                            if (rowIndex > 0) Spacer(modifier = Modifier.height(Tokens.Dim.statCellGap))
+                        cells.chunked(2).forEach { pair ->
                             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.statCellGap)) {
                                 pair.forEach { (label, value) ->
                                     StatCell(
@@ -715,6 +939,17 @@ private fun StatsCard(
     }
 }
 
+/**
+ * 统计卡主体最小高 192dp（40 §2.5 闭合算式：3 行 × 64dp + 2 个间距 × 8dp = 192dp）。
+ *
+ * 令牌没有 192 这一项，用「3 × statCellHeight + 2 × statCellGap」**算出来**而不是写字面量：
+ * 这样将来改 statCellHeight 或 statCellGap 时，闭合算式自动跟着变，不会出现
+ * 「格子改高了但卡没长高、环相对位置又漂了」。
+ */
+@Composable
+private fun statsBodyMinHeight(): androidx.compose.ui.unit.Dp =
+    Tokens.Dim.statCellHeight * 3 + Tokens.Dim.statCellGap * 2
+
 /** 单格数值：数字 20sp/600 等宽，标签 11sp（40 §2.5 / §9 第 20 条 tnum）。 */
 @Composable
 private fun StatCell(value: String, label: String, modifier: Modifier = Modifier) {
@@ -724,10 +959,21 @@ private fun StatCell(value: String, label: String, modifier: Modifier = Modifier
     ) {
         Text(
             text = value,
-            style = Tokens.Type.tabular(Tokens.Type.titleLg),
+            // 六项数值 20sp / 行高 26sp / 600 等宽（原项目 `StatCell` 逐字：
+            // `fontSize = 20.sp, lineHeight = 26.sp, fontWeight = SemiBold` +
+            // `TextStyle(fontFeatureSettings = "tnum")`）。
+            // 不能用 `Tokens.Type.titleLg`（20/28）：行高多 2dp、三行累计 6dp，
+            // 六项列会被顶高，环形图的垂直居中基准跟着漂。
+            style = Tokens.Type.tabular(
+                Tokens.Type.titleLg.copy(lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+            ),
             color = Tokens.Color.textPrimary,
             maxLines = 1,
         )
+        // 数值与标签之间 **2dp**（原项目 `StatCell` 是 `Spacer(Modifier.height(t.space1))`，
+        // space1 = 2dp）。写成 4dp 会让每格内容高多 2dp、三行累计 6dp，
+        // 把六项列顶得比原项目高，环形图的居中基准也随之漂移。
+        Spacer(modifier = Modifier.height(Tokens.Dim.space1))
         Text(
             text = label,
             style = Tokens.Type.captionXs,
@@ -738,35 +984,55 @@ private fun StatCell(value: String, label: String, modifier: Modifier = Modifier
     }
 }
 
-/** 周期四段：整条 32dp、圆角 8dp、四段等宽，直接可见不做下拉（40 §2.5）。 */
+/**
+ * 周期四段：整条 32dp、圆角 8dp、四段等宽，直接可见不做下拉（40 §2.5）。
+ *
+ * ## 为什么外面还套一层 `heightIn(min = touchMin)`
+ *
+ * 视觉上胶囊只有 32dp，但 Android 的触控下限是 48dp。原项目的实现是
+ * **外层 48dp 透明容器承载手势、内层 32dp 胶囊保持视觉不变**（`C-19:99/:114`
+ * 「视觉 32dp，但整条热区外扩到 48dp」）。
+ *
+ * 新工程此前直接把 32dp 当容器，少了上下各 8dp 的空白，后果有两个：
+ * ① 分段控件的点击热区只有 32dp，低于 48dp 下限；
+ * ② 统计卡内从此处往下的所有内容整体上移 16dp（实测环形图偏 -21px、
+ *    六项第一行偏 -40px、菜单组偏 -43px，都是这一处连带）。
+ */
 @Composable
 private fun PeriodSegment(selected: StatPeriod, onSelect: (StatPeriod) -> Unit) {
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(Tokens.Dim.capsuleHeight)
-            .background(Tokens.Color.bgSubtle, RoundedCornerShape(Tokens.Dim.radiusSm)),
+            .heightIn(min = Tokens.Dim.touchMin),
+        contentAlignment = Alignment.Center,
     ) {
-        StatPeriod.entries.forEach { entry ->
-            val isSelected = entry == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxSize()
-                    .background(
-                        color = if (isSelected) Tokens.Color.bgSurface else Color.Transparent,
-                        shape = RoundedCornerShape(Tokens.Dim.radiusSm),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(Tokens.Dim.capsuleHeight)
+                .background(Tokens.Color.bgSubtle, RoundedCornerShape(Tokens.Dim.radiusSm)),
+        ) {
+            StatPeriod.entries.forEach { entry ->
+                val isSelected = entry == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .background(
+                            color = if (isSelected) Tokens.Color.bgSurface else Color.Transparent,
+                            shape = RoundedCornerShape(Tokens.Dim.radiusSm),
+                        )
+                        .clickable(role = Role.Tab) { onSelect(entry) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = entry.label,
+                        style = if (isSelected) Tokens.Type.bodyMedium else Tokens.Type.body,
+                        color = if (isSelected) Tokens.Color.primary else Tokens.Color.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    .clickable(role = Role.Tab) { onSelect(entry) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = entry.label,
-                    style = if (isSelected) Tokens.Type.bodyMedium else Tokens.Type.body,
-                    color = if (isSelected) Tokens.Color.primary else Tokens.Color.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                }
             }
         }
     }
@@ -835,12 +1101,20 @@ private fun CompletionRing(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = completionRateText(rate),
-                style = Tokens.Type.tabular(Tokens.Type.titleLg),
+                // 环心主文案 **24sp / 行高 28sp / 600**（40 §2.5 与 `C-35 §4` 逐字：
+                // 「中心主文案 24sp/600 `--font-num`」）。
+                // 原项目 `RingComponents.kt` 也是 24sp；新工程原来用 `Tokens.Type.titleLg`
+                // （20sp），实测中心文字宽度 103px vs 原项目 131px、高度 64 vs 77——
+                // 视觉上环心数字明显小一号。这里改成 24sp 对齐。
+                fontSize = 24.sp,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = Tokens.Color.textPrimary,
             )
             if (subText != null) {
                 Text(
                     text = subText,
+                    // 环心副文案 10sp / 行高 14sp（40 §2.5 / `C-35 §4`）。
                     style = Tokens.Type.captionXs,
                     color = Tokens.Color.textTertiary,
                     textAlign = TextAlign.Center,
