@@ -21,16 +21,20 @@ import androidx.compose.ui.zIndex
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.workspace.timetable.ui.screens.timetable.geometry.GridGeometry
+import com.workspace.timetable.ui.screens.timetable.geometry.WeekBand
+import com.workspace.timetable.ui.screens.timetable.geometry.WeekBandMath
 import com.workspace.timetable.ui.screens.timetable.gesture.WeekPagerMath
 import com.workspace.timetable.ui.screens.timetable.gesture.rememberTimetableGestures
 import com.workspace.timetable.ui.screens.timetable.gesture.timetableWeekGestures
@@ -307,6 +311,39 @@ private fun GridBody(
     val contentWidth = columnWidth * columns.size.coerceAtLeast(1)
     val contentHeight = rowHeight * state.periodCount
 
+    // ── 周交替底色（10 §2.8 第 2 层，恒在）──
+    //
+    // 每个窗格的位置用 `delta × weekPx + translationPx`，与表头、网格同一坐标式。
+    // `currentWeek` 必须用**同步基准周** `syncBaseWeek`，不能用异步回传的 `currentWeek`
+    // （11 §10.6：两者取自不同来源会出现「位移已按新周、底色还按旧周」的一帧）。
+    //
+    // phase = 0：内容层按奇数周铺底。主表头/星期表头用 phase = 1，
+    // 三层竖着看才是「铺 / 不铺 / 铺」（10 §2.8 L252）。
+    //
+    // `unify` 本轮恒传 0f（长按滑条的全铺动画未实现，见 D23）。传 0 时
+    // band 的 (left,right,alpha) 完全不随 translateX 变化，符合原项目第 93 轮锁定的性质 2。
+    val density = LocalDensity.current
+    val weekBands = remember(
+        state.syncBaseWeek,
+        state.translationPx,
+        contentWidth,
+        axisWidth,
+        state.semesterWeeks,
+    ) {
+        with(density) {
+            WeekBandMath.bandsFor(
+                currentWeek = state.syncBaseWeek,
+                translateX = state.translationPx,
+                weekPx = contentWidth.toPx(),
+                axisPx = axisWidth.toPx(),
+                viewportWidth = (axisWidth + contentWidth).toPx(),
+                maxWeek = state.semesterWeeks,
+                phase = 0,
+                unify = 0f,
+            )
+        }
+    }
+
     // 横向换周手势（11 号文档）：死区取系统 touchSlop，1:1 跟手，松手走真出界判定
     val gestureHandler = rememberTimetableGestures(state)
 
@@ -402,6 +439,10 @@ private fun GridBody(
                         .width(contentWidth)
                         .height(contentHeight),
                 ) {
+                    // 周交替底色（10 §2.8 第 2 层）：必须在网格线与今日竖条**之前**画，
+                    // 否则会盖住它们（L235 的 z 序不得调换）。
+                    WeekBandLayer(bands = weekBands, height = contentHeight)
+
                     // 今日竖条（10 §2.8 第 4 层）：整条从表头下沿直通网格底
                     val todayColumn = GridGeometry.columnIndexOfDay(
                         columns,
@@ -519,6 +560,69 @@ private fun GridLines(
                     .offset(x = columnWidth * c)
                     .background(Tokens.Color.divider),
             )
+        }
+    }
+}
+
+/**
+ * 周交替底色（`10_课表页-布局与渲染.md` §2.8 **第 2 层**，通区按周铺底，**恒在**）。
+ *
+ * ## 为什么要有这一层
+ *
+ * 规格 L240/L252 要求「按绝对周号奇偶铺底，底色 = `colorBgSubtle` 压到 **62% 不透明度**；
+ * 周与周之间画 **2dp** `colorDivider` 分界线」。
+ *
+ * 新工程此前**整层缺失** —— 实测原项目无课空列（x=1000）逐行底色是 `(247,248,251)`，
+ * 新工程是 `(253,253,255)` 纯白。反算可验证：
+ * `colorBgSubtle` 浅色 = `(243,245,249)`，压 62% 与白底合成
+ * `253 + (243−253)×0.62 = 246.8 ≈ 247`、`253 + (245−253)×0.62 = 248.0`、
+ * `253 + (249−253)×0.62 = 250.5 ≈ 251` → **(247,248,251)** ✓ 完全吻合。
+ *
+ * 这一层缺失是网格区差异的主要来源：整片底色不同，逐像素比对时每一格都算差异。
+ *
+ * ## z 序（`10 §2.8` L235，不得调换）
+ *
+ * `1 背景 tint → 2 周交替底色 → 3 网格线 → 4 今日竖条 → 5 行标列 → …`
+ * 所以本层必须画在 [GridLines] **之前**、今日竖条**之前** —— 否则会把网格线盖住。
+ *
+ * ## 相位
+ *
+ * `phase = 0`：奇数周铺底（内容层用这个）。
+ * `phase = 1`：偶数周铺底（主表头/星期表头用这个，三层竖着看呈「铺 / 不铺 / 铺」）。
+ *
+ * @param bands 由 [WeekBandMath.bandsFor] 算出的矩形（纯数据，可单测穷举）
+ * @param height 网格区总高（底色要铺满整个网格，不是只铺一行）
+ */
+@Composable
+private fun WeekBandLayer(
+    bands: List<WeekBand>,
+    height: Dp,
+) {
+    if (bands.isEmpty()) return
+    val density = LocalDensity.current
+    Box(modifier = Modifier.fillMaxSize()) {
+        bands.forEach { band ->
+            val left = with(density) { band.left.toDp() }
+            val width = with(density) { (band.right - band.left).toDp() }
+            if (width <= 0.dp) return@forEach
+            Box(
+                modifier = Modifier
+                    .offset(x = left)
+                    .width(width)
+                    .height(height)
+                    .background(Tokens.Color.bgSubtle.copy(alpha = 0.62f * band.alpha)),
+            )
+            // 周与周之间的 2dp 分界线（10 §2.8 L252），色 colorDivider。
+            // 画在格左缘，且 WeekBandMath 已保证 `drawLine` 不会落到行标列上。
+            if (band.drawLine) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = with(density) { band.lineX.toDp() })
+                        .width(2.dp)
+                        .height(height)
+                        .background(Tokens.Color.divider),
+                )
+            }
         }
     }
 }
