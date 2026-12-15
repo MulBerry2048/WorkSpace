@@ -719,9 +719,41 @@ class CourseTableState {
 /** 从课表页打开课程编辑页时的来源标记（12 §8.3）。 */
 internal const val ROUTE_FROM_TIMETABLE: String = "timetable"
 
-/** 记住一个 [CourseTableState]（页面级，配置变更会重建）。 */
+/**
+ * 记住一个 [CourseTableState]（页面级，配置变更会重建）。
+ *
+ * ## 屏宽必须在这里注入真实值（技术债 CT-1 修复）
+ *
+ * [CourseTableState.screenWidthDp] 的默认值是 **360f**，而本机实测屏宽是 **392.7dp**
+ * （1080px / density 440 → 2.75 px/dp）。修复前**全仓没有任何赋值点**，
+ * 于是几何全按 360dp 算，后果：
+ * - 列宽 `(360 − 40) / 7 = 45.71dp` = **125.7px**，而正确值应是
+ *   `(392.7 − 40) / 7 = 50.39dp` = **138.6px**（每列窄 12.9px，7 列共窄 90px）
+ * - 网格右缘停在 865px，**右侧留 215px 空白**（1080 − 865）
+ *
+ * ## 为什么不在 [CourseTableState] 内部读 `LocalConfiguration`
+ *
+ * 那会破坏分层：`state/` 包只装纯状态与几何计算，不得依赖 Compose 的配置上下文
+ * （见本类 KDoc「本类不 import 任何 data/ 或 domain/ 类型」的同一条精神）。
+ * 取值放在这个 `@Composable` 工厂里，是「调用方在 composable 读屏宽后传进去」的正规做法。
+ *
+ * ## 为什么用 `LocalConfiguration` 而不是 `rememberScreenMetrics()`
+ *
+ * 两者都订阅了配置变化、都能拿到真实屏宽。但 `screenWidthDp` 要的是 **Float 的 dp 值**，
+ * 而 `ScreenMetrics.screenWidthDp` 是 **Int**（截断后的），会丢小数：
+ * 392.7 → 392，列宽相差 0.27dp ≈ 0.7px。几何计算是连续的，这里保留 Float 精度。
+ * `rememberScreenMetrics()` 适合「分档判定」（它内部就是 `ScreenWidthTier.of(Int)`），
+ * 不适合「精确宽度计算」。
+ */
 @Composable
 fun rememberCourseTableState(): CourseTableState {
-    val state = remember { CourseTableState() }
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    // 键控在 `remember` 上：旋转/分屏/折叠展开时 `screenWidthDp` 变化 → 重建 state 并**首帧**就带真实屏宽。
+    // 不用 `LaunchedEffect` 赋值：那样首帧仍按 360f 算，会先画一帧窄网格再跳宽（可见闪烁）。
+    val state = androidx.compose.runtime.remember(configuration.screenWidthDp) {
+        CourseTableState().apply {
+            screenWidthDp = configuration.screenWidthDp.toFloat()
+        }
+    }
     return state
 }
