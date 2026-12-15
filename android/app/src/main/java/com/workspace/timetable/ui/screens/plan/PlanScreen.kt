@@ -42,7 +42,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import com.workspace.timetable.domain.event.DataRestoredEvent
 import com.workspace.timetable.ui.nav.PlanEditRoute
+
 import com.workspace.timetable.ui.nav.PlanSettingsRoute
 import com.workspace.timetable.ui.nav.ProjectListRoute
 import com.workspace.timetable.ui.tokens.Tokens
@@ -75,6 +77,17 @@ import java.time.LocalDate
 fun PlanScreen(
     scrollResetSignal: Int = 0,
     onNavigate: (Any) -> Unit = {},
+    /**
+     * 「数据已恢复 / 清空全部数据」事件流（43 §6.5 L474，缺陷 D27）。
+     *
+     * 装配侧传 `ProfileSources.eventBus.dataRestored`；预览/单测传 null
+     * （退化为「只在进页时读一次」，与修改前行为一致）。
+     *
+     * **为什么本页不能只靠 `PlanData.version`**：version 只在本端口的写路径
+     * 里自增，而「清空数据 / 恢复备份」走 `BackupRepository` 直接操作 DAO，
+     * 不经过本端口 —— 事件发了、version 没动，页面就一直吃旧快照。
+     */
+    dataRestored: kotlinx.coroutines.flow.StateFlow<DataRestoredEvent?>? = null,
 ) {
     // ── 绑真库（一次性；重复组合只比对实例）──────────────────────────────
     // 页面 60+ 处 `PlanData.xxx` 全部走这个已绑定的端口（见 PlanData 类 KDoc）。
@@ -101,6 +114,54 @@ fun PlanScreen(
 
     // 数据版本：PlanData 任何写入都自增，作为重组依据（等价于「持续订阅」）
     val version = PlanData.version
+
+    /**
+     * 「数据已恢复」序号（缺陷 D27），与 [version] **并联**作为重组依据。
+     *
+     * 基线在组合期取（`remember`），不放在 `LaunchedEffect` 里取——否则进页那一瞬
+     * 发生的事件会被误判定为「已处理」而被静默吃掉（与 `ProfileScreen:192` /
+     * `TodoViewModel:98` 同构）。
+     */
+    var restoreSeq by remember {
+        mutableStateOf(dataRestored?.value?.seq?.toInt() ?: 0)
+    }
+    LaunchedEffect(dataRestored) {
+        val flow = dataRestored ?: return@LaunchedEffect
+        var handledSeq = restoreSeq
+        flow.collect { event ->
+            val seq = event?.seq?.toInt() ?: 0
+            if (seq == handledSeq) return@collect
+            handledSeq = seq
+            // **必须先命令端口重读库**：本页所有读方法只读内存快照，
+            // 而清空/恢复绕过了端口的写路径，快照已与库分叉（见
+            // `DaoPlanDataPort.reload` 的 KDoc）。只在 UI 侧重算 remember
+            // 得到仍是旧快照。reload 完成后内部 `version += 1` 再触发一次重组。
+            PlanData.reloadFromSource()
+            // 可 grep 的日志：验收时区分「事件触发重查」与「重进页面重新装载」。
+            android.util.Log.i(
+                "PlanScreen",
+                "数据已恢复 seq=$seq mode=${event?.mode} → 重读端口快照并重算两区",
+            )
+            restoreSeq = seq
+        }
+    }
+
+    /**
+     * 进页重读一次（缺陷 D27 的第二条根因）。
+     *
+     * `PlanData.bindFrom` 内部的 `warmUp()` **只在进程内首次生效**（`loadedOnce`
+     * 之后直接 return），而快照此后只由本端口的写路径更新。底栏切页会把本页
+     * 组合销毁：用户「去数据管理页清空 / 恢复 → 切回计划页」时，本页是**新组合**，
+     * 上面的基线 `restoreSeq` 一取就是最新序号，那条事件判不出「没处理过」，
+     * 于是页面拿到的仍是切页前那份旧快照——正是复现里「切页也不刷新」。
+     *
+     * 所以进页必须主动重读一次。代价是每次进页一次本地全表读（毫秒级）；
+     * 不移除 `warmUp`：首帧仍需要它同步区分「加载中」与「空态」（05 §0 约定 4）。
+     */
+    LaunchedEffect(Unit) {
+        PlanData.reloadFromSource()
+    }
+
     // 三态之一：仍在加载（05 §0 约定 4 / 20 §7 第 24 条）→ 两区各出 3 条骨架行
     val loading = PlanData.isLoading
     val today = remember(version) { LocalDate.now() }
@@ -119,12 +180,16 @@ fun PlanScreen(
     }
 
     // ── 数据装配（20 §6.1 / §5.9 排序在装配阶段一次算完）────────────────────
-    val allPlans = remember(version) { PlanData.allPlans() }
-    val activePlans = remember(version, today) { allPlans.filter { !it.isEnded(today) } }
-    val endedPlans = remember(version, today) { allPlans.filter { it.isEnded(today) } }
-    val deliverableCounts = remember(version) { PlanData.deliverableCounts(OwnerType.PLAN) }
+    // 每个 remember 都额外键控 restoreSeq（缺陷 D27）：清空/恢复不经过本端口
+    // 的写路径，version 不会自增，只靠 version 会一直吃旧快照。
+    val allPlans = remember(version, restoreSeq) { PlanData.allPlans() }
+    val activePlans = remember(version, today, restoreSeq) { allPlans.filter { !it.isEnded(today) } }
+    val endedPlans = remember(version, today, restoreSeq) { allPlans.filter { it.isEnded(today) } }
+    val deliverableCounts = remember(version, restoreSeq) {
+        PlanData.deliverableCounts(OwnerType.PLAN)
+    }
 
-    val projectRows = remember(version, today, sortMode) {
+    val projectRows = remember(version, today, sortMode, restoreSeq) {
         assembleProjectRows(
             projects = PlanData.allProjects(),
             sortMode = sortMode,

@@ -177,6 +177,28 @@ internal class DaoPlanDataPort(
         runCatching { runBlocking { refresh() } }
     }
 
+    /**
+     * 外部要求的「重读全部表」（缺陷 D27）。
+     *
+     * **为什么必须有它**：本端口对外暴露的读方法（`allPlans` / `allProjects` /
+     * `deliverableCounts` …）**全部只读内存快照**，不查库。而快照只在两条路上更新：
+     * ① [warmUp]（进程内首次装配，且 `loadedOnce` 之后直接 return）；
+     * ② [write]（本端口自己的写路径）。
+     *
+     * 「我的 → 数据管理 → 清空全部数据 / 恢复备份」走的是 `BackupRepository`
+     * 直接操作 DAO，**不经过**本端口的 [write]，因此快照与库已经分叉，而本端口
+     * 毫不知情 —— 这正是「清空后计划页仍显示旧数据、只有 force-stop 重启才变」
+     * 的根因（重启会丢掉进程内快照，重新 [warmUp]）。
+     *
+     * 所以订阅「数据已恢复」的一方必须能命令本端口重读一次；只在 UI 侧重算
+     * `remember` 是不够的，那样重算出来的仍是旧快照。
+     *
+     * 在 IO 域异步执行，完成后 [refresh] 内部 `version += 1` 触发页面重组。
+     */
+    fun reload() {
+        scope.launch { runCatching { refresh() } }
+    }
+
     /** 重新读全部表并替换快照；`version++` 触发页面重组。 */
     private suspend fun refresh() {
         val rules = planRepository.getAllRules()

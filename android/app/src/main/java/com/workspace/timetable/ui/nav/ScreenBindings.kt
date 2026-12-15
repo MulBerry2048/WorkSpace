@@ -131,6 +131,12 @@ private fun NavGraphBuilder.bindPrimaryTabs(
         PlanScreen(
             scrollResetSignal = reselect.count,
             onNavigate = navController.routeDispatcher(),
+            // 「数据已恢复 / 清空全部数据」订阅（43 §6.5 L474，缺陷 D27）。
+            // 必须传真实总线：清空与恢复都走 `BackupRepository` 直接操作 DAO，
+            // 不经过 `PlanData` 的写路径，`PlanData.version` 不会自增；
+            // 而计划页的读方法只读端口内存快照，不订阅这条事件就会一直显示旧数据
+            // （只有 force-stop 重启、进程内快照被丢弃后才会变）。
+            dataRestored = profileSources.eventBus.dataRestored,
         )
     }
 

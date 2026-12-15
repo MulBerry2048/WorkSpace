@@ -692,6 +692,20 @@ internal object PlanData : PlanDataPort {
         bind(com.workspace.timetable.ui.screens.plan.dao.PlanPortHolder.of(context))
     }
 
+    /**
+     * 命令端口重读库并替换内存快照（缺陷 D27）。
+     *
+     * 供「数据已恢复 / 清空全部数据」的订阅方调用：那条路走 `BackupRepository`
+     * 直接操作 DAO，不经过本端口的写路径，快照与库会分叉（详见
+     * `DaoPlanDataPort.reload` 的 KDoc）。**只重算 UI 的 `remember` 不够**，
+     * 因为读方法只读快照。
+     *
+     * 未绑定或绑到 `FakePlanData` 时是 no-op（预览/单测无需真库）。
+     */
+    fun reloadFromSource() {
+        (impl as? com.workspace.timetable.ui.screens.plan.dao.DaoPlanDataPort)?.reload()
+    }
+
     /** 解绑（仅测试用：让端口回到未加载态）。 */
     fun unbind() {
         impl = null
