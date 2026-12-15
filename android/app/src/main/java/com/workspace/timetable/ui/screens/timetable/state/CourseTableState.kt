@@ -93,7 +93,8 @@ class CourseTableState {
 
     // 默认 92%（10 §3.7 L368）。修复前写死 0.6f，与令牌 Course.OPACITY_DEFAULT(0.92)
     // 和 CourseSecDefaults.GRID_OPACITY_DEFAULT(92) 三处不一致，致课程块颜色偏淡 54~58 级。
-    // TODO(D25)：本字段零赋值点，设置页 gridOpacity 在渲染层无效。
+    // D25 已修复：三个外观项（本字段 + gridRadiusDp + blockTitleFontSizeSp）
+    // 由 applyAppearance() 从设置回填，写入点见 TimetableAppearance.kt。
     var blockOpacity: Float by mutableStateOf(Course.OPACITY_DEFAULT)
         private set
 
@@ -685,6 +686,36 @@ class CourseTableState {
      */
     fun applyWeekStartDay(day: Int) {
         weekStartDay = if (day == 7) 7 else 1
+    }
+
+    /**
+     * 写入从设置读回来的三项外观（D25）。
+     *
+     * ## 为什么单独一个方法，而不是塞进 [applyLoaded]
+     *
+     * 三者来源不同节奏也不同：
+     * - [applyLoaded] 由 `syncBaseWeek` / `dataRevision` 触发（换周、删课后重读）；
+     * - 外观是课表级设置，与「哪一周」无关，换周重读时也照传即可，
+     *   但**必须能单独写**：否则「改完设置回到课表页」得靠一次整表重读才能生效。
+     *
+     * ## 为什么首帧不会闪（本项验收硬指标）
+     *
+     * 调用点在 `BindCourseTableData` 的**同一个** `LaunchedEffect` 里、紧跟 `applyLoaded`
+     * 之后同步执行——不是另起一个 `LaunchedEffect`，也不是放进「数据到齐后」的副作用。
+     * 于是「块有了」和「块的外观对了」发生在同一次快照写入里，
+     * 不存在「先用默认 4dp/12sp/0.92 画一帧、再跳成用户设置」的可见跳变。
+     *
+     * 唯一无法消除的是**冷启动首帧**：设置要经 Room 读，读回来之前 state 只有默认值。
+     * 但那时 `loading == true`、`blocks` 为空，页面走骨架屏（`PageUiState.Loading`），
+     * **没有任何课程块可画**，所以不构成「块的外观跳变」。
+     *
+     * **函数名必须避开 `set` 前缀**（同 [applySemesterWeeks] 的理由）。
+     */
+    fun applyAppearance(appearance: TimetableAppearance) {
+        val v = appearance.normalized()
+        gridRadiusDp = v.gridRadiusDpFloat
+        blockTitleFontSizeSp = v.blockTitleFontSizeFloat
+        blockOpacity = v.blockOpacityRatio
     }
 
     fun applyLoaded(

@@ -221,6 +221,11 @@ internal fun PeriodAxisCell(
  * 关键取舍（00 §8 明令）：**中文中间截断未实现 → 按尾部截断实现**；
  * 课程名**不加「…」截断符**，按块高算能放几行画几行（1~6 行），放不下的整行不画。
  * 交通做法是给 `maxLines` 而不给 `TextOverflow.Ellipsis`。
+ *
+ * @param gridRadiusDp 课程块圆角，单位 dp，来自设置 `gridRadius`（0~16，默认 4，10 §3.1）。
+ *   D25 修复前这里是**写死的 `Tokens.Dim.radiusXs`（4dp）**，设置页拖圆角滑块课表页毫无变化。
+ *   现在由 `state.gridRadiusDp` 传入；`0` 表示直角（滑块最小值），仍是合法渲染值，
+ *   所以**不得**把它 `coerceAtLeast(1.dp)` 或回落到令牌——那会让「0 = 直角」这一档失效。
  */
 @Composable
 internal fun CourseBlockCard(
@@ -230,6 +235,7 @@ internal fun CourseBlockCard(
     blockHeight: Dp,
     titleFontSizeSp: Float,
     opacity: Float,
+    gridRadiusDp: Float,
     pressed: Boolean,
     highlight: Boolean,
     narrowScreen: Boolean,
@@ -255,7 +261,7 @@ internal fun CourseBlockCard(
             .height(blockHeight)
             .background(
                 color = baseColor.copy(alpha = effectiveOpacity),
-                shape = RoundedCornerShape(Tokens.Dim.radiusXs),
+                shape = RoundedCornerShape(gridRadiusDp.dp),
             )
             .then(
                 if (highlight) {

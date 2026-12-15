@@ -28,6 +28,14 @@ data class CourseTableSnapshot(
     val systemWeek: Int,
     /** 系统今天是星期几（1 = 周一 … 7 = 周日）。 */
     val systemWeekday: Int,
+    /**
+     * 从设置读回来的三项外观（D25）。
+     *
+     * **必须与课程数据同一次 load 取回**，理由见 `TimetableAppearance` 与
+     * `CourseTableState.applyAppearance`：分两次取会让「块已画出、外观还是默认值」
+     * 至少存在一帧，用户能看到 4dp/12sp/0.92 跳成自己的设置。
+     */
+    val appearance: TimetableAppearance = TimetableAppearance(),
 )
 
 /**
@@ -62,6 +70,9 @@ fun BindCourseTableData(
                 systemWeek = snapshot.systemWeek,
                 systemWeekday = snapshot.systemWeekday,
             )
+            // D25：外观三项与课程块在**同一次**快照写入里落地，首帧即正确（无「先默认后跳变」）。
+            // 顺序不能反：applyLoaded 会清 loading / failure，外观必须紧跟其后且同一协程内同步执行。
+            state.applyAppearance(snapshot.appearance)
             state.applyPeriodSchedule(dataSource.periodSchedule(week))
             state.applySemesterAnchor(dataSource.semesterAnchor())
         } catch (t: Throwable) {

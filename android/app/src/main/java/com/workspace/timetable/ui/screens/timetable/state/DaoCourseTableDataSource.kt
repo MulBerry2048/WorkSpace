@@ -4,6 +4,7 @@ import android.content.Context
 import com.workspace.timetable.data.db.entity.CourseEntity
 import com.workspace.timetable.data.db.entity.CourseExceptionEntity
 import com.workspace.timetable.data.db.entity.ScheduleEntity
+import com.workspace.timetable.data.db.entity.SettingKeys
 import com.workspace.timetable.data.db.entity.TimetableEntity
 import com.workspace.timetable.data.settings.SettingsStore
 import com.workspace.timetable.domain.repository.SettingsRepository
@@ -12,6 +13,7 @@ import com.workspace.timetable.domain.repository.TimetableRepository
 import com.workspace.timetable.domain.time.WeekMath
 import com.workspace.timetable.domain.timetable.PeriodSchedule
 import com.workspace.timetable.domain.timetable.TimetableTimes
+import com.workspace.timetable.ui.screens.course.logic.CourseSecDefaults
 import com.workspace.timetable.ui.screens.timetable.logic.CourseWeekFilter
 import com.workspace.timetable.ui.screens.timetable.logic.PeriodMath
 import com.workspace.timetable.ui.screens.timetable.logic.PeriodTime
@@ -142,6 +144,41 @@ class DaoCourseTableDataSource @Inject constructor(
             currentWeek = week,
             systemWeek = systemWeek,
             systemWeekday = today.dayOfWeek.value,
+            appearance = appearanceOf(schedule.timetableId),
+        )
+    }
+
+    /**
+     * 读回三项外观设置（D25）。
+     *
+     * 三条设置键由设置页写入端负责落库（`DaoCourseSettingsRepo.writeGridRadius /
+     * writeGridTextSize / writeGridOpacity`），此处只负责**读回并交给渲染层**。
+     * 键不存在时一律回落到 `CourseSecDefaults` 的默认值，与设置页显示值同源，
+     * 不会出现「设置页显示 4dp、课表页是别的数」。
+     *
+     * 任一键读失败（库损坏 / 迁移中）都只降级为默认值，**不得**让整个课表页进错误态：
+     * 外观读不到顶多样式回默认，不该导致「课程表读取失败」。
+     */
+    private suspend fun appearanceOf(timetableId: Long): TimetableAppearance {
+        // **必须写成 suspend 局部函数**：settingsStore.getString 是 suspend，
+        // 非 suspend 的局部函数里调它会报
+        // 「Suspension functions can only be called within coroutine body」。
+        suspend fun intOf(key: String, def: Int): Int =
+            // 键值是十进制字符串；非法内容用默认值，不抛异常
+            runCatching { settingsStore.getString(key)?.toIntOrNull() }.getOrNull() ?: def
+        return TimetableAppearance(
+            gridRadiusDp = intOf(
+                SettingKeys.timetableGridRadius(timetableId),
+                CourseSecDefaults.GRID_RADIUS_DEFAULT,
+            ),
+            blockTitleFontSizeSp = intOf(
+                SettingKeys.timetableGridTextSize(timetableId),
+                CourseSecDefaults.GRID_TEXT_SIZE_DEFAULT,
+            ),
+            blockOpacityPercent = intOf(
+                SettingKeys.timetableGridOpacity(timetableId),
+                CourseSecDefaults.GRID_OPACITY_DEFAULT,
+            ),
         )
     }
 
@@ -290,6 +327,8 @@ class DaoCourseTableDataSource @Inject constructor(
             currentWeek = 1,
             systemWeek = 1,
             systemWeekday = 1,
+            // 一张课表都没有时无块可画，外观取默认即可（不读库：此时也没有 timetableId 可读）
+            appearance = TimetableAppearance(),
         )
     }
 }

@@ -496,6 +496,9 @@ private fun GridBody(
                             } else {
                                 Course.OPACITY_OTHER_WEEK
                             },
+                            // D25：圆角来自设置 gridRadius（0~16，默认 4）。
+                            // 修复前渲染层写死 `Tokens.Dim.radiusXs`，滑块零效果。
+                            gridRadiusDp = state.gridRadiusDp,
                             pressed = false,
                             highlight = state.highlightCourseId == block.courseId,
                             narrowScreen = state.screenWidthDp <= GridGeometry.BREAKPOINT_NARROW,
