@@ -359,20 +359,22 @@ private fun NarrowBody(
     val card = state.currentCard
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val heightDp = maxHeight.value.toDouble()
-        val cardHeight = if (fontScaleLarge) 88.0 else 64.0
 
-        val heights: TodoLayoutMath.Heights = if (card != null) {
-            TodoLayoutMath.threeBlock(
-                screenHeightDp = heightDp,
-                currentCardDp = cardHeight,
-                timelineRatio = state.layout.timelineRatio,
-            )
-        } else {
-            TodoLayoutMath.twoBlock(
-                screenHeightDp = heightDp,
-                listRatio = state.layout.listRatio,
-            )
-        }
+        // 布局形态（D16 修复：当前事项卡**在列表卡内部顶部**，不再占独立高度）。
+        //
+        // 原项目 `TodoScreen.kt:236-247`：当前卡渲染在「灰色圆角框（装待办列表的容器）」
+        // **内部第一项**，与待办行同一个 LazyColumn。所以：
+        //   · 视觉上不会出现「卡片外面一条裸行 + 下方大片空白」
+        //   · **分割条只有一条**（列表 ｜ 时间轴），因为没有第三块
+        // 修复前把当前卡放在 `TodoListCard` 之外、`TodoSplitter(A)` 之后，
+        // 结果同时出现「列表卡下一条分割条」+「当前卡下一条分割条」= 两条（半形态 1 半形态 2）。
+        //
+        // 高度也因此退回**两块**算法（30 §2.1 L48）：可用高 = 屏高 − 分割条 16dp，
+        // 列表 = 可用高 × 比例 A，时间轴 = 其余。当前卡的高度由列表内部承担，不单独扣。
+        val heights: TodoLayoutMath.Heights = TodoLayoutMath.twoBlock(
+            screenHeightDp = heightDp,
+            listRatio = state.layout.listRatio,
+        )
 
         Column(modifier = Modifier.fillMaxSize()) {
             TodoListCard(
@@ -390,6 +392,7 @@ private fun NarrowBody(
                     onRetry = onRetry,
                     onLongPressRow = onLongPressRow,
                     onOpenCourseSheet = onOpenCourseSheet,
+                    fontScaleLarge = fontScaleLarge,
                 )
             }
 
@@ -398,15 +401,6 @@ private fun NarrowBody(
                 onRelease = { onSplitterRelease(TodoLayoutState.SplitterKind.A) },
                 onDoubleTap = { onDoubleTapSplitter(TodoLayoutState.SplitterKind.A) },
             )
-
-            if (card != null) {
-                CurrentEventCardRow(card = card, onClick = { onOpenTodo(card.targetId) }, tall = fontScaleLarge)
-                TodoSplitter(
-                    onDrag = onDragSplitterB,
-                    onRelease = { onSplitterRelease(TodoLayoutState.SplitterKind.B) },
-                    onDoubleTap = { onDoubleTapSplitter(TodoLayoutState.SplitterKind.B) },
-                )
-            }
 
             Box(modifier = Modifier.fillMaxWidth().height(heights.timelineDp.dp)) {
                 TimelineBody(
@@ -622,11 +616,19 @@ private fun ListBody(
     onRetry: () -> Unit,
     onLongPressRow: (AgendaItem.TodoRow) -> Unit = {},
     onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit = {},
+    fontScaleLarge: Boolean = false,
 ) {
     when {
-        state.loading -> TodoSkeleton()
-        state.error -> TodoErrorState(onRetry = onRetry)
-        state.isEmpty -> TodoEmptyState(onAdd = onNew)
+        // 加载 / 错误 / 空态：这三种状态下**依然要显示当前事项卡**
+        // （用户此刻正在进行的事不该因为列表还没读完就消失）。
+        state.loading || state.error || state.isEmpty ->
+            ListPlaceholder(
+                state = state,
+                onNew = onNew,
+                onRetry = onRetry,
+                onOpenTodo = onOpenTodo,
+                fontScaleLarge = fontScaleLarge,
+            )
         else -> AgendaList(
             state = state,
             onOpenTodo = onOpenTodo,
@@ -635,7 +637,40 @@ private fun ListBody(
             onToggleCompletedGroup = onToggleCompletedGroup,
             onLongPressRow = onLongPressRow,
             onOpenCourseSheet = onOpenCourseSheet,
+            fontScaleLarge = fontScaleLarge,
         )
+    }
+}
+
+/**
+ * 列表占位态（加载中 / 错误 / 空态）+ 当前事项卡。
+ *
+ * 抽出来是因为这三个分支都要「先画当前卡、再画各自的占位内容」，
+ * 且当前卡固定在**列表卡内部顶部**（D16）。
+ */
+@Composable
+private fun ListPlaceholder(
+    state: TodoUiState,
+    onNew: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenTodo: (Long) -> Unit,
+    fontScaleLarge: Boolean,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        state.currentCard?.let { card ->
+            CurrentEventCardRow(
+                card = card,
+                onClick = { onOpenTodo(card.targetId) },
+                tall = fontScaleLarge,
+            )
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            when {
+                state.loading -> TodoSkeleton()
+                state.error -> TodoErrorState(onRetry = onRetry)
+                else -> TodoEmptyState(onAdd = onNew)
+            }
+        }
     }
 }
 
@@ -648,8 +683,23 @@ private fun AgendaList(
     onToggleCompletedGroup: () -> Unit,
     onLongPressRow: (AgendaItem.TodoRow) -> Unit = {},
     onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit = {},
+    fontScaleLarge: Boolean = false,
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
+        // 当前事项卡是列表的**第一项**（D16，原项目 `TodoScreen.kt:237-247` 同结构）。
+        //
+        // 放在 LazyColumn 内部而不是外层 Column，有两个直接后果：
+        //   · 它是列表内容的一部分，随列表一起滚动，不会在列表卡外悬成一条裸行
+        //   · 分割条只剩「列表 ｜ 时间轴」一条，不再出现两条（半形态 1 半形态 2）
+        state.currentCard?.let { card ->
+            item(key = "current-event-card") {
+                CurrentEventCardRow(
+                    card = card,
+                    onClick = { onOpenTodo(card.targetId) },
+                    tall = fontScaleLarge,
+                )
+            }
+        }
         items(state.agenda, key = { it.rowKey }) { item ->
             when (item) {
                 is AgendaItem.TodoRow -> {
