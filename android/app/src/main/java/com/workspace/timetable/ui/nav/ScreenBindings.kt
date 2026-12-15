@@ -1,5 +1,6 @@
 package com.workspace.timetable.ui.nav
 
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
@@ -143,10 +144,20 @@ private fun NavGraphBuilder.bindPrimaryTabs(
         // 已接线 eng-f 的路由级入口（30 号文档）。
         // viewDate 空串 = 沿用会话记忆或今天（三层来源第一层，由页面内部解算）；
         // resetSignal 接「再点待办页签」的计数器：列表回顶 + 视图日期重置今天 + 分割比例保留。
+        //
+        // ── `narrow` **必须在这里传**（缺陷 D9）──────────────────────────────
+        // `TodoRouteEntry` 的 `narrow` 默认值是 false，而 `TodoScreen.kt:207`
+        // 的 `if (narrow)` 是**唯一**的分屏判据。调用点不传 ⟹ 恒 false ⟹
+        // 392.7dp 手机永远走 `WideBody`（左右分屏、无分割条）。
+        //
+        // 阈值取自 30 号文档逐字：§2.1「竖屏（屏宽 < 600dp）」/
+        // §2.2「宽屏（屏宽 ≥ 600dp）」。不要自己换数字。
+        val configuration = LocalConfiguration.current
         TodoRouteEntry(
             viewDate = route.viewDate,
             onNavigate = navController.routeDispatcher(),
             resetSignal = reselect.count,
+            narrow = configuration.screenWidthDp < 600,
         )
     }
 
