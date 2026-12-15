@@ -236,7 +236,11 @@ class TimetableRepositoryImpl @Inject constructor(
             ?: return emptyList()
 
         // ② 周次换算所需的开学日与每周起始日（判定本身在 DayCourseFilter 里，只有一份实现）
+        // 无开学日 ⇒ 待办页议程不猜课程，返回空（对齐原项目 TodoViewModel.kt:789 `?: return emptyList()`）。
+        // 不放 DayCourseFilter：那里服务提醒，50 §6.1 L152「宁可多响」；议程要「不猜」，两者各自有据。
+        // 影响面：coursesOnDate 全仓只有 DaoTodoDataPort.getDayCourses 一个调用者，提醒走 getCourses 不经过此处。
         val startDateText = settings.getString(SettingKeys.timetableStartDate(timetable.id))
+            ?: return emptyList()
 
         // ③ 课程与例外
         val courses = timetableDao.getCourses(schedule.id)
