@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -194,7 +195,26 @@ private fun TodoScreenContent(
             .fillMaxSize()
             .background(Tokens.Color.bgPage),
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                // 状态栏让位（D14）：**必须排在内容之前**，且加在这一层（整页列容器）上。
+                //
+                // 缺陷现象：修复前完全没有让位，标题 bounds y1 = **77**（落在状态栏区域内），
+                // 而原项目 y1 = **160**。修复后 y1 = **205**
+                // （= 状态栏 128px + 顶栏首行 96dp 内居中的 77px）。
+                //
+                // 为什么加在整页列容器、而不是加在 `TodoTopBar` 内部：
+                // 顶栏不是滚动容器（30 §2.1 表第 1 行「不滚动｜吸顶」），
+                // 让位放在顶栏外层与放在顶栏内层，视觉结果完全一致；
+                // 但放在外层能保证「顶栏 + 列表卡 + 分割条 + 时间轴」四块共享同一条基线，
+                // 而底栏又已由 `WorkspaceApp.navBarAwarePadding` 单独让出——
+                // 两块让位各管一头，不会互相叠加。
+                //
+                // 与用户页同一判据（40 §9 第 19 条「状态栏让位排在滚动容器之前」，
+                // `ProfileScreen.kt:308-312` 已修同类问题）。
+                .statusBarsPadding(),
+        ) {
             TodoTopBar(
                 dateText = state.dateText,
                 isToday = state.isToday,

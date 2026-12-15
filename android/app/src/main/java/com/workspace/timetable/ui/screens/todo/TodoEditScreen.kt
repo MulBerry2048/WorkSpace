@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -72,7 +73,14 @@ fun TodoEditScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Tokens.Color.bgPage),
+            .background(Tokens.Color.bgPage)
+            // 状态栏让位（D14）：必须排在顶栏与滚动容器**之前**（40 §9 第 19 条）。
+            //
+            // 缺陷现象（eng-g-nav 早前实测）：修复前「保存」按钮 bounds 是
+            // `[960,50][1036,105]`，整体落在状态栏（128px）区域内，点击被系统吞掉。
+            // 修复后 bounds = `[960,178][1036,233]`，已在状态栏之下、可正常点。
+            // 同簇的 `TodoScreen`（主页面）是同一缺陷，已在本次一并修。
+            .statusBarsPadding(),
     ) {
         EditTopBar(
             title = state.title,
