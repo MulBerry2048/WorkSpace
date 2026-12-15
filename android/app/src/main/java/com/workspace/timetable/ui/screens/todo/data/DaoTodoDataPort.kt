@@ -7,10 +7,15 @@ import com.workspace.timetable.data.db.entity.ProjectEntity
 import com.workspace.timetable.data.db.entity.TodoEntity
 import com.workspace.timetable.data.db.model.TodoListRow
 import com.workspace.timetable.data.settings.SettingsStore
+import com.workspace.timetable.domain.plan.InstanceStatus
+import com.workspace.timetable.domain.plan.PlanInstanceOverride
+import com.workspace.timetable.domain.plan.PlanRuleSpec
+import com.workspace.timetable.domain.plan.RecurrenceExpander
 import com.workspace.timetable.domain.repository.PlanRepository
 import com.workspace.timetable.domain.repository.ProjectRepository
 import com.workspace.timetable.domain.repository.TimetableRepository
 import com.workspace.timetable.domain.repository.TodoRepository
+import com.workspace.timetable.domain.time.TimeFormats
 import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -126,6 +131,79 @@ class DaoTodoDataPort(
             val end = rule.endDate
             end == null || end >= today
         }
+
+    /**
+     * 当天发生的重复计划实例（D11 接线）。
+     *
+     * 流程：取未结束规则 → 对每条用 [RecurrenceExpander.expand] 在 `[date, date]` 区间展开
+     * （内含频率、间隔、缺日策略、例外叠加的全部口径）→ 命中当天的映射成 [PlanRowEntity]。
+     *
+     * ## 例外（override）取法
+     *
+     * `expand` 的 `overrides` 参数要「该规则在该日的例外」。时间轴只看一天，
+     * 所以用 `planRepository.getInstance(ruleId, date)` 单条查询即可 —— **不改 `PlanRepository`**。
+     *
+     * ⚠ 已知性能限制：当前是「每条规则 1 次查询」的 N+1 模式。规则数量级在个位/十位时可接受；
+     * 若用户建到上百条规则，需要批量接口
+     * （`PlanRepository.getInstancesBetween(ruleIds, from, to)`）—— 本轮不做，见报告登记。
+     */
+    override suspend fun getDayPlanOccurrences(date: String): List<PlanRowEntity> {
+        val day = runCatching { LocalDate.parse(date) }.getOrNull() ?: return emptyList()
+        val rules = runCatching { getActivePlanRules(date) }.getOrDefault(emptyList())
+        if (rules.isEmpty()) return emptyList()
+
+        val out = mutableListOf<PlanRowEntity>()
+        rules.forEach { rule ->
+            // 该规则在该日的例外（可能为 null = 没有例外）
+            val instance = runCatching {
+                planRepository.getInstance(rule.id, date)
+            }.getOrNull()
+
+            val overrides = instance?.let {
+                listOf(
+                    PlanInstanceOverride(
+                        occurrenceDate = day,
+                        status = InstanceStatus.fromRaw(it.status),
+                        overrideTitle = it.overrideTitle,
+                        overrideStart = it.overrideStart,
+                    ),
+                )
+            } ?: emptyList()
+
+            val spec = PlanRuleSpec(
+                ruleId = rule.id,
+                title = rule.title,
+                freq = rule.freq,
+                interval = rule.interval,
+                byDay = rule.byDay,
+                monthDay = rule.monthDay,
+                yearMonth = rule.yearMonth,
+                missingDayPolicy = rule.missingDayPolicy,
+                startDate = rule.startDate,
+                endDate = rule.endDate,
+                startTime = rule.startTime,
+                durationMin = rule.durationMin,
+            )
+
+            val occurrences = runCatching {
+                RecurrenceExpander.expand(rule = spec, from = day, to = day, overrides = overrides)
+            }.getOrDefault(emptyList())
+
+            occurrences.forEach { occ ->
+                val startMinute = TimeFormats.parseTime(occ.startTime) ?: return@forEach
+                val endMinute = TimeFormats.parseTime(occ.endTime) ?: (startMinute + rule.durationMin)
+                out += PlanRowEntity(
+                    planId = rule.id,
+                    title = occ.title,
+                    location = rule.location,
+                    colorKey = rule.colorKey,
+                    startMinute = startMinute,
+                    durationMin = (endMinute - startMinute).coerceAtLeast(1),
+                )
+            }
+        }
+        return out
+    }
 
     /** 待办 + 交付物同事务保存：**委托仓储**，事务在 Repository 层。 */
     override suspend fun saveTodoWithDeliverables(

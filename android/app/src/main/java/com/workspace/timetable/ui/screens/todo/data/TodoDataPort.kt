@@ -62,6 +62,29 @@ interface TodoDataPort {
     suspend fun getActivePlanRules(today: String): List<PlanRuleEntity>
 
     /**
+     * **当天**发生的重复计划实例（D11 接线：06:30 晨跑这类日程要进时间轴与议程）。
+     *
+     * 与 [getActivePlanRules] 的区别：那个返回**规则**（用于「重复计划日程」候选列表与编辑页），
+     * 这个返回**某一天展开后的实例**（用于待办页时间轴与议程）。
+     *
+     * ## 为什么在这里而不是在 ViewModel 里直接调 `RecurrenceExpander`
+     *
+     * 展开需要「规则 + 该日例外」两样数据。例外必须走仓储查询，
+     * 而 `ui/` 层不得 import `data.db.dao.*`（分层铁律），所以取数放端口、展开也放端口，
+     * ViewModel 只拿到成品 `PlanRow` 列表。
+     *
+     * ## 例外怎么取（口径决定见报告）
+     *
+     * 时间轴只显示**视图日期那一天**，所以只需要「该规则在**该日**的例外」——
+     * [com.workspace.timetable.domain.repository.PlanRepository.getInstance] 单条足够，
+     * **不改 `PlanRepository`**（不动共用模块）。
+     *
+     * ⚠ 当前按日逐条取（每条规则 1 次查询）。规则数增多后需批量接口
+     * （`getInstancesBetween(ruleIds, from, to)`），本轮不做。
+     */
+    suspend fun getDayPlanOccurrences(date: String): List<PlanRowEntity>
+
+    /**
      * 待办 + 交付物**同事务**保存，返回待办真实主键。
      *
      * @param todo 待办整行（新建时 id = 0，由库自增回填）

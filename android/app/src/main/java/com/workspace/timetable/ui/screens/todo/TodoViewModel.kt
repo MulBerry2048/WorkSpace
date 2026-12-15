@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.workspace.timetable.data.db.entity.TodoEntity
 import com.workspace.timetable.domain.event.DataRestoredEvent
 import com.workspace.timetable.ui.screens.todo.data.CourseRowEntity
+import com.workspace.timetable.ui.screens.todo.data.PlanRowEntity
 import com.workspace.timetable.ui.screens.todo.data.TodoDataPort
 import com.workspace.timetable.ui.screens.todo.logic.AgendaBuilder
 import com.workspace.timetable.ui.screens.todo.logic.AgendaItem
@@ -145,7 +146,13 @@ class TodoViewModel(
                     val settings = loadSettings()
                     val viewDate = _state.value.viewDate
                     val rows = port.getDayTodos(viewDate)
-                    val allTodos = rows.map { it.toAgendaRow() }
+                    // 工程名映射（副标题）：待办挂长期工程时，议程行副行显示工程名
+                    // （30 §3.4 / AgendaItem.TodoRow.subtitle 优先取 projectName）。
+                    // 修复前 `toAgendaRow` 里硬编码 `projectName = null`，副标题永远不显示。
+                    val projectNames: Map<Long, String> = runCatching {
+                        port.getAllProjects().associate { it.id to it.name }
+                    }.getOrDefault(emptyMap())
+                    val allTodos = rows.map { it.toAgendaRow(projectNames) }
                     // 课程块：数据源未接通时返回空表（见 TodoDataPort.getDayCourses 注释）
                     val courses = if (settings.showCourseBlock) {
                         runCatching { port.getDayCourses(viewDate) }.getOrDefault(emptyList())
@@ -153,10 +160,19 @@ class TodoViewModel(
                     } else {
                         emptyList()
                     }
+                    // 日程块（D11 接线）：重复计划规则在**视图日期当天**的展开实例。
+                    // 修复前这里硬编码 `plans = emptyList()`，导致「06:30 晨跑」这类日程
+                    // 既不进时间轴也不进议程（原项目有、新工程没有 = 功能缺失）。
+                    //
+                    // 展开与例外叠加全部在端口层完成（`getDayPlanOccurrences`），
+                    // 本层只做 实体 → 议程行 的映射。
+                    val plans = runCatching { port.getDayPlanOccurrences(viewDate) }
+                        .getOrDefault(emptyList())
+                        .map { it.toAgendaRow() }
                     val agenda = AgendaBuilder.agenda(
                         todos = allTodos,
                         courses = courses,
-                        plans = emptyList(),
+                        plans = plans,
                         showDone = settings.showDone,
                         autoCollapse = settings.autoCollapse,
                     )
@@ -173,7 +189,8 @@ class TodoViewModel(
                         completedExpanded = completedExpandedMemory,
                         settings = settings,
                         layout = layout,
-                        currentCard = currentCardOf(rows, courses, viewDate),                    )
+                        currentCard = currentCardOf(rows, courses, plans, viewDate),
+                    )
                 } catch (e: Exception) {
                     // 第 9 节第 50 条：读库失败必须置错误标记并可重试，异常不得冒出去闪退
                     _state.value = _state.value.copy(loading = false, error = true)
@@ -226,18 +243,26 @@ class TodoViewModel(
         }
     }
 
-    private fun TodoEntity.toAgendaRow(): AgendaItem.TodoRow = AgendaItem.TodoRow(
-        id = id,
-        title = title,
-        note = note,
-        place = place,
-        projectName = null,
-        startAt = startAt,
-        endAt = endAt,
-        done = done,
-        doneAt = doneAt,
-        sortIndex = sortIndex,
-    )
+    /**
+     * 待办实体 → 议程行。
+     *
+     * @param projectNames 工程 id → 名称。副标题优先取工程名
+     *   （`AgendaItem.TodoRow.subtitle`：有工程名显示工程名，否则显示地点，都无则不显示）。
+     *   修复前这里硬编码 `projectName = null`，导致「期末复习推进」缺副标题「期末复习」。
+     */
+    private fun TodoEntity.toAgendaRow(projectNames: Map<Long, String>): AgendaItem.TodoRow =
+        AgendaItem.TodoRow(
+            id = id,
+            title = title,
+            note = note,
+            place = place,
+            projectName = projectId?.let { projectNames[it] },
+            startAt = startAt,
+            endAt = endAt,
+            done = done,
+            doneAt = doneAt,
+            sortIndex = sortIndex,
+        )
 
     private fun CourseRowEntity.toAgendaRow(): AgendaItem.CourseRow = AgendaItem.CourseRow(
         courseId = courseId,
@@ -246,6 +271,16 @@ class TodoViewModel(
         endPeriod = endPeriod,
         location = location,
         colorKey = colorKey,
+    )
+
+    /** 计划发生（端口投影）→ 议程「日程」行。字段一一对应，无信息损失。 */
+    private fun PlanRowEntity.toAgendaRow(): AgendaItem.PlanRow = AgendaItem.PlanRow(
+        planId = planId,
+        title = title,
+        location = location,
+        colorKey = colorKey,
+        startMinute = startMinute,
+        durationMin = durationMin,
     )
 
     /**
@@ -257,6 +292,7 @@ class TodoViewModel(
     private fun currentCardOf(
         rows: List<TodoEntity>,
         courses: List<AgendaItem.CourseRow>,
+        plans: List<AgendaItem.PlanRow>,
         viewDate: String,
     ): CurrentEventCard? {
         val today = _state.value.today
@@ -279,6 +315,25 @@ class TodoViewModel(
                 kind = com.workspace.timetable.ui.screens.todo.logic.AgendaKind.TODO,
                 targetId = todoHit.id,
                 colorKey = "blue",
+            )
+        }
+
+        // 日程优先于课程：日程是用户自己排的事、更可操作（与原项目 06:30 晨跑的表现一致）。
+        val planHit = plans.firstOrNull { plan ->
+            plan.startMinute <= nowMinute && nowMinute < plan.endMinute
+        }
+        if (planHit != null) {
+            return CurrentEventCard(
+                title = planHit.title,
+                rangeText = TodoTimeText.cardRangeText(
+                    TodoTimeText.formatMinutes(planHit.startMinute),
+                    TodoTimeText.formatMinutes(planHit.endMinute),
+                ),
+                remainingText = TodoTimeText.remainingText(nowMinute, planHit.endMinute),
+                remainingUrgent = TodoTimeText.remainingIsUrgent(nowMinute, planHit.endMinute),
+                kind = com.workspace.timetable.ui.screens.todo.logic.AgendaKind.PLAN,
+                targetId = planHit.planId,
+                colorKey = planHit.colorKey,
             )
         }
 
