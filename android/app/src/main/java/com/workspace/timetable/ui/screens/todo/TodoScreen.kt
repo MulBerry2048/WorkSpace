@@ -718,7 +718,17 @@ fun TodoSplitter(
         Box(
             modifier = Modifier
                 .height(4.dp)
-                .fillMaxWidth(if (interaction.pressed) 1f else 0.25f)
+                // D12 修复：常态胶囊是**固定 32dp**，不是「屏宽的 25%」。
+                // 30 §3.3 L146/L147 逐字：「胶囊 32×4dp」，按下/拖动时才「横向铺满整条轨道」。
+                // 修复前写 `fillMaxWidth(0.25f)`，392.7dp 屏上量出 268~270px（=0.25×1080），
+                // 而文档要求 32dp≈88px（原项目实测 88px）。
+                .then(
+                    if (interaction.pressed) {
+                        Modifier.fillMaxWidth()
+                    } else {
+                        Modifier.width(32.dp)
+                    },
+                )
                 .background(
                     if (interaction.pressed) Tokens.Color.handleActive else Tokens.Color.handle,
                     androidx.compose.foundation.shape.RoundedCornerShape(Tokens.Dim.radiusFull),
