@@ -573,10 +573,11 @@ internal fun PlanSectionHeader(
         Modifier
             .fillMaxWidth()
             .heightIn(min = Tokens.Dim.touchMin)
-            // 标题行在页面内距之外再内缩 16dp（space5 = 44px）：
-            // 原项目实测页内距 22px、标题文字 66px → 22 + 44 = 66；
-            // 右侧同理，＋ 图标右缘 1014 = 1058 - 44，左右对称。
-            .padding(horizontal = Tokens.Dim.space5)
+            // 标题行内缩 12dp（space4 = 33px）。
+            // 本行现在渲染在 SectionFrame **内部**（D18），会先继承框的 space2 内边距（11px）；
+            // 原项目实测：框左缘 22px、标题文字 66px → 22 + 11 + 33 = 66 ✅。
+            // 右侧同理，＋ 图标右缘 1014 = 1058 − 11 − 33，左右对称。
+            .padding(horizontal = Tokens.Dim.space4)
             .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -584,17 +585,21 @@ internal fun PlanSectionHeader(
             text = title,
             style = Tokens.Type.title,
             color = if (enabled) Tokens.Color.textPrimary else Tokens.Color.textDisabled,
-            modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        // 计数是**后缀式**（20 §3.3「计数后缀式」/ §3.7）：紧跟标题左对齐，
+        // 不得用 weight(1f) 把标题撑开——那样计数会被推到行尾，与原项目不符（D18）。
         if (trailing != null) {
             Text(
                 text = trailing,
                 style = Tokens.Type.title,
                 color = Tokens.Color.textPrimary,
                 maxLines = 1,
+                modifier = Modifier.weight(1f, fill = false),
             )
+        } else {
+            Spacer(Modifier.weight(1f))
         }
         if (showArrow) {
             Spacer(Modifier.width(Tokens.Dim.space2))

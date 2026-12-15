@@ -497,8 +497,8 @@ private fun PlanTopBar(
  * （不是 divider，也不是 surfaceAlt）。
  */
 @Composable
-private fun PlanSkeletonRows() {
-    Column(Modifier.fillMaxWidth()) {
+private fun PlanSkeletonRows(modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth()) {
         repeat(SKELETON_ROW_COUNT) {
             Box(
                 Modifier
@@ -569,38 +569,54 @@ private fun PlanTopSection(
                 )
                 PlanRoundIcon(glyph = "＋", onClick = onPlus)
             }
-        } else {
-            PlanSectionHeader(
-                title = "重复计划日程 ",
-                trailing = when {
-                    // 加载中一律「—」，不得显示 0（20 §7 第 23 条）
-                    loading -> "—"
-                    plans.isEmpty() && ended.isEmpty() -> "—"
-                    else -> "${plans.size} 项 · 可滑动"
-                },
-                showArrow = plans.size > 4,
-                onClick = onEnterFullscreen,
-                onPlus = onPlus,
-            )
         }
+        // 分栏态的分区标题栏已移入下方 SectionFrame 内部（D18），此处不再重复渲染。
 
         SectionFrame(Modifier.weight(1f)) {
-            if (loading) {
-                // 加载中先出骨架屏（05 §0 约定 4 / 20 §7 第 24 条：骨架屏必须在空态之前出现）
-                PlanSkeletonRows()
-            } else if (plans.isEmpty() && ended.isEmpty()) {
-                // 两处都空才进空态，且不带「新建一条」按钮（20 §7）
-                PlanEmptyState(
-                    iconText = "↻",
-                    title = "还没有重复计划",
-                    description = "重复发生的事放到这里，标记完成、记交付物都在这",
-                )
-            } else {
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                    if (plans.isNotEmpty()) {
-                        item {
-                            PlanListCard(
-                                plans = plans,
+            // 标题栏与内容必须在**同一个 Column** 内，且内容用 weight(1f) 取剩余高度。
+            // 若把标题放在 Column(fillMaxSize) 外面，fillMaxSize 会占满框高，
+            // 把标题挤出可见区（实测：标题整条消失 / 与下方文字重叠）。
+            //
+            // ⚠ 分区标题栏**在灰框内部**（D18）。
+            // 依据：原项目 XML 中灰框 y=293..425 把标题行（y=326..392）整个包住；
+            // 像素扫描 y=350 那一行，原项目在标题左右都是灰底、新工程是纯白。
+            // 文档 20 §3.3 只规定标题栏形态（视觉高 40dp、热区 48dp、**计数后缀式**），
+            // 没写它在框内还是框外 —— 按「文档未写时以原项目为准」处理。
+            // 注意：移进 SectionFrame 后标题会继承框的 space2 内边距，
+            // 因此标题行自身内缩要从 16dp 降到 12dp（22 + 11 + 33 = 66）才能落回原项目的 66px。
+            Column(Modifier.fillMaxSize()) {
+                if (!fullscreen) {
+                    PlanSectionHeader(
+                        title = "重复计划日程 ",
+                        trailing = when {
+                            // 加载中一律「—」，不得显示 0（20 §7 第 23 条）
+                            loading -> "—"
+                            plans.isEmpty() && ended.isEmpty() -> "—"
+                            else -> "${plans.size} 项 · 可滑动"
+                        },
+                        showArrow = plans.size > 4,
+                        onClick = onEnterFullscreen,
+                        onPlus = onPlus,
+                    )
+                }
+
+                if (loading) {
+                    // 加载中先出骨架屏（05 §0 约定 4 / 20 §7 第 24 条：骨架屏必须在空态之前出现）
+                    PlanSkeletonRows(Modifier.weight(1f))
+                } else if (plans.isEmpty() && ended.isEmpty()) {
+                    // 两处都空才进空态，且不带「新建一条」按钮（20 §7）
+                    PlanEmptyState(
+                        iconText = "↻",
+                        title = "还没有重复计划",
+                        description = "重复发生的事放到这里，标记完成、记交付物都在这",
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
+                        if (plans.isNotEmpty()) {
+                            item {
+                                PlanListCard(
+                                    plans = plans,
                                 counts = deliverableCounts,
                                 showLocation = showLocation,
                                 today = today,
@@ -630,6 +646,7 @@ private fun PlanTopSection(
                         }
                     }
                 }
+                }   // ← 闭合新增的 Column(Modifier.fillMaxSize())
             }
         }
     }
@@ -713,11 +730,11 @@ private fun PlanRowItem(
             .fillMaxWidth()
             .heightIn(min = Tokens.Dim.listrowHeight2line)
             .combinedClick(onClick = onClick, onLongPress = onLongPress)
-            // 计划行内水平内边距 = space4 + space4（12+12 = 24dp = 66px）：
+            // 计划行内水平内边距 = 24dp（space7 = 66px）：
             // 原项目实测计划卡文字 x=140，而外层内容区左缘 33、色条与间距另有 41px，
             // 故 padding 需 66px；只用 space4(33px) 时文字落在 107px（差 33）。
             .padding(
-                horizontal = Tokens.Dim.space4 + Tokens.Dim.space4,
+                horizontal = Tokens.Dim.space7,
                 vertical = Tokens.Dim.space2,
             ),
         verticalAlignment = Alignment.CenterVertically,
@@ -823,23 +840,29 @@ private fun PlanBottomSection(
                 )
                 PlanRoundIcon(glyph = "＋", onClick = onPlus)
             }
-        } else {
-            PlanSectionHeader(
-                title = "长期工程 ",
-                trailing = when {
-                    // 加载中一律「—」，不得显示 0（20 §7 第 23 条）
-                    loading -> "—"
-                    rows.isEmpty() -> "—"
-                    else -> "${rows.size} 个"
-                },
-                showArrow = rows.size > 4,
-                onClick = onEnterFullscreen,
-                onPlus = onPlus,
-            )
         }
+        // 分栏态的分区标题栏已移入下方 SectionFrame 内部（D18），此处不再重复渲染。
 
         SectionFrame(Modifier.weight(1f)) {
+            // 标题栏与内容必须在**同一个 Column** 内，且内容用 weight(1f) 取剩余高度。
+            // 若把标题放在 Column(fillMaxSize) 外面，fillMaxSize 会占满框高，
+            // 把标题挤出可见区（实测：标题整条消失 / 与下方文字重叠）。
             Column(Modifier.fillMaxSize()) {
+                // 分区标题栏在灰框内部（D18，理由见 PlanTopSection 的注释）。
+                if (!fullscreen) {
+                    PlanSectionHeader(
+                        title = "长期工程 ",
+                        trailing = when {
+                            // 加载中一律「—」，不得显示 0（20 §7 第 23 条）
+                            loading -> "—"
+                            rows.isEmpty() -> "—"
+                            else -> "${rows.size} 个"
+                        },
+                        showArrow = rows.size > 4,
+                        onClick = onEnterFullscreen,
+                        onPlus = onPlus,
+                    )
+                }
                 // 口径说明行只在分栏态渲染（20 §3.7）
                 if (showHint) {
                     PlanCaption(
@@ -1063,11 +1086,11 @@ private fun ProjectCardItem(
             .heightIn(min = Tokens.Dim.listrowHeight2line)
             .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
             .background(Tokens.Color.bgSurface)
-            // 卡片内水平内边距 = space4 + space5（12+16 = 28dp = 77px）。
+            // 卡片内水平内边距 = 28dp（space4_5 = 77px）。
             // 原项目实测：分区内容区左缘 33px、卡片文字 x=140 → 卡片内缩 107px，
             // 扣掉色条与间距后需要 28dp 的 padding；只用 space4(12dp) 时文字落在 96px（差 44）。
             .padding(
-                horizontal = Tokens.Dim.space4 + Tokens.Dim.space5,
+                horizontal = Tokens.Dim.space4_5,
                 vertical = Tokens.Dim.space3,
             ),
         verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space1),
