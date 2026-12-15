@@ -105,6 +105,32 @@ cd android
 
 产物位置：`android/app/build/outputs/apk/debug/app-debug.apk`
 
+### 跑单元测试（**工程路径含中文时必须用脚本**）
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "tools\check\run-tests.ps1"
+```
+
+**不要**直接 `.\gradlew.bat :app:testDebugUnitTest` —— 如果工程所在的路径里含中文（本仓库默认如此），
+JVM 会**一个测试类都装载不到**，但 Gradle 仍会打印 `BUILD SUCCESSFUL`，看起来像是通过了。
+
+原因：Gradle 把 test worker 的 classpath 写进一个 argfile（`@...`）并按 UTF-8 写入，
+而 Windows 上的 JVM 读 argfile 时按系统 ANSI 代码页解码，中文目录名因此变成乱码。
+`-Dsun.jnu.encoding=UTF-8` 对此**无效**（实测无效，不要试）。
+
+`run-tests.ps1` 的做法：把工程目录临时 `subst` 成一个纯 ASCII 盘符，让 classpath 全 ASCII，
+跑完自动 `subst /D`。它还会**强制打印实际执行的测试数**——执行数为 0 时直接退 `2`，
+不会让你把「没跑」当成「通过」。
+
+| 退出码 | 含义 |
+|---|---|
+| `0` | 全部通过，且确实执行了测试 |
+| `1` | 有测试失败 |
+| `2` | **一个测试都没执行**（装载失败，通常是没走本脚本） |
+| `3` | 环境/定位失败（找不到 gradlew、无空闲盘符等） |
+
+脚本参数：`-Tests *Core*` 只跑匹配的类、`-DriveLetter Y` 指定盘符。
+
 ### 安装到设备
 
 ```bash
