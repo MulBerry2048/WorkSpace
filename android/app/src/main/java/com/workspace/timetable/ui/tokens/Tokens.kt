@@ -295,6 +295,8 @@ object Tokens {
         val space4: Dp @Composable @ReadOnlyComposable get() = Tokens.current.sizes1.space4
         /** 16dp：页面左右内边距、卡片内边距、按钮左右内边距。与 [pagePadding] 同值，语义不同。 */
         val space5: Dp @Composable @ReadOnlyComposable get() = Tokens.current.sizes1.space5
+        /** 28dp：计划页工程卡的内部水平内边距（非栅格值，替换 `space4 + space5` 的相加写法）。 */
+        val space4_5: Dp @Composable @ReadOnlyComposable get() = Tokens.current.sizes1.space4_5
         /** 20dp：滚轮两列之间、错误卡内边距。 */
         val space6: Dp @Composable @ReadOnlyComposable get() = Tokens.current.sizes1.space6
         /** 24dp：对话框内边距、标题与正文间距。 */
@@ -784,6 +786,15 @@ data class SizeTokens1(
     val space3: Dp,
     val space4: Dp,
     val space5: Dp,
+    /**
+     * 28dp：**卡片内水平内边距**专用（落在 space4 12dp 与 space6 20dp 之间）。
+     *
+     * 来源：计划页工程卡按原项目实测需要 28dp 才能让卡片文字落到 x=140px
+     * （分区内容区 33px + padding 77px + 色条与间距 30px）。
+     * 该值不属于 8dp 栅格序列，故单独命名而不挤进 `space1..space8`，
+     * 避免后人以为它也是栅格成员而在别处乱用。
+     */
+    val space4_5: Dp,
     val space6: Dp,
     val space7: Dp,
     val space8: Dp,
@@ -819,11 +830,11 @@ data class SizeTokens1(
     val navbarRailWidth: Dp,
 ) {
     init {
-        require(TOKEN_COUNT == 39) { "SizeTokens1 应为 39 项，实际 $TOKEN_COUNT" }
+        require(TOKEN_COUNT == 40) { "SizeTokens1 应为 40 项，实际 $TOKEN_COUNT" }
     }
 
     companion object {
-        const val TOKEN_COUNT: Int = 39
+        const val TOKEN_COUNT: Int = 40
     }
 }
 
@@ -1269,6 +1280,7 @@ val LightTokens: DesignTokens = DesignTokens(
         space3 = 8.dp,
         space4 = 12.dp,
         space5 = 16.dp,
+        space4_5 = 28.dp,
         space6 = 20.dp,
         space7 = 24.dp,
         space8 = 32.dp,
