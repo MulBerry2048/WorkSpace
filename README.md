@@ -1,7 +1,7 @@
 # WorkSpace
 
 > **当前版本：`v0.0.1-alpha`（versionCode `26121401`）· 可运行 alpha**
-> 交付物：源码 `android/` + 可安装包 [`输出/WorkSpace-v0.0.1-alpha-26121401-debug.apk`](输出/WorkSpace-v0.0.1-alpha-26121401-debug.apk)（14.06 MB）
+> 交付物：源码 `android/` + 可安装包 [`输出/WorkSpace-v0.0.1-alpha-26121401-debug.apk`](输出/WorkSpace-v0.0.1-alpha-26121401-debug.apk)（13.74 MB，2026-12-15 21:13 重建，含 D22~D32 全部修复）
 > 功能完备度与已知缺口见 [七、已知缺口](#七已知缺口)。
 
 此工程由Deepseek建立，目前使用的版本是Deepseek v4.1 falsh
@@ -27,7 +27,7 @@ WorkSpace/
 │  └─ local.properties   本地 SDK 路径（本机生成，不入库）
 ├─ docs/                 30 份需求文档（页面设计 / 交互逻辑 / 技术选型 / 数据模型等）
 ├─ 输出/                 交付产物
-│  ├─ WorkSpace-v0.0.1-alpha-26121401-debug.apk   可直接安装的 debug 包（14.06 MB）
+│  ├─ WorkSpace-v0.0.1-alpha-26121401-debug.apk   可直接安装的 debug 包（13.74 MB）
 │  └─ 版本说明.md                                  版本 / commit / SHA256 / 可复现性 / 安装方法
 ├─ LICENSE               GNU AGPL-3.0
 ├─ README.md             本文件
@@ -232,19 +232,42 @@ sdk.dir=/path/to/Android/Sdk
 
 | 项 | 证据 |
 |---|---|
-| **打包链完整** | `:app:packageDebug` 与 `:app:assembleDebug` 真执行，`BUILD SUCCESSFUL in 1m 35s`（2026-12-14 12:02），产物 `输出/WorkSpace-v0.0.1-alpha-26121401-debug.apk` = 14.06 MB |
-| **构建可复现** | 该 APK 由 commit `776a2cc` 在「`git status --porcelain` 为空」的工作区状态构建；SHA256 与构建 commit 记在 [`输出/版本说明.md`](输出/版本说明.md) |
+| **打包链完整** | `:app:clean :app:assembleDebug` 真执行，`BUILD SUCCESSFUL in 2m 27s`（2026-12-15 21:13，`--no-daemon`，42 tasks：25 executed / 17 cached，EXITCODE=0），产物 `输出/WorkSpace-v0.0.1-alpha-26121401-debug.apk` = **13.74 MB（14,404,228 B）**〔2026-12-15 更新：原记「14.06 MB / 2026-12-14 12:02」，那个旧包已由本次重建覆盖〕 |
+| **APK 完整性** | `classes*.dex` **18 个**（multidex 正常）；zip 共 500 条目，含 `AndroidManifest.xml` / `resources.arsc` / 4 个 ABI 的 `libandroidx.graphics.path.so` |
+| **构建可复现** | 该 APK 由 commit `92b48bb` 在「`git status --porcelain` 为空」的工作区状态构建（唯一待提交项是 `输出/*.apk` 本身）；APK 元数据记在 [`输出/版本说明.md`](输出/版本说明.md)。〔2026-12-15 更正：原记 commit `776a2cc`，那是 2026-12-14 旧包对应的提交；本次重建距其已 **74 个提交**〕 |
+| **装机可运行** | 新包 `adb install -r` → `Success`，`versionCode=26121401` / `versionName=0.0.1-alpha`；启动后 `logcat -b crash -d` **为空**，5 条启动日志齐全；课表页截图见 `仓库/.superpowers/sdd/release-apk-timetable.png` |
+| **7 表数据核对** | `course=3 / plan_rule=2 / todo=4 / timetable=1 / deliverable=2 / project=1 / period=13`，与基准 3/2/4/1/2/1/13 完全一致 |
 | 冷启动无崩溃 | `adb logcat -d -b crash` 为空，且 5 条启动日志齐全：`HILT_OK` / `WM_INIT_OK` / `MAINTENANCE_SCHEDULED` / `DB_OPENED v8` / `FK_ENABLED` |
 | 生产假数据 = 0 | 「生产装配」段（函数默认参数 / delegate / elvis 兜底 / `IS_FAKE`）为 **0 处**；其余命中的是 `@Preview` 与单测的显式传参，属规范要求 |
 | 深链 3 目标 | `workspace://course` / `workspace://plan` / `workspace://todo` 三条合法地址均正确跳转（`DEEPLINK_RECEIVED <Route>` + 界面文本双重确认）；无参数裸地址返回 `unparsed`，符合 02 §6 |
 | 23 个路由全部接真实页面 | 无占位骨架页残留 |
 | 数据库 | 14 张业务表、schema v8、外键约束在运行期生效 |
 
-> **说明**：单元测试的规模与结果见上文「当前测试规模与真实结果」一节
-> （9 个测试类 / 70 个用例 / 70 通过 / 2026-12-15）。
-> 该结论**有条件**：必须在纯 ASCII 路径下运行（用 `tools\check\run-tests.ps1`），
-> 中文路径会让 test worker 的 classpath 解析失败**且不报错**。
-> 请在本地按上述命令复跑后采信；`build/` 不入库，凭证 XML 不随仓库提供。
+> **单元测试的正确跑法与当前基线**（2026-12-15 21:05 更新）
+>
+> **必须用 `tools\check\run-tests.ps1`**，不要直接跑 `gradlew.bat :app:testDebugUnitTest`：
+> 在含中文的工程路径下，Gradle 按 UTF-8 写 test worker 的 argfile，Windows JVM 按系统
+> ANSI/GBK 读它，classpath 里的中文目录名变乱码，**一个 class 都装载不到，但 Gradle 仍打印
+> `BUILD SUCCESSFUL`** —— 即「零执行却显示成功」。`-Dsun.jnu.encoding=UTF-8` 对此无效；
+> `run-tests.ps1` 把工程目录临时 `subst` 成纯 ASCII 盘符，并在执行数为 0 时直接退 `2`，
+> 不让「没跑」被当成「通过」（退出码：`0` 通过 / `1` 有失败 / `2` 零执行 / `3` 环境不成立）。
+>
+> **当前基线：12 个测试类 / 88 个用例，88/88 通过，0 失败**
+> 〔2026-12-15 21:05 实测，凭证 `TEST-com.workspace.timetable.*.xml` × 12〕。
+>
+> ```powershell
+> powershell -NoProfile -ExecutionPolicy Bypass -File "tools\check\run-tests.ps1"
+> ```
+>
+> > **历史结论的处置**：本条曾写「9 个测试类 / 70 个用例 / 70 通过」，更早还出现过「47/57 全绿」。
+> > 两者均**已作废**——用例数随 D22~D32、P1~P4 等修复增至 88（期间新增
+> > `SettingsSliderStepTest`、`PlanInstanceDeleteContractTest` 等类），旧数字既非当前规模、
+> > 也无本次执行凭证。**以 88/88 为准**；`build/` 不入库，凭证 XML 不随仓库提供，
+> > 请在本地按上述命令复跑后采信。
+>
+> > 〔2026-12-15 21:10 理由说明〕此条订正与本轮 APK 重建同时进行：重建前输出目录里的 APK 停留在
+> > 2026-12-14，落后代码 74 个提交，而文档里的测试数字同样停留在更早的规模。
+> > 两者是同一类问题——**文档结论没有跟随代码演进**，故一并回写。
 
 ### 已知的「非零退出」有两种，含义不同
 
@@ -282,10 +305,10 @@ sdk.dir=/path/to/Android/Sdk
 
 | 缺口 | 依据 / 影响 |
 |---|---|
-| 头像裁切链路未实现 | 40 §5.2 第 3 步要求；当前只能选图，不能裁切 |
-| 课程块拖拽未实现 | 仅完成手势仲裁分支；长按 400ms → 拖拽 → 选落点 → 落地/回弹未做 |
-| 课表底部留白 120dp 未实现 | 10 号文档要求「拖拽时」才有，依赖拖拽功能 |
-| 「仅本周删除」不落库 | 缺「某周取消」数据列，代码已标 TODO |
+| ~~头像裁切链路未实现~~ **已实现** | 2026-12-14 补齐 `cropAvatarToFile`（居中裁方 → 256px → JPEG 90，`ProfileScreen.kt:803`），符合 40 §5.2 第 3 步。〔2026-12-15 更正：原记「只能选图，不能裁切」〕 |
+| 课程块拖拽未实现 | 仅完成手势仲裁分支（`GestureArbitration.gridGestureYields` + `courseDragActive` 标志）；长按 400ms → 拖拽 → 选落点 → 落地/回弹未做 |
+| 课表底部留白 120dp 未实现 | 令牌 `courseGridBottomSpacer` 已定义为 120dp，但 `GridGeometry.totalGridHeightDp` 的 `bottomSpacerDp` 目前无调用方传值；该留白按文档（10 L48）只在「拖拽时」生效，依赖拖拽功能 |
+| ~~「仅本周删除」不落库~~ **已修复** | 2026-12-14 修复：`deleteCourse(thisWeekOnly = true)` 真正往 `course_exception` 写 `skipped = true`，读取侧经 `CourseWeekFilter` 合并例外；`weekNumber < 1` 时直接 return，不回落成整学期删除（`DaoCourseTableDataSource.kt:246-264`）。〔2026-12-15 更正：原记「缺数据列，代码已标 TODO」——该列早已存在，缺的是读写接线〕 |
 | 计划提醒的「聚焦该计划」一次性事件未实现 | 02 §6 要求点计划通知后待办页时间轴对应事件块闪一下；当前能正确落到待办页并带视图日期，但**不闪**。属视觉增强，不影响通知回流本身 |
 | 触发流程 `posted` 语义 | 规格自身两处表述矛盾，已裁定不改代码 |
 
