@@ -360,21 +360,47 @@ private fun NarrowBody(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val heightDp = maxHeight.value.toDouble()
 
-        // 布局形态（D16 修复：当前事项卡**在列表卡内部顶部**，不再占独立高度）。
+        // 布局形态（本机窄屏 < 600dp）：**竖屏三块**，规格 `30_待办页.md` L96 逐字：
+        // > | 2 | 竖屏三块 | 屏宽 < 600dp，且当前有「正在进行」事项 |
+        // > **列表 ｜ 当前事项卡 ｜ 时间轴**；两条分割条，都拖时间轴占比；列表是剩余量 |
         //
-        // 原项目 `TodoScreen.kt:236-247`：当前卡渲染在「灰色圆角框（装待办列表的容器）」
-        // **内部第一项**，与待办行同一个 LazyColumn。所以：
-        //   · 视觉上不会出现「卡片外面一条裸行 + 下方大片空白」
-        //   · **分割条只有一条**（列表 ｜ 时间轴），因为没有第三块
-        // 修复前把当前卡放在 `TodoListCard` 之外、`TodoSplitter(A)` 之后，
-        // 结果同时出现「列表卡下一条分割条」+「当前卡下一条分割条」= 两条（半形态 1 半形态 2）。
+        // ⚠ **推翻 D16 的结论**：D16 当年写「当前卡在列表卡内部顶部、分割条只有一条」，
+        // 它引用的是**宽屏分支** `TodoScreen.kt:236-247`，却拿去指导**窄屏**。
+        // 窄屏原项目真实分支是 `TodoScreen.kt:455-505`：
+        // ```kotlin
+        // TodoListSection(..., Modifier.weight(1f))   // ① 列表
+        // WkSplitter(...)                             // ② 分割条 A
+        // if (hasOngoing) {
+        //     OngoingCard(...)                        // ③ 当前卡
+        //     WkSplitter(...)                         // ④ 分割条 B
+        // }
+        // 时间轴                                       // ⑤
+        // ```
+        // 规格 L146-147 两条分割条的夹位：
+        // > 分割条 A：列表与（当前事项卡或时间轴）之间
+        // > 分割条 B：当前事项卡与时间轴之间
         //
-        // 高度也因此退回**两块**算法（30 §2.1 L48）：可用高 = 屏高 − 分割条 16dp，
-        // 列表 = 可用高 × 比例 A，时间轴 = 其余。当前卡的高度由列表内部承担，不单独扣。
-        val heights: TodoLayoutMath.Heights = TodoLayoutMath.twoBlock(
-            screenHeightDp = heightDp,
-            listRatio = state.layout.listRatio,
-        )
+        // 修复前当前卡被塞进列表卡内部 → 议程整体下移约 190px、时间轴下移 202px
+        // （实测 12-14 有数据：晨跑 469→658、期末复习推进 619→815、交作业 844→1016）。
+        //
+        // 高度：有当前卡走**三块**（30 §2.1 L47，可用高 = 屏高 − A16 − 当前卡 − B16），
+        // 无当前卡退回两块（30 §2.1 L48）。
+        val cardHeightDp = if (fontScaleLarge) 88.0 else 64.0
+        val heights: TodoLayoutMath.Heights = if (card != null) {
+            TodoLayoutMath.threeBlock(
+                screenHeightDp = heightDp,
+                currentCardDp = cardHeightDp,
+                // 有当前卡时两条分割条拖的都是「时间轴占比」= `layout.timelineRatio`
+                // （`TodoViewModel.onDragSplitterA/B` 唯一写入的就是这个字段；
+                //   `todoListHeightOf` 也用它，两处必须同源，否则拖 A 高度不动）
+                timelineRatio = state.layout.timelineRatio,
+            )
+        } else {
+            TodoLayoutMath.twoBlock(
+                screenHeightDp = heightDp,
+                listRatio = state.layout.listRatio,
+            )
+        }
 
         Column(modifier = Modifier.fillMaxSize()) {
             TodoListCard(
@@ -396,11 +422,27 @@ private fun NarrowBody(
                 )
             }
 
+            // 分割条 A：列表与（当前卡或时间轴）之间
             TodoSplitter(
                 onDrag = onDragSplitterA,
                 onRelease = { onSplitterRelease(TodoLayoutState.SplitterKind.A) },
                 onDoubleTap = { onDoubleTapSplitter(TodoLayoutState.SplitterKind.A) },
             )
+
+            // 当前事项卡 + 分割条 B（30 §2.2 形态 2：列表 ｜ 当前卡 ｜ 时间轴）
+            if (card != null) {
+                CurrentEventCardRow(
+                    card = card,
+                    onClick = { onOpenTodo(card.targetId) },
+                    tall = fontScaleLarge,
+                )
+                // 分割条 B：当前卡与时间轴之间。A 与 B 拖的是同一个量（时间轴占比）
+                TodoSplitter(
+                    onDrag = onDragSplitterB,
+                    onRelease = { onSplitterRelease(TodoLayoutState.SplitterKind.B) },
+                    onDoubleTap = { onDoubleTapSplitter(TodoLayoutState.SplitterKind.B) },
+                )
+            }
 
             Box(modifier = Modifier.fillMaxWidth().height(heights.timelineDp.dp)) {
                 TimelineBody(
@@ -436,6 +478,22 @@ private fun WideBody(
                 .fillMaxHeight()
                 .weight(0.6f),
         ) {
+            // 当前事项卡在列表**上方**（D30 修复）。
+            //
+            // 原项目宽屏分支 `TodoScreen.kt:236-261` 就是「当前卡在上、列表在下」：
+            // ```kotlin
+            // Column(Modifier.weight(0.6f)) {
+            //     ongoingEvent?.let { OngoingCard(...) }   // ① 当前卡
+            //     TodoListSection(..., Modifier.weight(1f)) // ② 列表
+            // }
+            // ```
+            // 规格 `30_待办页.md` L96 的「列表 ｜ 当前卡 ｜ 时间轴」是**窄屏形态 2**，
+            // 窄屏由 `NarrowBody` 承担（两条分割条也在那里）；宽屏不渲染任何分割条，
+            // 不能用窄屏的中间位去要求宽屏。
+            //
+            // 修复前的实测偏差（12-14 有数据、窄屏采图）是这样来的：当前卡被塞进
+            // 列表卡内部 → 议程下移约 190px、时间轴下移 202px。宽屏的顺序问题与那组
+            // 数字无关，此处只负责把当前卡放回列表上方。
             state.currentCard?.let {
                 CurrentEventCardRow(card = it, onClick = { onOpenTodo(it.targetId) })
             }
@@ -621,6 +679,8 @@ private fun ListBody(
     when {
         // 加载 / 错误 / 空态：这三种状态下**依然要显示当前事项卡**
         // （用户此刻正在进行的事不该因为列表还没读完就消失）。
+        // D30 起当前卡由 `NarrowBody`/`WideBody` 在列表卡**之外**渲染，
+        // 所以这里只管占位内容；三种状态下当前卡照旧可见。
         state.loading || state.error || state.isEmpty ->
             ListPlaceholder(
                 state = state,
@@ -643,10 +703,10 @@ private fun ListBody(
 }
 
 /**
- * 列表占位态（加载中 / 错误 / 空态）+ 当前事项卡。
+ * 列表占位态（加载中 / 错误 / 空态）。
  *
- * 抽出来是因为这三个分支都要「先画当前卡、再画各自的占位内容」，
- * 且当前卡固定在**列表卡内部顶部**（D16）。
+ * 当前事项卡**不在这里**画：D30 起窄屏由 `NarrowBody` 画在列表卡之外（三块形态），
+ * 宽屏由 `WideBody` 画在列表上方。所以这三个分支只管各自的占位内容。
  */
 @Composable
 private fun ListPlaceholder(
@@ -657,13 +717,9 @@ private fun ListPlaceholder(
     fontScaleLarge: Boolean,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        state.currentCard?.let { card ->
-            CurrentEventCardRow(
-                card = card,
-                onClick = { onOpenTodo(card.targetId) },
-                tall = fontScaleLarge,
-            )
-        }
+        // 当前事项卡**不在这里渲染**：窄屏由 `NarrowBody` 渲染在列表卡片之外
+        // （列表 ｜ 当前卡 ｜ 时间轴，30 §2.2 形态 2）；宽屏由 `WideBody` 渲染在列表上方。
+        // D30：删掉本处与 LazyColumn 内 item 的两份重复渲染。
         Box(modifier = Modifier.weight(1f)) {
             when {
                 state.loading -> TodoSkeleton()
@@ -686,28 +742,17 @@ private fun AgendaList(
     fontScaleLarge: Boolean = false,
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        // 当前事项卡是列表的**第一项**（D16，原项目 `TodoScreen.kt:237-247` 同结构）。
+        // 议程第一项就是议程本身（D30 起当前事项卡不再排在这里，见下方说明）。
         //
-        // 放在 LazyColumn 内部而不是外层 Column，有两个直接后果：
-        //   · 它是列表内容的一部分，随列表一起滚动，不会在列表卡外悬成一条裸行
-        //   · 分割条只剩「列表 ｜ 时间轴」一条，不再出现两条（半形态 1 半形态 2）
-        //
-        // ⚠ **既定行为，不是缺陷**：当前卡对应的那条待办**仍会出现在下面的议程里**，
+        // ⚠ **既定行为，不是缺陷**：当前卡对应的那条待办**仍会出现在议程里**，
         // 用户会看到同一条待办两次（一次是卡、一次是行）。
         // 这是刻意与规格对齐的结果，不是漏了去重：
         //   · 30 §6 L420「议程由四类来源合成：当天课程、当天待办（只含未完成）、
         //     当天命中的重复日程…」——**没有排除当前卡对应项**
         //   · 原项目 `TodoViewModel.kt:699` 的 `dayItems.filter { !it.done }` 同样不排除
         // 排掉它会让用户觉得「列表少了一条」，所以两边都不排。**不要把它当 bug 修掉。**
-        state.currentCard?.let { card ->
-            item(key = "current-event-card") {
-                CurrentEventCardRow(
-                    card = card,
-                    onClick = { onOpenTodo(card.targetId) },
-                    tall = fontScaleLarge,
-                )
-            }
-        }
+        // D30：当前事项卡不再作为议程首项渲染（改由 NarrowBody / WideBody 在卡片外渲染），
+        // 否则窄屏会出现两份（列表内一份 + 卡片外一份）。
         items(state.agenda, key = { it.rowKey }) { item ->
             when (item) {
                 is AgendaItem.TodoRow -> {
