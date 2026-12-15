@@ -59,8 +59,32 @@ import com.workspace.timetable.ui.tokens.Tokens
 //
 // 每一项都有 30 号文档的明文出处，不要改数。
 
-/** 事件块最小可见宽：**24dp**（30 §3.8 L209「最小可见宽 24dp」）。 */
-private val MIN_BLOCK_WIDTH = 24.dp
+/**
+ * **高密度分支的判据阈值**：真实宽 < 24dp 即为「高密度块」
+ * （30 §3.8 L226「< 24dp 只画色块，一个文字都不画（高密度分支）」）。
+ *
+ * ⚠ **这不是「块宽下限」**！D15 修复过一个把二者混为一谈的错：
+ * 原来这里叫 `MIN_BLOCK_WIDTH` 并被当成统一 `coerceAtLeast` 的下限，
+ * 结果把 60 分钟事件（45px = 16.4dp）强行撑到 66px（24dp），
+ * 连带把「> 48dp 才画标题」的判据也废掉 —— 表现为**所有块一样宽、一个字的标题都不显示**。
+ *
+ * 正确口径见原项目 `TodoScreen.kt:2556-2562`：
+ * ```kotlin
+ * val realW = e.durationMinute / 60f * pxPerHour
+ * val dense = realW < 24.dp.toPx()
+ * val w = if (dense) realW.coerceAtLeast(eventMinPx) else realW   // ≥24dp 时**不补**
+ * ```
+ */
+private val DENSE_THRESHOLD = 24.dp
+
+/**
+ * 高密度块（真实宽 < [DENSE_THRESHOLD]）的**绘制下限：2dp**
+ * （`--event-min-px`，原项目 `Tokens.kt:759` `eventMinPx = Dp(2f)`）。
+ *
+ * 2dp 只保证「画得出来、看得见一条细线」，**不保证可点**——
+ * 可点性由 48dp 热区兜底（30 §3.8 L210）。
+ */
+private val DENSE_MIN_DRAW_WIDTH = 2.dp
 
 /** 层间纵向间隙：**4dp**（30 §6 L447「层高 = 事件块最小高度 + 4dp 间隙」）。 */
 private val LANE_GAP = 4.dp
@@ -478,13 +502,26 @@ private fun TimelineEventArea(
                         val startMinute = block.startMinute ?: block.endMinute ?: return@forEach
                         val endMinute = block.endMinute ?: block.startMinute ?: return@forEach
 
-                        // 横向：按分钟在当天列内定位，宽按时长线性映射
+                        // 横向：按分钟在当天列内定位，宽 = 时长 × 每小时像素（线性映射）。
+                        //
+                        // ⚠ 两支必须分开（D15 修复，原项目 `TodoScreen.kt:2548-2562`）：
+                        //   真实宽 < 24dp → **高密度块**：按真实宽画，下限只补到 2dp（画得出即可）
+                        //   真实宽 ≥ 24dp → **按真实宽画，不补**（补了会摧毁 >48dp/>120dp 的文字分档）
+                        // 修复前用统一 `coerceAtLeast(24dp)`，把 60 分钟事件从 45px 撑到 66px，
+                        // 结果所有块一样宽、文字分档全部失效。
                         val leftPx = dayStartPx + startMinute / 60.0 * perHour
                         val spanMinute = (endMinute - startMinute).coerceAtLeast(1)
-                        val widthPx = maxOf(
-                            spanMinute / 60.0 * perHour,
-                            with(density) { MIN_BLOCK_WIDTH.toPx().toDouble() },
-                        )
+                        val realWidthPx = spanMinute / 60.0 * perHour
+                        val denseThresholdPx = with(density) { DENSE_THRESHOLD.toPx().toDouble() }
+                        val dense = realWidthPx < denseThresholdPx
+                        val widthPx = if (dense) {
+                            // 高密度：只保证画得出来，不保证宽（可点性由 48dp 热区兜底）
+                            realWidthPx.coerceAtLeast(
+                                with(density) { DENSE_MIN_DRAW_WIDTH.toPx().toDouble() },
+                            )
+                        } else {
+                            realWidthPx
+                        }
                         // 视口外的不画
                         if (leftPx + widthPx <= 0.0 || leftPx >= viewportWidthPx) return@forEach
 
@@ -498,6 +535,7 @@ private fun TimelineEventArea(
                             heightDp = eventMinHeight,
                             topDp = topDp,
                             leftDp = with(density) { leftPx.toFloat().toDp() },
+                            dense = dense,
                             doneTextColor = doneTextColor,
                         )
                     }
@@ -523,6 +561,8 @@ private fun TimelineEventBlock(
     topDp: Dp,
     leftDp: Dp,
     doneTextColor: Color,
+    /** 高密度块（真实宽 < 24dp）：**只画色块，一个文字都不画**（30 §3.8 L226）。 */
+    dense: Boolean = false,
 ) {
     val density = LocalDensity.current
     // 热区：宽 = max(48dp, 块宽)，高 48dp；水平居中到可见块、纵向以块中线对齐
@@ -581,7 +621,12 @@ private fun TimelineEventBlock(
             .padding(horizontal = BLOCK_TEXT_PADDING),
         contentAlignment = Alignment.CenterStart,
     ) {
-        val tier = blockTextTier(with(density) { widthDp.toPx() }.toDouble() / density.density)
+        // 高密度块：一个文字都不画（30 §3.8 L226）；其余按三档判据
+        val tier = if (dense) {
+            BlockTextTier.NONE
+        } else {
+            blockTextTier(with(density) { widthDp.toPx() }.toDouble() / density.density)
+        }
         if (tier != BlockTextTier.NONE) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -982,11 +1027,21 @@ private fun expandSingleEnded(blocks: List<TimelineBlock>): List<TimelineBlock> 
 
 enum class BlockShape { SOLID, FADE_OUT, FADE_IN }
 
-/** 块内文字三档判定（§3.8）。 */
+/**
+ * 块内文字三档判定（30 §3.8 L224-229）。
+ *
+ * | 可见宽 | 呈现 |
+ * |---|---|
+ * | < 24dp | 高密度：只画色块（**由调用方的 `dense` 分支处理**，本函数也返回 NONE 兜底） |
+ * | ≤ 48dp | 只画色块，不画文字 |
+ * | > 48dp | 画标题（12sp 中等，单行，超出「…」收尾） |
+ * | > 120dp | 标题 + 右侧时间（11sp，等宽数字） |
+ *
+ * 与文档逐条对应；原项目 `TodoScreen.kt:2699-2725` 同判据（`dense` / `wDp > 48.dp` / `wDp > 120.dp`）。
+ */
 enum class BlockTextTier { NONE, TITLE, TITLE_AND_TIME }
 
 fun blockTextTier(visibleWidthDp: Double): BlockTextTier = when {
-    visibleWidthDp < 24.0 -> BlockTextTier.NONE
     visibleWidthDp <= 48.0 -> BlockTextTier.NONE
     visibleWidthDp <= 120.0 -> BlockTextTier.TITLE
     else -> BlockTextTier.TITLE_AND_TIME
