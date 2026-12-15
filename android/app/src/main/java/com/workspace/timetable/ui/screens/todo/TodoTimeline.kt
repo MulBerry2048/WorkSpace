@@ -43,6 +43,25 @@ import com.workspace.timetable.ui.screens.todo.logic.TimelineTicks
 import com.workspace.timetable.ui.screens.todo.logic.TimelineZoom
 import com.workspace.timetable.ui.tokens.Tokens
 
+// ═══ 事件块几何常量（D10：横向=时间、纵向=层）═══════════════════════════════
+//
+// 每一项都有 30 号文档的明文出处，不要改数。
+
+/** 事件块最小可见宽：**24dp**（30 §3.8 L209「最小可见宽 24dp」）。 */
+private val MIN_BLOCK_WIDTH = 24.dp
+
+/** 层间纵向间隙：**4dp**（30 §6 L447「层高 = 事件块最小高度 + 4dp 间隙」）。 */
+private val LANE_GAP = 4.dp
+
+/** 事件块圆角（视觉细节，与课程块同档）。 */
+private val BLOCK_CORNER = 4.dp
+
+/** 未完成块不透明度（原项目 `TodoScreen.kt:2570` 同值 0.92）。 */
+private const val NORMAL_ALPHA = 0.92f
+
+/** 已完成块不透明度：**30%**（30 §3.8「已完成 30% 不透明 + 标题删除线」）。 */
+private const val DONE_ALPHA = 0.30f
+
 /**
  * 时间轴区（30_待办页.md §2.3 / §3.7 / §5.2 / §6.5）。
  *
@@ -343,43 +362,59 @@ private fun TimelineEventArea(
 
         drawDayBands(scrollPx, perHour, bandColor, dividerColor)
 
-        // 事件块：按绝对日期定位到对应天列，纵向按分钟定位（§3.8）
+        // ── 事件块：**横向 = 时间，纵向 = 层号**（D10 修复，30 §3.8 L209 + §6 L447）──
+        //
+        // 修复前这里把两个轴用反了：
+        //   right = 当天列起点 + 一整天宽  ⟹ 块宽恒等于一整天的宽度
+        //   top/bottom = 分钟 / 60 × perHour ⟹ 纵向也当时间用
+        // 结果「一个事件 = 整天宽 × 纵向一段」= 一条横跨全屏、压住底栏的巨型蓝条。
+        //
+        // 现在的口径（与原项目 `TodoScreen.kt:2547/2556/2566` 逐行对齐）：
+        //   left  = 当天列左缘 + startMinute/60 × perHour
+        //   width = (endMinute − startMinute)/60 × perHour，**下限 24dp**（L209 明文）
+        //   top   = lane × (事件块最小高度 + 4dp)
+        //   height = 事件块最小高度
+        val laneStepPx = minBlockPx + LANE_GAP.toPx()
+        val minVisibleWidthPx = MIN_BLOCK_WIDTH.toPx()
+        val dayWidthPx = TimelineZoom.dayWidthPx(size.width.toDouble(), span)
+
         blocks.forEach { block ->
-            val dayStartPx = block.absoluteDayIndex * TimelineZoom.dayWidthPx(
-                size.width.toDouble(), span,
-            ) - scrollPx
-            // 块宽 = 一天宽度减去两侧 2dp 内缩，避免相邻天的块贴在一起
-            val inset = 2.dp.toPx()
-            val left = dayStartPx + inset
-            val right = dayStartPx + TimelineZoom.dayWidthPx(size.width.toDouble(), span) - inset
-            if (right <= 0f || left >= size.width) return@forEach
+            val dayStartPx = block.absoluteDayIndex * dayWidthPx - scrollPx
+            val startMinute = block.startMinute ?: block.endMinute ?: return@forEach
+            val endMinute = block.endMinute ?: block.startMinute ?: return@forEach
 
-            val topMinute = block.startMinute ?: block.endMinute ?: return@forEach
-            val bottomMinute = block.endMinute ?: block.startMinute ?: return@forEach
-            val top = topMinute / 60.0 * perHour
-            // 高度有下限：过短的事件也要能点到（§3.8 最小高度）
-            val bottom = maxOf(bottomMinute / 60.0 * perHour, top + minBlockPx.toDouble())
-            // 显式转 Float：Offset 的公开构造器只吃 (Float, Float)，
-            // 传 Double 会命中 internal 的 packedValue 构造器
-            val leftF = left.toFloat()
+            // 横向：按分钟在当天列内定位，宽按时长线性映射
+            val left = dayStartPx + startMinute / 60.0 * perHour
+            val spanMinute = (endMinute - startMinute).coerceAtLeast(1)
+            val width = maxOf(spanMinute / 60.0 * perHour, minVisibleWidthPx.toDouble())
+            if (left + width <= 0.0 || left >= size.width) return@forEach
+
+            // 纵向：按层号堆叠，**不按分钟**
+            val top = block.lane * laneStepPx
             val topF = top.toFloat()
-            val widthF = (right - left).toFloat()
-            val heightF = (bottom - top).toFloat()
+            val widthF = width.toFloat()
+            val heightF = minBlockPx
 
-            val blockColor = if (block.done) block.color.copy(alpha = 0.4f) else block.color
+            val blockColor = if (block.done) {
+                block.color.copy(alpha = DONE_ALPHA)
+            } else {
+                block.color.copy(alpha = NORMAL_ALPHA)
+            }
+            val topLeft = Offset(left.toFloat(), topF)
+            val blockSize = Size(widthF, heightF)
             drawRoundRect(
                 color = blockColor,
-                topLeft = Offset(leftF, topF),
-                size = Size(widthF, heightF),
-                cornerRadius = CornerRadius(4.dp.toPx()),
+                topLeft = topLeft,
+                size = blockSize,
+                cornerRadius = CornerRadius(BLOCK_CORNER.toPx()),
             )
             // 完成态加一个内缩描边，避免只靠透明度区分（深浅色下都看得见）
             if (block.done) {
                 drawRoundRect(
                     color = doneTextColor,
-                    topLeft = Offset(leftF, topF),
-                    size = Size(widthF, heightF),
-                    cornerRadius = CornerRadius(4.dp.toPx()),
+                    topLeft = topLeft,
+                    size = blockSize,
+                    cornerRadius = CornerRadius(BLOCK_CORNER.toPx()),
                     style = Stroke(width = 1.dp.toPx()),
                 )
             }
@@ -555,8 +590,22 @@ private fun formatClock(minuteOfDay: Int): String {
 /**
  * 事件块（§3.8）：普通块 / 渐隐块 / 渐显块三种时间形态 + 三档文字。
  *
+ * ## 坐标系（D10 修复后的唯一真相，30 §3.8 L209 + §6 L447）
+ *
+ * | 轴 | 代表什么 | 算式 |
+ * |---|---|---|
+ * | **横向** | **时间**（0:00 → 24:00 的连续分钟） | `left = 当天列左缘 + startMinute/60 × perHour`<br>`width = (endMinute − startMinute)/60 × perHour`（下限 24dp） |
+ * | **纵向** | **层号**（不是时间！） | `top = lane × (事件块最小高度 + 4dp)`<br>`height = 事件块最小高度`（默认 40dp） |
+ *
+ * 纵向用层的依据：30 §6 L447「按天分组后贪心分层：同层区间互不相交，重叠的往下一层放；
+ * 层高 = 事件块最小高度 + 4dp 间隙」，与原项目 `TodoViewModel.kt:884-899 layerSameDay`
+ * 的 `laneEnds.indexOfFirst { it <= e.startMinute }` 完全一致。
+ *
+ * §4「纵向滚动事件区」说的是「层数多到超出视口时用纵向滚动承载」——纵向承载的是**层**，
+ * 不是时间。两处不矛盾（原项目 `TodoScreen.kt:2540` 的 `eventsScrollState` 即此用途）。
+ *
  * 事件块的数据模型（课程 / 待办 / 日程的合并块）依赖 eng-b-domain 的装载口径，
- * 当前用 [TimelineBlock] 表达最小必要字段，装载由调用方完成。
+ * 当前用 [TimelineBlock] 表达最小必要字段，装载与分层由调用方完成。
  */
 data class TimelineBlock(
     /** 块自带**绝对日期**（不得存「相对视图日期的偏移」，第 9 节第 13 条）。 */
@@ -567,6 +616,13 @@ data class TimelineBlock(
     val color: Color,
     val done: Boolean = false,
     val id: Long = 0L,
+    /**
+     * 纵向层号，从 0 开始（D10 新增）。
+     *
+     * 由调用方用 [assignLanes] 按「同一天、同层区间互不相交」的贪心算法算出；
+     * 默认 0 = 单层，等价于「没有重叠」的常见情形。
+     */
+    val lane: Int = 0,
 ) {
     /** 该块的时间形态。 */
     val shape: BlockShape
@@ -576,6 +632,157 @@ data class TimelineBlock(
             endMinute != null -> BlockShape.FADE_IN
             else -> BlockShape.SOLID
         }
+}
+
+/**
+ * 单端事件补出的绘制边界上限（分钟）：**180 分钟 = 3 小时**。
+ *
+ * 逐字取自 30 §6 L448「缺的那一端先按 180 分钟展开，再按『同一天同层内相邻事件』收窄，
+ * 上限仍是 180 分钟」，与原项目 `TodoViewModel.kt` 的 `SINGLE_ENDED_MAX_MIN` 同值。
+ */
+const val SINGLE_ENDED_MAX_MIN: Int = 180
+
+/**
+ * 贪心分层（30 §6 L447）：**先按天分组，再逐天分层**。
+ *
+ * 算法逐字照搬原项目 `TodoViewModel.kt:884-899 layerSameDay`：
+ * 按开始时刻排序，依次放进「已空出来的最低层」；没有空层就新开一层。
+ * 这是「区间着色」的标准贪心解，保证同层区间互不相交。
+ *
+ * **必须先按天分组**（原项目 `TodoViewModel.kt:821-825` 有专门说明）：
+ * 分钟数是「相对各自那天 0:00」的，12 日 23:00 与 13 日 00:30 在分钟坐标上不该互相占位。
+ * 混在一起分层会让两天的块互相挤，表现为某天莫名空档、另一天被挤到第 3、4 层。
+ *
+ * 单端事件（只有开始或只有结束）参与分层前先补出绘制边界（[expandSingleEnded]），
+ * 否则 `endMinute == null` 时无法判断「这一层腾出来了没有」。
+ *
+ * @return 每个块带 `lane` 的新列表；输入顺序不变。
+ */
+fun assignLanes(blocks: List<TimelineBlock>): List<TimelineBlock> {
+    if (blocks.isEmpty()) return blocks
+    // 用**列表下标**做身份键，不用 `id`：
+    // `blocksOf` 里待办传 `item.id`、课程传 `item.courseId`、日程传 `item.planId`，
+    // 三张表的自增 id 会撞（todo#1 与 course#1 同时存在），拿 id 当键会把两条块判成同一条。
+    val expanded = expandSingleEnded(blocks)
+    val laneOf = MutableList(expanded.size) { 0 }
+    val byDay = expanded.withIndex().groupBy { it.value.absoluteDayIndex }.toSortedMap()
+    byDay.forEach { (_, sameDay) ->
+        val sorted = sameDay.sortedWith(
+            compareBy(
+                { it.value.startMinute ?: Int.MAX_VALUE },
+                { it.value.endMinute ?: Int.MAX_VALUE },
+                { it.index },
+            ),
+        )
+        val laneEnds = mutableListOf<Int>()
+        sorted.forEach { ix ->
+            val b = ix.value
+            val start = b.startMinute ?: return@forEach
+            val end = b.endMinute ?: start + 1
+            var lane = laneEnds.indexOfFirst { it <= start }
+            if (lane == -1) {
+                lane = laneEnds.size
+                laneEnds.add(end)
+            } else {
+                laneEnds[lane] = end
+            }
+            laneOf[ix.index] = lane
+        }
+    }
+    return expanded.mapIndexed { i, b -> b.copy(lane = laneOf[i]) }
+}
+
+/**
+ * 单端事件的绘制边界（30 §6 L448、§7「待办只有一端时刻」）。
+ *
+ * - **渐隐型**（有开始无结束）：`endMinute = min(同层下一条的真实开始, start + 180)`
+ * - **渐显型**（有结束无开始）：`startMinute = max(同层上一条的真实结束, end − 180)`
+ *
+ * 「上一条 / 下一条」只在**同一条层**内找：不同层的块在屏幕上纵向错开、不共享时间带，
+ * 让它们互相截断会让块莫名变短（原项目 `TodoViewModel.kt:842-843` 明写此坑）。
+ *
+ * 本函数是分层的**前置步骤**，所以它只能「先粗排一次层」再收窄 —— 与
+ * 原项目「先 `layerSameDay` 得到 lane，再 `resolveSingleEndedBounds` 按 lane 收窄」
+ * 的顺序一致（`TodoViewModel.kt:833`）。
+ */
+private fun expandSingleEnded(blocks: List<TimelineBlock>): List<TimelineBlock> {
+    val none = blocks.none { it.startMinute == null || it.endMinute == null }
+    if (none) return blocks
+
+    // 第一遍：给单端块补一个「临时边界」，让它能参与分层
+    val provisional = blocks.map { b ->
+        when {
+            b.startMinute != null && b.endMinute == null ->
+                b.copy(endMinute = b.startMinute + SINGLE_ENDED_MAX_MIN)
+            b.startMinute == null && b.endMinute != null ->
+                b.copy(startMinute = b.endMinute - SINGLE_ENDED_MAX_MIN)
+            else -> b
+        }
+    }
+
+    // 粗排层（此时两端都有值，可直接用同一个贪心）。键同样用下标，不用 id。
+    val roughLane = MutableList(provisional.size) { 0 }
+    provisional.withIndex().groupBy { it.value.absoluteDayIndex }.forEach { (_, sameDay) ->
+        val sorted = sameDay.sortedWith(
+            compareBy(
+                { it.value.startMinute ?: 0 },
+                { it.value.endMinute ?: 0 },
+                { it.index },
+            ),
+        )
+        val laneEnds = mutableListOf<Int>()
+        sorted.forEach { ix ->
+            val b = ix.value
+            val start = b.startMinute ?: return@forEach
+            val end = b.endMinute ?: return@forEach
+            var lane = laneEnds.indexOfFirst { it <= start }
+            if (lane == -1) {
+                lane = laneEnds.size
+                laneEnds.add(end)
+            } else {
+                laneEnds[lane] = end
+            }
+            roughLane[ix.index] = lane
+        }
+    }
+
+    // 第二遍：只在同层内按「相邻真实端点」收窄单端块
+    val realStart = blocks.map { it.startMinute }
+    val realEnd = blocks.map { it.endMinute }
+    return provisional.mapIndexed { i, b ->
+        val lane = roughLane[i]
+        val sameLane = provisional.indices
+            .filter { provisional[it].absoluteDayIndex == b.absoluteDayIndex && roughLane[it] == lane }
+            .sortedWith(
+                compareBy(
+                    { provisional[it].startMinute ?: 0 },
+                    { provisional[it].endMinute ?: 0 },
+                    { it },
+                ),
+            )
+        val idx = sameLane.indexOf(i)
+        when {
+            // 渐隐：找**后面最近的**真实开始时刻
+            realStart[i] != null && realEnd[i] == null -> {
+                val nextStart = sameLane.drop(idx + 1)
+                    .firstOrNull { realStart[it] != null }
+                    ?.let { provisional[it].startMinute }
+                val cap = realStart[i]!! + SINGLE_ENDED_MAX_MIN
+                val end = minOf(nextStart ?: cap, cap).coerceAtLeast(realStart[i]!! + 1)
+                b.copy(endMinute = end)
+            }
+            // 渐显：找**前面最近的**真实结束时刻
+            realStart[i] == null && realEnd[i] != null -> {
+                val prevEnd = sameLane.take(idx)
+                    .lastOrNull { realEnd[it] != null }
+                    ?.let { provisional[it].endMinute }
+                val floor = realEnd[i]!! - SINGLE_ENDED_MAX_MIN
+                val start = maxOf(prevEnd ?: floor, floor).coerceAtMost(realEnd[i]!! - 1)
+                b.copy(startMinute = start)
+            }
+            else -> b
+        }
+    }
 }
 
 enum class BlockShape { SOLID, FADE_OUT, FADE_IN }

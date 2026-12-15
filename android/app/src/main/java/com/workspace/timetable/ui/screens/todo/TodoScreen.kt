@@ -540,7 +540,11 @@ private fun TimelineBody(
     }.distinct()
     // 每个 key 单独取色：不能把 @Composable 调用塞进普通 lambda
     val colorByKey = keys.associateWith { key -> courseColorOf(key) }
-    val blocks = blocksOf(state = state, takColor = takColor, colorOfKey = colorByKey::getValue)
+    // 纵向层的分配（D10）：**必须在这里做**，因为绘制侧需要「同一天同层区间互不相交」
+    // 的 lane 号来决定纵向堆叠位置（30 §6 L447）。`blocksOf` 只做字段映射，不碰分层。
+    val blocks = remember(state.agenda, takColor, colorByKey) {
+        assignLanes(blocksOf(state = state, takColor = takColor, colorOfKey = colorByKey::getValue))
+    }
     TodoTimeline(
         spanHours = state.layout.spanHours,
         scrollPx = state.layout.scrollPx,
