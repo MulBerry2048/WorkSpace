@@ -22,6 +22,7 @@ import com.workspace.timetable.ui.screens.timetable.logic.PeriodTime
 import com.workspace.timetable.ui.screens.timetable.model.CourseBlock
 import com.workspace.timetable.ui.screens.timetable.model.PageStateLogic
 import com.workspace.timetable.ui.screens.timetable.model.PageUiState
+import com.workspace.timetable.ui.tokens.Course
 import kotlin.math.abs
 
 /**
@@ -90,7 +91,10 @@ class CourseTableState {
     var blockTitleFontSizeSp: Float by mutableStateOf(12f)
         private set
 
-    var blockOpacity: Float by mutableStateOf(0.6f)
+    // 默认 92%（10 §3.7 L368）。修复前写死 0.6f，与令牌 Course.OPACITY_DEFAULT(0.92)
+    // 和 CourseSecDefaults.GRID_OPACITY_DEFAULT(92) 三处不一致，致课程块颜色偏淡 54~58 级。
+    // TODO(D25)：本字段零赋值点，设置页 gridOpacity 在渲染层无效。
+    var blockOpacity: Float by mutableStateOf(Course.OPACITY_DEFAULT)
         private set
 
     var fontScale: Float by mutableStateOf(1f)
