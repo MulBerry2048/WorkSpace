@@ -431,12 +431,15 @@ fun CourseSettingsScreen(
                         )
                         SecDivider(inset = Tokens.Dim.space0)
                         // 23 格子不透明度 → 滑块 40…100，松手先向下取 5 的倍数
+                        // D26：步进必须给 GRID_OPACITY_STEP，与 onCommit 的取整粒度一致；
+                        //      沿用默认 1 会导致 41→(41/5)*5=40 同帧夹回，按钮完全无效。
                         SliderRow(
                             title = "格子不透明度",
                             value = state.sliders.gridOpacity,
                             min = CourseSecDefaults.GRID_OPACITY_MIN,
                             max = CourseSecDefaults.GRID_OPACITY_MAX,
                             suffix = "%",
+                            step = CourseSecDefaults.GRID_OPACITY_STEP,
                             onValueChange = { v ->
                                 state = state.copy(sliders = state.sliders.copy(gridOpacity = v))
                             },
@@ -708,6 +711,15 @@ private fun SliderRow(
     suffix: String,
     onValueChange: (Int) -> Unit,
     onCommit: (Int) -> Unit,
+    /**
+     * 步进量：点一次「−」/「+」改变多少。
+     *
+     * **必须等于该滑块 `onCommit` 里取整的粒度**，否则按钮会「点不动」（D26）。
+     * 本页唯一非 1 的步进是 `GRID_OPACITY_STEP`：不透明度在 `SettingsBounds.opacity()`
+     * 里按 5 向下取整，若这里仍 ±1（41 → 取整回 40），值会被同一次重组夹回原处，
+     * 而轨道是纯 `Box` 没有拖动手势，用户就再也调不动它了。
+     */
+    step: Int = 1,
 ) {
     Column(
         modifier = Modifier
@@ -727,8 +739,11 @@ private fun SliderRow(
         Spacer(Modifier.height(Tokens.Dim.space2))
         // 轨道 + 减/加：拖动中只改显示，松手（点步进即视为松手）才落库
         Row(verticalAlignment = Alignment.CenterVertically) {
-            StepButton(text = "−", enabled = value > min) {
-                val next = (value - 1).coerceAtLeast(min)
+            // D26：可用性判据必须按**整步**算。原来只看 `value > min`，
+            // 于是「距离下界不足一步」时按钮仍是亮的，点下去 `coerceAtLeast` 把值
+            // 压在 min 上、看起来毫无反应（点 20 次库值恒 40 的那个现象的一半原因）。
+            StepButton(text = "−", enabled = value - step >= min) {
+                val next = (value - step).coerceAtLeast(min)
                 onValueChange(next)
                 onCommit(next)
             }
@@ -749,8 +764,8 @@ private fun SliderRow(
                         .background(Tokens.Color.primary),
                 )
             }
-            StepButton(text = "+", enabled = value < max) {
-                val next = (value + 1).coerceAtMost(max)
+            StepButton(text = "+", enabled = value + step <= max) {
+                val next = (value + step).coerceAtMost(max)
                 onValueChange(next)
                 onCommit(next)
             }
