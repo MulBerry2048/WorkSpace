@@ -69,7 +69,23 @@ sealed interface AgendaItem {
         val sideTime: String get() = "$startTimeRaw–$endTime"
     }
 
-    /** 只读日程行：来自未结束的重复计划规则。 */
+    /**
+     * 只读日程行：来自未结束的重复计划规则。
+     *
+     * ### 为什么 `rowKey` 必须带上开始分钟（同日多次发生）
+     *
+     * 一条重复规则**同一天可以发生两次**（如上午一次、下午一次）。键若只用 `planId`，
+     * 两行的 `rowKey` 相同 → `LazyColumn` 的 `key` 冲突，表现为丢行、
+     * 或滚动/重组时状态错位（勾选态、折叠态跑到错误的行上）。
+     *
+     * 键取「规则 id + 当天精确开始分钟」：
+     * - **能区分同日多次**：两次发生的 `startMinute` 必然不同（同一分钟开始两次则是同一时刻，
+     *   视觉上也合并成一格，不构成两行）；
+     * - **不用下标**：`itemsIndexed` 的下标做 key 会在列表重排（改时间、增删行）时
+     *   把状态错挂到别的行上，任务书明确禁止；
+     * - **跨日不冲突**：`rowKey` 只在「同一天的议程列表」内比较，
+     *   列表本身按单个日期装载，日期不进键也不会与别的日期撞。
+     */
     data class PlanRow(
         val planId: Long,
         val title: String,
@@ -78,7 +94,7 @@ sealed interface AgendaItem {
         val startMinute: Int,
         val durationMin: Int,
     ) : AgendaItem {
-        override val rowKey: String get() = "p:$planId"
+        override val rowKey: String get() = "p:$planId@$startMinute"
         override val kind: AgendaKind get() = AgendaKind.PLAN
         override val startTimeRaw: String get() = TodoTimeText.formatMinutes(startMinute)
 
