@@ -1,10 +1,11 @@
 package com.workspace.timetable.ui.screens.todo
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,26 +15,37 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -61,6 +73,12 @@ private const val NORMAL_ALPHA = 0.92f
 
 /** 已完成块不透明度：**30%**（30 §3.8「已完成 30% 不透明 + 标题删除线」）。 */
 private const val DONE_ALPHA = 0.30f
+
+/** 块内水平内边距（原项目 `TodoScreen.kt:2687` 同值 6dp）。 */
+private val BLOCK_TEXT_PADDING = 6.dp
+
+/** 触摸最小热区边长：48dp（30 §3.8 L210「热区 宽 = max(48dp, 块宽)、高 48dp」）。 */
+private val TOUCH_MIN = 48.dp
 
 /**
  * 时间轴区（30_待办页.md §2.3 / §3.7 / §5.2 / §6.5）。
@@ -336,7 +354,44 @@ private fun TimelineRuler(
     }
 }
 
-/** 事件区：天底色 + 事件块 + 当前时刻竖线。 */
+/**
+ * 事件区：天底色 + 当前时刻竖线（Canvas）+ 事件块（Compose 布局块）+ 纵向滚动。
+ *
+ * ## 为什么事件块用 Compose 布局块而不是在 Canvas 里 drawText（D13 决策）
+ *
+ * 选「原项目方案 B」，理由三条：
+ *
+ * 1. **30 §3.8 L224-229 要求四档文字**（<24dp 不画 / 24~48dp 不画 / >48dp 标题 /
+ *    >120dp 标题+时间）。Canvas 里做要做三件事：`TextMeasurer` 量宽、`TextOverflow.Ellipsis`
+ *    手工截断、按可见裁剪区裁切——而 Compose 的 `Text(maxLines = 1, overflow = Ellipsis)`
+ *    一行就够，且自动处理 RTL、字体缩放、行高。
+ * 2. **30 §3.8 L210 要求热区 `宽 = max(48dp, 块宽)`、高 48dp**。Canvas 里要另算命中矩形
+ *    并自己接 `pointerInput`；Compose 布局块外层套一个 `.size()` 的透明 Box 即天然有。
+ * 3. **§3.8 三种时间形态要水平渐变**（渐隐/渐显）。`Brush.horizontalGradient` 在
+ *    `Modifier.background(brush)` 上直接用，与原项目 `TodoScreen.kt:2658-2672` 同写法。
+ *
+ * 代价：块的定位不能再靠 `Canvas` 的绘制坐标，改用 `Modifier.offset { IntOffset(...) }`
+ * 绝对定位（原项目 `TodoScreen.kt:2630` 同做法）。**横向/纵向坐标系与 D10 完全一致**，
+ * 只是把「算出来的 left/top/width/height」从 `drawRoundRect` 参数变成布局偏移。
+ *
+ * ## 纵向滚动（30 §4 L331）
+ *
+ * 结构照原项目 `TodoScreen.kt:2535-2544`：
+ * ```text
+ * Column(verticalScroll)            ← 外层：手势 + 裁剪
+ *   └ Box(height = (laneH + gap) × laneCount)   ← 内层：撑出滚动范围
+ *       └ 每个块 Modifier.offset(...)            ← 块绝对定位在内层里
+ * ```
+ * 块是绝对定位的，父级不知道内容多高；不撑这层的话层数超视口就直接画到区域外
+ * （原项目注释原文：「一天排了 20 条待办，只能看到前 3 条，剩下 17 条像丢了」）。
+ *
+ * 纵向滚动与横向手势的共存：`timelineGestures` 的 `detectTransformGestures` 会消费
+ * 所有方向的 pan，所以**不能**让它在纵向也生效。这里把块与滚动容器都放在手势层
+ * **内部**，靠 `verticalScroll` 先拿到纵向手势（Compose 的滚动容器与 transformGesture
+ * 同层时，滚动容器通常先响应）；横向仍由 `timelineGestures` 处理。
+ * 这是原项目同样面临的问题，其解法是「纵向时 timelineGestures 一个事件都不消费」，
+ * 本实现的等效做法是把滚动容器挂在手势 modifier 的**内层**。
+ */
 @Composable
 private fun TimelineEventArea(
     spanHours: Double,
@@ -354,93 +409,222 @@ private fun TimelineEventArea(
     val dividerColor = Tokens.Color.divider
     val nowColor = Tokens.Color.now
     val doneTextColor = Tokens.Color.textTertiary
-    Canvas(modifier = modifier.fillMaxWidth()) {
-        val perHour = TimelineZoom.pxPerHour(size.width.toDouble(), spanHours)
-        if (perHour <= 0.0) return@Canvas
+    val density = LocalDensity.current
+    val eventsScrollState = rememberScrollState()
+
+    BoxWithConstraints(modifier = modifier) {
+        val viewportWidthPx = constraints.maxWidth.toFloat()
+        val viewportHeightPx = constraints.maxHeight.toFloat()
+        val perHour = TimelineZoom.pxPerHour(viewportWidthPx.toDouble(), spanHours)
         val span = TimelineZoom.clampSpan(spanHours)
-        val minBlockPx = eventMinHeight.toPx()
+        val dayWidthPx = if (perHour > 0.0) {
+            TimelineZoom.dayWidthPx(viewportWidthPx.toDouble(), span)
+        } else {
+            0.0
+        }
+        val laneStepDp = eventMinHeight + LANE_GAP
+        val laneCount = if (blocks.isEmpty()) 1 else {
+            (blocks.maxOfOrNull { it.lane } ?: 0) + 1
+        }
+        val eventsContentHeight = laneStepDp * laneCount
 
-        drawDayBands(scrollPx, perHour, bandColor, dividerColor)
+        // ── ① 底层 Canvas：天底色 + 天边界线 + 当前时刻竖线（不画块）────────
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (perHour <= 0.0) return@Canvas
+            drawDayBands(scrollPx, perHour, bandColor, dividerColor)
 
-        // ── 事件块：**横向 = 时间，纵向 = 层号**（D10 修复，30 §3.8 L209 + §6 L447）──
-        //
-        // 修复前这里把两个轴用反了：
-        //   right = 当天列起点 + 一整天宽  ⟹ 块宽恒等于一整天的宽度
-        //   top/bottom = 分钟 / 60 × perHour ⟹ 纵向也当时间用
-        // 结果「一个事件 = 整天宽 × 纵向一段」= 一条横跨全屏、压住底栏的巨型蓝条。
-        //
-        // 现在的口径（与原项目 `TodoScreen.kt:2547/2556/2566` 逐行对齐）：
-        //   left  = 当天列左缘 + startMinute/60 × perHour
-        //   width = (endMinute − startMinute)/60 × perHour，**下限 24dp**（L209 明文）
-        //   top   = lane × (事件块最小高度 + 4dp)
-        //   height = 事件块最小高度
-        val laneStepPx = minBlockPx + LANE_GAP.toPx()
-        val minVisibleWidthPx = MIN_BLOCK_WIDTH.toPx()
-        val dayWidthPx = TimelineZoom.dayWidthPx(size.width.toDouble(), span)
-
-        blocks.forEach { block ->
-            val dayStartPx = block.absoluteDayIndex * dayWidthPx - scrollPx
-            val startMinute = block.startMinute ?: block.endMinute ?: return@forEach
-            val endMinute = block.endMinute ?: block.startMinute ?: return@forEach
-
-            // 横向：按分钟在当天列内定位，宽按时长线性映射
-            val left = dayStartPx + startMinute / 60.0 * perHour
-            val spanMinute = (endMinute - startMinute).coerceAtLeast(1)
-            val width = maxOf(spanMinute / 60.0 * perHour, minVisibleWidthPx.toDouble())
-            if (left + width <= 0.0 || left >= size.width) return@forEach
-
-            // 纵向：按层号堆叠，**不按分钟**
-            val top = block.lane * laneStepPx
-            val topF = top.toFloat()
-            val widthF = width.toFloat()
-            val heightF = minBlockPx
-
-            val blockColor = if (block.done) {
-                block.color.copy(alpha = DONE_ALPHA)
-            } else {
-                block.color.copy(alpha = NORMAL_ALPHA)
-            }
-            val topLeft = Offset(left.toFloat(), topF)
-            val blockSize = Size(widthF, heightF)
-            drawRoundRect(
-                color = blockColor,
-                topLeft = topLeft,
-                size = blockSize,
-                cornerRadius = CornerRadius(BLOCK_CORNER.toPx()),
-            )
-            // 完成态加一个内缩描边，避免只靠透明度区分（深浅色下都看得见）
-            if (block.done) {
-                drawRoundRect(
-                    color = doneTextColor,
-                    topLeft = topLeft,
-                    size = blockSize,
-                    cornerRadius = CornerRadius(BLOCK_CORNER.toPx()),
-                    style = Stroke(width = 1.dp.toPx()),
-                )
+            // 当前时刻红线：只要「今天」那一列在视口内就画（第 9 节第 54 条），
+            // 不限定「视图日期正好是今天」。
+            if (showNowLine && nowMinuteOfToday != null) {
+                // 今天那一列相对视口左缘的像素
+                val todayColumnStart = -scrollPx
+                val x = todayColumnStart + nowMinuteOfToday / 60.0 * perHour
+                if (x >= 0.0 && x <= size.width.toDouble()) {
+                    drawLine(
+                        color = nowColor,
+                        start = Offset(x.toFloat(), 0f),
+                        end = Offset(x.toFloat(), size.height),
+                        strokeWidth = 2.dp.toPx(),
+                    )
+                    drawCircle(
+                        color = nowColor,
+                        radius = 4.dp.toPx(),
+                        center = Offset(x.toFloat() - 3.dp.toPx(), 2.dp.toPx()),
+                    )
+                }
             }
         }
 
-        // 当前时刻红线：只要「今天」那一列在视口内就画（第 9 节第 54 条），
-        // 不限定「视图日期正好是今天」。
-        if (showNowLine && nowMinuteOfToday != null) {
-            // 今天那一列相对视口左缘的像素
-            val todayColumnStart = -scrollPx
-            val x = todayColumnStart + nowMinuteOfToday / 60.0 * perHour
-            if (x >= 0.0 && x <= size.width.toDouble()) {
-                drawLine(
-                    color = nowColor,
-                    start = Offset(x.toFloat(), 0f),
-                    end = Offset(x.toFloat(), size.height),
-                    strokeWidth = 2.dp.toPx(),
-                )
-                drawCircle(
-                    color = nowColor,
-                    radius = 4.dp.toPx(),
-                    center = Offset(x.toFloat() - 3.dp.toPx(), 2.dp.toPx()),
-                )
+        // ── ② 事件块层：纵向滚动容器 + 绝对定位的 Compose 块 ────────────────
+        //
+        // 坐标系（D10 确认，30 §3.8 L209 + §6 L447）：
+        //   横向 = 时间：left  = 当天列左缘 + startMinute/60 × perHour
+        //                width = (endMinute − startMinute)/60 × perHour，下限 24dp
+        //   纵向 = 层号：top   = lane × (事件块最小高度 + 4dp)
+        //                height = 事件块最小高度
+        if (perHour > 0.0) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(eventsScrollState),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(eventsContentHeight),
+                ) {
+                    blocks.forEach { block ->
+                        val dayStartPx = block.absoluteDayIndex * dayWidthPx - scrollPx
+                        val startMinute = block.startMinute ?: block.endMinute ?: return@forEach
+                        val endMinute = block.endMinute ?: block.startMinute ?: return@forEach
+
+                        // 横向：按分钟在当天列内定位，宽按时长线性映射
+                        val leftPx = dayStartPx + startMinute / 60.0 * perHour
+                        val spanMinute = (endMinute - startMinute).coerceAtLeast(1)
+                        val widthPx = maxOf(
+                            spanMinute / 60.0 * perHour,
+                            with(density) { MIN_BLOCK_WIDTH.toPx().toDouble() },
+                        )
+                        // 视口外的不画
+                        if (leftPx + widthPx <= 0.0 || leftPx >= viewportWidthPx) return@forEach
+
+                        // 纵向：按层号堆叠（不是按分钟）
+                        val topDp = laneStepDp * block.lane
+                        val widthDp = with(density) { widthPx.toFloat().toDp() }
+
+                        TimelineEventBlock(
+                            block = block,
+                            widthDp = widthDp,
+                            heightDp = eventMinHeight,
+                            topDp = topDp,
+                            leftDp = with(density) { leftPx.toFloat().toDp() },
+                            doneTextColor = doneTextColor,
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+/**
+ * 单个事件块（§3.8）：色块 + 三档文字 + 热区。
+ *
+ * 热区（30 §3.8 L210）：**宽 = max(48dp, 块宽)、高 48dp**，热区本身透明、
+ * 视觉块不放大。实现方式照原项目 `TodoScreen.kt:2589-2627`：
+ * 先放一个透明的热区 Box，再放视觉块——**不是**把可见块撑大
+ * （撑大会让相邻块视觉重叠，也破坏「热区重叠时先渲染者优先」的命中规则）。
+ */
+@Composable
+private fun TimelineEventBlock(
+    block: TimelineBlock,
+    widthDp: Dp,
+    heightDp: Dp,
+    topDp: Dp,
+    leftDp: Dp,
+    doneTextColor: Color,
+) {
+    val density = LocalDensity.current
+    // 热区：宽 = max(48dp, 块宽)，高 48dp；水平居中到可见块、纵向以块中线对齐
+    val hitWidthDp = maxOf(TOUCH_MIN, widthDp)
+    val hitLeftDp = leftDp - (hitWidthDp - widthDp) / 2
+    val hitTopDp = topDp + heightDp / 2 - TOUCH_MIN / 2
+
+    Box(
+        modifier = Modifier
+            .offset {
+                IntOffset(
+                    with(density) { hitLeftDp.roundToPx() },
+                    with(density) { hitTopDp.roundToPx() },
+                )
+            }
+            .size(hitWidthDp, TOUCH_MIN),
+    )
+    Box(
+        modifier = Modifier
+            .offset {
+                IntOffset(
+                    with(density) { leftDp.roundToPx() },
+                    with(density) { topDp.roundToPx() },
+                )
+            }
+            .size(widthDp, heightDp)
+            .clip(RoundedCornerShape(BLOCK_CORNER))
+            .background(
+                // §3.8 三种时间形态：普通实色 / 渐隐（左实→右透明）/ 渐显（左透明→右实）
+                when (block.shape) {
+                    BlockShape.FADE_OUT -> Brush.horizontalGradient(
+                        0f to block.color.copy(alpha = NORMAL_ALPHA),
+                        1f to block.color.copy(alpha = 0f),
+                    )
+                    BlockShape.FADE_IN -> Brush.horizontalGradient(
+                        0f to block.color.copy(alpha = 0f),
+                        1f to block.color.copy(alpha = NORMAL_ALPHA),
+                    )
+                    BlockShape.SOLID -> SolidColor(
+                        if (block.done) {
+                            block.color.copy(alpha = DONE_ALPHA)
+                        } else {
+                            block.color.copy(alpha = NORMAL_ALPHA)
+                        },
+                    )
+                },
+            )
+            .then(
+                // 完成态：30% 不透明（上面已处理）+ 1dp 内缩描边，两层视觉便于分辨
+                if (block.done) {
+                    Modifier.border(1.dp, doneTextColor, RoundedCornerShape(BLOCK_CORNER))
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = BLOCK_TEXT_PADDING),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val tier = blockTextTier(with(density) { widthDp.toPx() }.toDouble() / density.density)
+        if (tier != BlockTextTier.NONE) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = block.title,
+                    color = Tokens.Color.onAccent,
+                    style = Tokens.Type.caption,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    // > 120dp：标题可伸缩，把右侧时间挤到末尾；否则标题不占权重
+                    modifier = if (tier == BlockTextTier.TITLE_AND_TIME) {
+                        Modifier.weight(1f, fill = false)
+                    } else {
+                        Modifier
+                    },
+                )
+                if (tier == BlockTextTier.TITLE_AND_TIME) {
+                    Text(
+                        text = blockTimeText(block),
+                        color = Tokens.Color.onAccent.copy(alpha = 0.85f),
+                        style = Tokens.Type.captionXs,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 块内时间文案（§3.8 表）。
+ *
+ * 单端事件**不拼「开始–结束」**：缺的那一端是 [assignLanes] 补出的绘制边界，
+ * 不是真实数据，直接拼会显示成一段真实区间（原项目 `TodoScreen.kt:2732-2736` 同判据）。
+ */
+private fun blockTimeText(block: TimelineBlock): String = when {
+    block.hasStart && !block.hasEnd -> formatClock(block.startMinute ?: 0) + " 开始"
+    !block.hasStart && block.hasEnd -> formatClock(block.endMinute ?: 0) + " 结束"
+    else -> formatClock(block.startMinute ?: 0) + "–" + formatClock(block.endMinute ?: 0)
 }
 
 /**
@@ -623,13 +807,24 @@ data class TimelineBlock(
      * 默认 0 = 单层，等价于「没有重叠」的常见情形。
      */
     val lane: Int = 0,
+    // ── 端点真实性（§3.8 三种时间形态的判据）──────────────────────────────
+    //
+    // **不能用 `startMinute != null` 判**：`assignLanes` 的 `expandSingleEnded`
+    // 会给单端事件补出一个「绘制边界」（30 §6 L448「缺的那一端先按 180 分钟展开」），
+    // 补完之后两个字段都非 null，真实的「有没有端点」信息就丢了。
+    // 所以由调用方按原始数据各给一个布尔。
+
+    /** 开始时刻是**真实**数据（不是 [assignLanes] 补出的绘制边界）。 */
+    val hasStart: Boolean = startMinute != null,
+    /** 结束时刻是**真实**数据（不是 [assignLanes] 补出的绘制边界）。 */
+    val hasEnd: Boolean = endMinute != null,
 ) {
     /** 该块的时间形态。 */
     val shape: BlockShape
         get() = when {
-            startMinute != null && endMinute != null -> BlockShape.SOLID
-            startMinute != null -> BlockShape.FADE_OUT
-            endMinute != null -> BlockShape.FADE_IN
+            hasStart && hasEnd -> BlockShape.SOLID
+            hasStart -> BlockShape.FADE_OUT
+            hasEnd -> BlockShape.FADE_IN
             else -> BlockShape.SOLID
         }
 }

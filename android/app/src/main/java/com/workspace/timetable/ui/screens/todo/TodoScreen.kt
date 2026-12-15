@@ -488,6 +488,9 @@ private fun blocksOf(
             color = takColor,
             done = state.effectiveDone(item),
             id = item.id,
+            // 端点真实性按**原始数据**判（不能等 assignLanes 补出绘制边界后再判）
+            hasStart = !item.startAt.isNullOrBlank(),
+            hasEnd = !item.endAt.isNullOrBlank(),
         )
         is AgendaItem.CourseRow -> TimelineBlock(
             absoluteDayIndex = 0,
@@ -496,6 +499,9 @@ private fun blocksOf(
             title = item.name,
             color = colorOfKey(item.colorKey),
             id = item.courseId,
+            // 课程节次两端一定都是真实的（节次 → 分钟是纯换算）
+            hasStart = true,
+            hasEnd = true,
         )
         is AgendaItem.PlanRow -> TimelineBlock(
             absoluteDayIndex = 0,
@@ -504,6 +510,8 @@ private fun blocksOf(
             title = item.title,
             color = colorOfKey(item.colorKey),
             id = item.planId,
+            hasStart = item.startMinute != null,
+            hasEnd = item.endMinute != null,
         )
     }
 }
