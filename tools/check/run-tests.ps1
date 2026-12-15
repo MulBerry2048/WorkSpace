@@ -143,7 +143,7 @@ try {
     $gradleArgs = @(":app:testDebugUnitTest", "--no-daemon", "--console=plain", "--rerun-tasks")
     if ($Tests) { $gradleArgs += "--tests"; $gradleArgs += $Tests }
 
-    # 日志落在**仓库内**（不放 %TEMP%：本机 %TEMP% 在 C:\Users\ 下，
+    # 日志落在**仓库内**（不放系统临时目录：本机 `%TEMP%` 位于用户主目录下，
     # 而本项目的路径纪律要求产物只能落在工作区内）。
     $logDir = Join-Path $RepoRoot "..\.superpowers\sdd\logs"
     if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
@@ -194,6 +194,45 @@ try {
     $executed = $total - $skipped
     Write-Host ("TOTAL tests={0}  executed={1}  failures={2}  errors={3}  skipped={4}" -f `
         $total, $executed, $fails, $errors, $skipped)
+
+    # ── 把统计摘要**同时写进日志文件**（本脚本存在的第二重意义）──────────
+    #
+    # 为什么必须写进日志：
+    #   `$logPath` 里原本只有 Gradle 的输出。**Gradle 的输出无法自证执行数**——
+    #   `BUILD SUCCESSFUL` 在「零执行」时同样成立（中文路径下 argfile 乱码导致一个类都
+    #   装载不到，Gradle 依然成功）。真正能自证的是 `executed=N` 这个数字。
+    #   所以这个数字必须落在日志文件里，否则「凭证」缺了最关键的一页：
+    #   把日志发给别人、或过几周自己回看，都看不出到底跑了多少个测试。
+    #
+    # 为什么用 `Add-Content` 而不是 `Tee-Object`：
+    #   `Tee-Object -Append` 在 PS 5.1 下对**已由 cmd 重定向写入的文件**行为不稳
+    #   （可能与 cmd 的写指针交叉），而 `Add-Content` 是「打开→追加→关闭」，
+    #   不与 cmd 的句柄竞争。此处在 `cmd /c` 已返回之后才执行，写入是安全的。
+    #
+    # 为什么用 `-Encoding UTF8`：
+    #   本仓库所有 `*.ps1` 与文本产物统一 UTF-8。日志含中文（「实际执行结果」等），
+    #   不指定编码时 PS 5.1 会按 ANSI(GBK) 写，别的工具读会乱码。
+    try {
+        $summary = @()
+        $summary += ""
+        $summary += "================ 实际执行结果（由 run-tests.ps1 追加）================"
+        $summary += ("验证时刻 : {0}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"))
+        if ($perClass.Count -gt 0) {
+            foreach ($row in ($perClass | Sort-Object Class)) {
+                $summary += ("  {0,-30} tests={1,-3} failures={2}  errors={3}" -f `
+                    $row.Class, $row.Tests, $row.Fail, $row.Error)
+            }
+        } else {
+            $summary += "  （没有任何 TEST-com.workspace.timetable.*.xml）"
+        }
+        $summary += ("TOTAL tests={0}  executed={1}  failures={2}  errors={3}  skipped={4}" -f `
+            $total, $executed, $fails, $errors, $skipped)
+        $summary += ("gradle exit = {0}" -f $gradleExit)
+        Add-Content -Path $logPath -Value $summary -Encoding UTF8
+    } catch {
+        # 追加失败不影响测试结论，但必须让人看见「日志没写全」
+        Write-Host "警告：统计摘要未能追加进日志（$($_.Exception.Message)）" -ForegroundColor Yellow
+    }
 
     # 检查有没有「装载失败」的假 XML
     $fakeXml = Join-Path $resultsDir "TEST-Gradle#20Test#20Executor#201.xml"
