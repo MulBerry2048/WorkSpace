@@ -74,10 +74,20 @@ import kotlinx.coroutines.sync.withLock
  *
  * | 缺口 | 现状 |
  * |---|---|
- * | 交付物增删改 | `ProjectRepository` 只有 `getDeliverables`，无写方法。改用 [PlanRepository.savePlan] 的 `deliverables` 参数整组覆盖（计划归属）；**工程归属的交付物当前写不进去** |
- * | 删除工程 | `ProjectRepository` 无 `deleteProject`。当前仅解除关联，工程行删不掉 |
- * | 批量删计划例外 | `PlanRepository` 无 `deleteInstancesOfRule`。当前逐条写 `NORMAL` 状态代替，语义不等价 |
  * | 单工程自动进度开关 | `ProjectRepository` 无 `setAutoProgress(id,...)`。改用 `upsertProject` 整行写 |
+ *
+ * ### 已经**不再是**缺口的四项（P1–P4，2026-12-15 接入）
+ *
+ * 这四行曾经写在这里，声称 domain 层「没有」某个方法；核实后发现方法**早已实现**，
+ * 只是没人回来接线。它们已全部接上，条目作废——保留这段说明是为了防止后来人
+ * 照着旧报告又去「补一个已经存在的方法」：
+ *
+ * | 曾经的缺口 | 实际早就有的方法 | 接入后的行为 |
+ * |---|---|---|
+ * | 删除工程 | `ProjectRepository.deleteProject` | 删工程行 + 显式清其交付物（20 §5.6 顺序） |
+ * | 交付物增删改（工程归属） | `ProjectRepository.upsertDeliverable` / `deleteDeliverable` | 工程交付物整组覆盖可用；单条勾选可用 |
+ * | 批量删计划例外 | `PlanRepository.deleteInstancesOfRule` | 「全部实例」**真删**例外行，不再写 `RESET` |
+ * | （同上，连带）单条勾选只认计划归属 | 同上两个 upsert/delete | 工程归属交付物勾选不再静默 no-op |
  *
  * ## 为什么是 `internal`（不是 `public`）
  *
@@ -343,22 +353,21 @@ internal class DaoPlanDataPort(
     /**
      * 删掉该规则的全部例外（21 §5.7.5 全部实例分支）。
      *
-     * ⚠️ **降级**：`PlanRepository` 无批量删例外方法。当前把每条例外的 status 写成
-     * `RESET`（库里留行但不参与渲染），语义与「删除」不等价，已登记缺口。
+     * 走 [PlanRepository.deleteInstancesOfRule]：**真删行**，不是改状态。
+     *
+     * ### 为什么必须是真删（这条是踩过坑的）
+     *
+     * 旧实现把每条例外的 `status` 写成 `RESET`（行还在），语义与「删除」**不等价**：
+     * 展开时 `RESET` 虽被当作丢弃态，但库里留着行；用户「删掉全部实例」之后再进编辑页
+     * 看到条数还是 N，且后续任何重写路径（例如整组覆盖、恢复备份）都可能把这些行
+     * 重新当成有效例外 → 表现就是用户说的「删掉的又回来了」。
+     *
+     * 03 §6.2「按规则 id 删全部例外」与 03 §7.3 第 5 步都要求真删；
+     * `deleteInstancesOfRule` 的 KDoc 也明确写了它与「写 RESET」的区别。
      */
     override fun deletePlanInstances(planId: Long) {
-        write {
-            planRepository.getInstances(planId).forEach { instance ->
-                planRepository.upsertInstance(
-                    instance.copy(
-                        overrideTitle = null,
-                        overrideStart = null,
-                        overrideEnd = null,
-                        status = "RESET",
-                    ),
-                )
-            }
-        }
+        if (planId <= 0L) return // 规则 id 无效时跳过，不产生无意义事务
+        write { planRepository.deleteInstancesOfRule(planId) }
     }
 
     /** 写一条例外（仅这一次）；同「规则 id + 发生日期」复用已有行（21 §6.3）。 */
@@ -438,29 +447,57 @@ internal class DaoPlanDataPort(
     /**
      * 整组覆盖（21 §5.6 / §5.7.5：先清空该归属名下全部行再按界面顺序写入）。
      *
-     * 走 [PlanRepository.savePlan] 的 `deliverables` 参数（该方法在事务内做
-     * 「先清空再逐条写」，且会把归属 id 覆盖为规则最终主键）。
-     * 计划归属可用；**工程归属当前写不进去**（Repository 无工程交付物写方法），已登记。
+     * ### 两种归属都实现了
+     *
+     * - **计划归属**（`"plan"`）：走 [PlanRepository.savePlan] 的 `deliverables` 参数，
+     *   该方法在事务内「先清空再逐条写」，且把归属 id 覆盖为规则最终主键。
+     * - **工程归属**（`"project"`）：`PlanRepository.savePlan` 只服务计划，
+     *   工程侧改走 [ProjectRepository.upsertDeliverable] 逐条写；
+     *   按 21 §5.6「先清空再按界面顺序写入」的整组语义，本方法**先删该工程名下全部
+     *   交付物，再逐条插入新草稿**（`id = 0` 让库自增，避免与已删行主键冲突）。
+     *
+     * ### 关于「工程交付物当前有没有 UI 入口」
+     *
+     * 规格上工程详情页**只有勾选**、没有增删改入口（`23_工程详情.md:207`
+     * 「本页没有交付物编辑入口」、`:348`「点勾选框 → 写库翻转完成态」）。
+     * 因此本分支目前**不可达**；实现它是为了防止将来接入口时再踩「静默 no-op」的坑，
+     * 也让 `PlanDataPort` 的契约（整组覆盖）对两种归属都成立。
      */
     override fun replaceDeliverables(
         ownerType: String,
         ownerId: Long,
         items: List<DeliverableModel>,
     ) {
-        if (ownerId <= 0L) return // 规则 id 无效时跳过写入，不产生孤儿行（21 §7）
-        if (ownerType != OwnerType.PLAN) {
-            // 工程归属交付物：domain 层无写方法，登记缺口
-            runCatching {
-                android.util.Log.w(
-                    "DaoPlanDataPort",
-                    "replaceDeliverables(project=$ownerId) 未生效：ProjectRepository 缺交付物写方法",
-                )
+        if (ownerId <= 0L) return // 归属 id 无效时跳过写入，不产生孤儿行（21 §7）
+        val now = clock()
+
+        if (ownerType == OwnerType.PROJECT) {
+            write {
+                // 先清空该工程名下全部交付物（整组覆盖语义，21 §5.6）
+                val existing = runCatching { projectRepository.getDeliverables(ownerId) }
+                    .getOrDefault(emptyList())
+                existing.forEach { projectRepository.deleteDeliverable(it.id) }
+                // 再按界面顺序逐条写入；id = 0 让库自增
+                items.forEachIndexed { index, item ->
+                    projectRepository.upsertDeliverable(
+                        DeliverableEntity(
+                            id = 0L,
+                            ownerType = OwnerType.PROJECT,
+                            ownerId = ownerId,
+                            title = item.title,
+                            kind = item.type.takeIf { it.isNotBlank() && it != "NONE" },
+                            done = item.done,
+                            doneAt = if (item.done) now else null,
+                            createdAt = item.createdAt.takeIf { it > 0L } ?: (now + index),
+                        ),
+                    )
+                }
             }
             return
         }
+
         write {
             val rule = planRepository.getRule(ownerId) ?: return@write
-            val now = clock()
             val entities = items.mapIndexed { index, item ->
                 DeliverableEntity(
                     id = 0L,
@@ -481,24 +518,80 @@ internal class DaoPlanDataPort(
     /**
      * 单条切换完成态（23 §5.4）。
      *
-     * ⚠️ **降级**：`ProjectRepository` 无交付物写方法。当前读取最新快照后
-     * 用 `savePlan` 整组覆盖该计划名下交付物，把目标条目的 `done` 改掉。
+     * ### 两种归属都要支持（这是修掉的缺陷）
+     *
+     * 交付物挂在两种宿主下：计划规则（`ownerType = "plan"`）与长期工程（`ownerType = "project"`）。
+     * 旧实现只查 `deliverablesByPlan`，**工程归属的 delivery 永远找不到**，
+     * 于是 `ProjectDetailScreen` 点勾选框 → `toggleDeliverable` 静默 no-op
+     * → 用户看到「勾了没反应，重进又变回去」。
+     *
+     * 修法：按主键在两边的快照里找；找到后按归属分流——
+     * - 计划归属：仍走 `savePlan` 整组覆盖（`PlanRepository` 无单条更新接口）；
+     * - 工程归属：走 [ProjectRepository.upsertDeliverable] **单条整行 upsert**，
+     *   正是 `23_工程详情.md:348`「点勾选框 → 写库翻转完成态」要的语义。
+     *
+     * 快照里都没有时**回查库**一次：交付物刚插入、快照还没刷新到时会走到这里；
+     * 都不存在则什么都不做（不产生幽灵行）。
      */
     override fun toggleDeliverable(id: Long, done: Boolean) {
+        if (id <= 0L) return
         write {
-            val target = snapshot.deliverablesByPlan.values.flatten()
-                .firstOrNull { it.id == id } ?: return@write
-            val rule = planRepository.getRule(target.ownerId) ?: return@write
-            val siblings = snapshot.deliverablesByPlan[target.ownerId].orEmpty()
-            val rewritten = siblings.map { item ->
-                if (item.id == id) {
-                    item.copy(done = done, doneAt = if (done) clock() else null)
-                } else {
-                    item
+            val now = clock()
+
+            // ① 计划归属：快照里有就走整组覆盖（保持既有语义，不动它）
+            val planTarget = snapshot.deliverablesByPlan.values.flatten().firstOrNull { it.id == id }
+            if (planTarget != null) {
+                val rule = planRepository.getRule(planTarget.ownerId) ?: return@write
+                val siblings = snapshot.deliverablesByPlan[planTarget.ownerId].orEmpty()
+                val rewritten = siblings.map { item ->
+                    if (item.id == id) {
+                        item.copy(done = done, doneAt = if (done) now else null)
+                    } else {
+                        item
+                    }
                 }
+                planRepository.savePlan(rule = rule, deliverables = rewritten)
+                return@write
             }
-            planRepository.savePlan(rule = rule, deliverables = rewritten)
+
+            // ② 工程归属：单条整行 upsert
+            val projectTarget = snapshot.deliverablesByProject.values.flatten()
+                .firstOrNull { it.id == id }
+            if (projectTarget != null) {
+                projectRepository.upsertDeliverable(
+                    projectTarget.copy(done = done, doneAt = if (done) now else null),
+                )
+                return@write
+            }
+
+            // ③ 快照没命中：只补工程归属的回查。
+            //    计划归属不使用回查：`deliverablesByPlan` 是 UI 读的唯一来源，
+            //    它没命中说明这条交付物不在当前计划视图里；而计划侧没有「按主键取」的仓储方法，
+            //    强行遍历会引入与视图不一致的第二套读口径。保持「不命中即忽略」的既有行为。
+            val fromDb = findProjectDeliverableInDb(id) ?: return@write
+            projectRepository.upsertDeliverable(
+                fromDb.copy(done = done, doneAt = if (done) now else null),
+            )
         }
+    }
+
+    /**
+     * 按主键在**工程归属**的交付物里查一件（快照未命中时的兜底）。
+     *
+     * `ProjectRepository.getDeliverables(projectId)` 固定按 `ownerType = "project"` 查，
+     * 因此本函数只服务工程侧；计划侧不提供同构回查（理由见 [toggleDeliverable] ③）。
+     *
+     * 用「遍历全部工程」是因为 `ProjectRepository` 没有「按交付物主键查」的方法，
+     * 而新增那种方法要改 domain 契约（本轮不改）。这是点击型一次性动作，
+     * 工程数量级个位/十位，可接受；若将来工程上百，应补 `getById(id)`。
+     */
+    private suspend fun findProjectDeliverableInDb(id: Long): DeliverableEntity? {
+        for (project in snapshot.projects) {
+            val list = runCatching { projectRepository.getDeliverables(project.id) }
+                .getOrDefault(emptyList())
+            list.firstOrNull { it.id == id }?.let { return it }
+        }
+        return null
     }
 
     /** 交付物分组计数（20 §6.1：只产出计数 > 0 的项）。 */
@@ -591,23 +684,18 @@ internal class DaoPlanDataPort(
     /**
      * 删工程：先清交付物、再删工程行（20 §5.6 固定顺序）。
      *
-     * ⚠️ **降级**：`ProjectRepository` 无 `deleteProject`。当前先解除全部关联
-     * （这部分能做），工程行本身删不掉，已登记缺口。
+     * 走 [ProjectRepository.deleteProject] 单事务，其内部顺序与规格逐条对齐：
+     * ① 显式删该工程的交付物（`deliverable` 无外键，不删会留孤儿行仍被导出与统计）；
+     * ② 删工程行 —— `project_item` 关联行由外键**级联删除**，
+     *    `todo.projectId` 由外键**置空**（待办保留，即「只解除关联，不会被删」，20 §5.6 正文）。
+     *
+     * **撤销快照不在这里做**：20 §5.6「确认后先快照（工程行、全部关联行、全部交付物、
+     * 全部归属该工程的待办 id），再删工程」——快照是调用方（页面撤销栈）的职责，
+     * 本方法只负责删。这与 `deletePlan` 的口径一致。
      */
     override fun deleteProject(id: Long) {
-        write {
-            // 先解除关联（能做的部分）
-            snapshot.links[id].orEmpty().forEach { (type, ids) ->
-                for (itemId in ids) projectRepository.unlinkItem(id, type, itemId)
-            }
-            // 工程行本身：domain 层无删除方法
-            runCatching {
-                android.util.Log.w(
-                    "DaoPlanDataPort",
-                    "deleteProject($id) 仅解除关联：ProjectRepository 缺 deleteProject",
-                )
-            }
-        }
+        if (id <= 0L) return // 工程 id 无效时跳过，不产生无意义事务
+        write { projectRepository.deleteProject(id) }
     }
 
     // ══════════════════════════════════════════════ 工程关联（多对多）
