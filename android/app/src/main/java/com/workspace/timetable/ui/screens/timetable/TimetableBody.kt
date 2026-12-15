@@ -19,10 +19,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -123,26 +125,63 @@ private fun WeekHeader(
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         // 主表头：高固定 = 节次轴宽（10 §2.1 第 3 块）
+        //
+        // 结构（10 §2.3 表 L330「周次标题『第 N 周』| 主表头七列区，按周定位」）：
+        //   左：A（节次轴宽）的**空白占位** —— 主表头第一格与节次轴同宽、同底
+        //   右：七列区，「第 N 周」从这里开始
+        //
+        // 修复前是「整条 Row 通宽，标题 weight(1f) 顶到最左」：
+        // 标题左缘落在 11px（Row 的 space2 内边距），而原项目落在 **143px**
+        // （= 轴宽 110 + 一列内的左内距）。差 132px 是本轮表头区差异的主要来源。
+        //
+        // ⚠ 未完整复刻原项目的「按周定位 + 随横滑滑动」算法
+        //   （原项目 `HeaderLabelLayout`，经第 82/83/97 轮反复调整）——
+        //   新工程没有这套设施，硬搬风险远大于收益。这里只把**静态位置**对齐到
+        //   「轴宽之后」，横滑时不跟随位移。**已登记为待裁决点。**
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(axisWidth)
-                .background(Tokens.Color.bgSubtle)
-                .padding(horizontal = Tokens.Dim.space2),
+                .background(Tokens.Color.bgSubtle),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // 第一格占位：与节次轴同宽（保证标题不从 0 起，也不压到节次轴上方）
+            Spacer(Modifier.width(axisWidth))
             Text(
                 text = "第 ${state.visualWeek} 周",
-                style = Tokens.Type.caption.copy(fontSize = 12.sp),
+                // 字号/字重按 10 §2.5 L136 逐字：
+                // > 文案「第 N 周」，字色 colorTextPrimary，字号 fontTitle = **16sp**，
+                // > 字重 **600**，不指定行高（用默认行高），单行、maxLines = 1。
+                //
+                // 修复前是 `Tokens.Type.caption.copy(fontSize = 12.sp)` —— 12sp、
+                // 默认字重 400。对比基线：原项目「第 1 周」明显更大更粗，
+                // 新工程是一行小字，这是表头区最显眼的差异。
+                style = Tokens.Type.title.copy(
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
                 color = Tokens.Color.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.padding(start = Tokens.Dim.space2),
             )
-            // 回到本周蓝圆（10 §2.5）：16dp 圆、主色 22% 底；
-            // **已在本周时降为 8% 且不可点**（灰掉表达「已经在本周了」）。
-            // 这是页面上**唯一**回今天/本周的入口（00 §8：不许有「今日」按钮）。
+            Spacer(Modifier.weight(1f))
+            // 回到本周蓝圆（10 §2.3 表 L332）：
+            // > 回到本周圆 | 圆形按钮 | 主表头第一格中心 | 31.2dp 正圆 | 两行「回到」「本周」
+            // > **系统本周完全不可见时显示；可见时 160ms 淡出**
+            //
+            // 修复前这里是「本周时仍以 8% alpha 画一个浅蓝圆、只是不可点」——
+            // 规格要的是**完全不可见**（淡出），原项目也是本周时看不到这个圆
+            // （对比基线：原项目主表头右端无任何圆点，新工程有一个浅蓝圆）。
+            //
+            // 用 `animateFloatAsState` 做 160ms 淡出而不是硬切：硬切在横滑跨过本周边界时
+            // 会「啪」一下（原项目 `CourseTableScreen.kt:2228-2234` 同一理由）。
             val atCurrentWeek = state.visualWeek == state.systemWeek
+            val backCircleAlpha by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (atCurrentWeek) 0f else 0.22f,
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 160),
+                label = "back-to-current-week-alpha",
+            )
             Box(
                 modifier = Modifier
                     .size(Tokens.Dim.touchMin)
@@ -155,14 +194,16 @@ private fun WeekHeader(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(Tokens.Dim.space5)
-                        .background(
-                            Tokens.Color.primary.copy(alpha = if (atCurrentWeek) 0.08f else 0.22f),
-                            RoundedCornerShape(Tokens.Dim.radiusFull),
-                        ),
-                )
+                if (backCircleAlpha > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .size(Tokens.Dim.space5)
+                            .background(
+                                Tokens.Color.primary.copy(alpha = backCircleAlpha),
+                                RoundedCornerShape(Tokens.Dim.radiusFull),
+                            ),
+                    )
+                }
             }
         }
 
@@ -174,19 +215,27 @@ private fun WeekHeader(
                 .background(Tokens.Color.bgPage),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 月份角格：宽 = 节次轴宽（10 §2.6）
+            // 月份角格：宽 = 节次轴宽（10 §2.6）。
+            //
+            // 修复前这里硬编码 `"${state.visualWeek}周"` —— 把「周序号」画进了
+            // 「月份角格」，与本页规格（§2.6 L168「N 月」）和原项目
+            // （`CourseTableScreen.kt:5973` `monthValue.toString() + "月"`）都不符。
+            // 现在取**最左可见列**所属月份；锚点缺失时留空（不退化显示周号，
+            // 周号是主表头那条信息，见上面「第 N 周」）。
             Box(
                 modifier = Modifier
                     .width(axisWidth)
                     .fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "${state.visualWeek}周",
-                    style = Tokens.Type.micro,
-                    color = Tokens.Color.textTertiary,
-                    maxLines = 1,
-                )
+                monthLabelFor(state, columnIndex = 0)?.let { label ->
+                    Text(
+                        text = label,
+                        style = Tokens.Type.micro,
+                        color = Tokens.Color.textTertiary,
+                        maxLines = 1,
+                    )
+                }
             }
             columns.forEachIndexed { index, day ->
                 WeekDayCell(
@@ -454,4 +503,28 @@ private fun dayNumberFor(state: CourseTableState, columnIndex: Int): Int {
     val anchor = state.semesterAnchor ?: return columnIndex + 1
     val weekOffset = (state.visualWeek - 1).coerceAtLeast(0) * 7L
     return anchor.plusDays(weekOffset + columnIndex).dayOfMonth
+}
+
+/**
+ * 月份角格文案（10 §2.6「月份角格」）。
+ *
+ * 规格原文（`10_课表页-布局与渲染.md` §2.6 L168 / §3 表 L334）：
+ * > 月份角格 | A（节次轴宽）| 「N 月」
+ * > 文案 = **最左可见那一列**所属月份的「N 月」，随横滑实时变化（不是换周才重算）。
+ *
+ * ## 修的是一个「函数名对、函数体错」的缺陷
+ *
+ * 原实现（`TimetableTexts.monthCorner`）签名收的是 `week: Int`、返回 `"${week}周"`，
+ * 且**从未被调用**；真正渲染的地方（月份角格）硬编码写 `"${state.visualWeek}周"`。
+ * 结果是本机基线里角格显示「1周」而不是「12月」——与规格、与原项目都不符
+ * （原项目 `CourseTableScreen.kt:5973` 是 `monthAnchorDate.monthValue.toString() + "月"`）。
+ *
+ * @param columnIndex 该列在可见列序中的下标；角格取 **0**（最左可见列）
+ * @return `"N 月"`；锚点缺失（还没设开学时间）时返回 `null`，角格留空
+ *   —— 不退化显示周号，因为那是另一条信息（周号在主表头，见 [TimetableTexts.weekTitle]）。
+ */
+private fun monthLabelFor(state: CourseTableState, columnIndex: Int): String? {
+    val anchor = state.semesterAnchor ?: return null
+    val weekOffset = (state.visualWeek - 1).coerceAtLeast(0) * 7L
+    return anchor.plusDays(weekOffset + columnIndex).monthValue.toString() + "月"
 }
