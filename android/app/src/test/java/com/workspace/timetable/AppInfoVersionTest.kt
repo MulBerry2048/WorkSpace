@@ -45,16 +45,50 @@ class AppInfoVersionTest {
         assertEquals("v0.0.1-alpha", AppInfo.VERSION_DISPLAY)
     }
 
+    /**
+     * 完整版本串的形状。
+     *
+     * **不得断言具体日期**：`APP_VERSION_FULL` 的日期段由 `build.gradle.kts` 用
+     * `SimpleDateFormat("yyMMdd").format(Date())` 在**构建当天**生成，把日期写死会让
+     * 第二天（乃至以后每一次）构建必然红——这是典型的「噪音测试」，
+     * 一旦有人习惯性忽略它，真正的版本号漂移就再也拦不住。
+     *
+     * 因此这里只钉**形状**：`<6 位数字日期>_v<主>.<次>.<修订>_<阶段>`，
+     * 且日期段必须是合法日历日（`yyMMdd` 能被解析，"261332" 这种非法值要拦下）。
+     *
+     * 版本号本身（`0.0.1-alpha`）仍由 [versionName_isStrictly_0_0_1_alpha] 逐字钉住，
+     * 版本码仍由 [versionCode_isDateCode_26121401_notSemanticFormula101] 钉住——
+     * 该拦的硬约束一个没松，松掉的只是「构建日期」这个每天都变的量。
+     */
     @Test
     fun versionFull_endsWithUnderscoreStage_andMatchesAboutPageRegex() {
         val full = AppInfo.VERSION_FULL
-        assertEquals("261214_v0.0.1_alpha", full)
 
         // AboutViewModel 的口径：..._([A-Za-z]+)$ 收尾
         val regex = Regex("""^(\d{6})_v(\d+\.\d+\.\d+)_([A-Za-z]+)$""")
         val match = regex.matchEntire(full)
         assertTrue(match != null, "完整版本串形状不符，关于页会显示 ?? 与「未知」徽标：$full")
         assertEquals("alpha", match!!.groupValues[3])
+
+        // 日期段必须是合法日历日（yyMMdd）。写死具体日期会在次日必红，只校验可解析性。
+        val dateDigits = match.groupValues[1]
+        val parsed = runCatching {
+            java.time.LocalDate.parse(
+                "20${dateDigits.substring(0, 2)}-" +
+                    "${dateDigits.substring(2, 4)}-${dateDigits.substring(4, 6)}",
+            )
+        }.getOrNull()
+        assertTrue(parsed != null, "版本串里的日期段不是合法日历日（yyMMdd）：$dateDigits")
+
+        // 版本号部分必须与 VERSION_NAME 同源（防两处各写一份漂移）。
+        // 口径：VERSION_FULL = <yyMMdd>_v<主>.<次>.<修订>_<阶段>，
+        //       VERSION_NAME = <主>.<次>.<修订>-<阶段>，
+        // 因此「VERSION_NAME 把最后一个 '-' 换成 '_'」应等于「版本号段 + '_' + 阶段段」。
+        assertEquals(
+            AppInfo.VERSION_NAME.replaceFirst("-", "_"),
+            match.groupValues[2] + "_" + match.groupValues[3],
+            "版本串里的版本号/阶段与 VERSION_NAME 不同源：$full vs ${AppInfo.VERSION_NAME}",
+        )
     }
 
     @Test
