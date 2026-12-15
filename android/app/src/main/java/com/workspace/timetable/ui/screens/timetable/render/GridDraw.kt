@@ -2,6 +2,7 @@ package com.workspace.timetable.ui.screens.timetable.render
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -73,6 +74,21 @@ internal fun WeekDayCell(
             .background(background, RoundedCornerShape(Tokens.Dim.radiusSm))
             .padding(vertical = Tokens.Dim.space1),
         horizontalAlignment = Alignment.CenterHorizontally,
+        // ⚠ **必须竖向居中**（本轮修复：原为默认 `Arrangement.Top` 贴顶）。
+        //
+        // 规格 `10_课表页-布局与渲染.md` §2.6 L203：
+        // > 竖向闭合算式（必须 ≤ 56dp）：2 + 16（星期）+ 18（日期）+ 2 = 38dp；
+        // > 再加今日短横 2 + 3 = 43dp，**余量由竖向居中吸收**。
+        //
+        // 原项目同构组件 `GridComponents.kt:178-204`（`WkWeekDayCell`）也是：
+        //   `Column(... .padding(vertical = t.space1), horizontalAlignment = CenterHorizontally,
+        //          verticalArrangement = Arrangement.Center)`
+        //
+        // 修复前缺这一行 → 两行文字贴着 56dp 格子的上沿，
+        // 实测「一」的 y1 比原项目高 **15px**（原 413 / 新 398），
+        // 而同一块表头里的月份角格却比原项目低 5px（原 447 / 新 452）——
+        // 三个不同偏移量正是「各段各自贴顶/居中不一致」的症状。
+        verticalArrangement = Arrangement.Center,
     ) {
         Text(
             text = WEEKDAY_LABELS[dayOfWeek] ?: "",
@@ -125,17 +141,52 @@ internal fun PeriodAxisCell(
     ) {
         // 锁 1 倍字体缩放：节次轴属于「尺标」而非正文（10 §2.7、§9 第 9 条）
         LockFontScale {
+            // ⚠ 内边距与对齐**逐项照原项目 `GridComponents.kt:724-747` (`WkPeriodLabel`)**：
+            //
+            // | 项 | 原项目 | 修复前本组件 | 后果 |
+            // |---|---|---|---|
+            // | 内边距 | `start/end = t.space2`（**4dp**） | `horizontal = space1`（2dp） | 文字可用宽差 11px |
+            // | 水平对齐 | Column **默认 Start**（未设 horizontalAlignment） | `CenterHorizontally` | 节次号左缘 11 → 46px |
+            //
+            // 实测证据（1080×2340 / 440dpi）：
+            //   原项目 节次号「1」 `[11,557][33,601]` 宽 22、**左对齐贴边**
+            //   修复前本工程「1」  `[46,552][65,591]` 宽 19、**居中**
+            // 令牌值两边完全相同（`space1=2dp` / `space2=4dp` / `periodaxisWidth=40dp` /
+            // `fontCaption=12sp` / `fontMicro=9sp`），所以这是**用法错**，不是令牌错。
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = Tokens.Dim.space1, vertical = Tokens.Dim.space1),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(
+                        start = Tokens.Dim.space2,
+                        top = Tokens.Dim.space2,
+                        end = Tokens.Dim.space2,
+                    ),
+                horizontalAlignment = Alignment.Start,
             ) {
                 Text(
                     text = indexNum.toString(),
                     style = Tokens.Type.caption.copy(fontSize = 12.sp),
                     color = Tokens.Color.textSecondary,
                     maxLines = 1,
+                    // ⚠ **必须显式 fillMaxWidth + textAlign.Start**（本轮修复）。
+                    //
+                    // 只写 `Column(horizontalAlignment = Alignment.Start)` **不生效**：
+                    // 实测节次号左缘一直是 46px，正好是「居中」的算式
+                    // （容器 110 − 2×4dp = 88px 内容区，(88−19)/2 = 34.5，11+34.5 ≈ 46）。
+                    //
+                    // 原因是 `Text` 默认只按文字墨迹宽度测量，`Column` 的
+                    // `horizontalAlignment` 只决定「子项在自身宽度内的摆放」，
+                    // 而文字宽度就等于内容宽度时，Start/Center 看上去没差别 ——
+                    // 真正生效的是 `TextStyle.textAlign`，而 `Tokens` 的 `style()`
+                    // 不设 `textAlign`（默认 null），于是回落到 `LocalTextStyle` 的行为。
+                    // 显式给 `fillMaxWidth + textAlign.Start` 后不再依赖任何上层默认值。
+                    //
+                    // 对齐目标（原项目 `WkPeriodLabel`，`GridComponents.kt:725-747`
+                    // 的 Column **不设** horizontalAlignment → 默认 Start）：
+                    //   原项目 节次号「1」`[11,557][33,601]`、时间 `08:00` `[11,601][77,634]`
+                    //   → 左缘都是 11px = 容器起点 + 4dp 内距，**左对齐贴边**
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Start,
                 )
                 if (timeLines >= 1) {
                     Text(
@@ -144,6 +195,8 @@ internal fun PeriodAxisCell(
                         color = Tokens.Color.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Clip,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Start,
                     )
                 }
                 if (timeLines >= 2) {
@@ -153,6 +206,8 @@ internal fun PeriodAxisCell(
                         color = Tokens.Color.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Clip,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Start,
                     )
                 }
             }
