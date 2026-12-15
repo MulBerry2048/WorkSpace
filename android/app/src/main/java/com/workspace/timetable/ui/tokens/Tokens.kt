@@ -369,6 +369,13 @@ object Tokens {
         val navbarIndicator: Dp @Composable @ReadOnlyComposable get() = Tokens.current.sizes1.navbarIndicator
         /** 宽屏左侧导航栏宽度 80dp。 */
         val navbarRailWidth: Dp @Composable @ReadOnlyComposable get() = Tokens.current.sizes1.navbarRailWidth
+        /**
+         * 课表页主表头「第 N 周」槽位左内距 12dp（`10 §2.5 L137` 的 `insetPx`）。
+         *
+         * 只用于课表页周次标题的水平定位：槽位左缘 = 该周格子左缘 + 本值。
+         * 不做通用间距使用 —— 通用留白请走 `space1..space8`。
+         */
+        val headerLabelInset: Dp @Composable @ReadOnlyComposable get() = Tokens.current.sizes1.headerLabelInset
 
         // ── 课表网格（8 项）───────────────────────────────────────────────
         /** 周条（星期+日期）高度 56dp。 */
@@ -828,13 +835,26 @@ data class SizeTokens1(
     val navbarHeight: Dp,
     val navbarIndicator: Dp,
     val navbarRailWidth: Dp,
+    /**
+     * 12dp：**课表页主表头「第 N 周」槽位的左内距**（`insetPx`）。
+     *
+     * 来源：`10_课表页-布局与渲染.md` §2.5 L137 逐字——
+     * > 槽位的左缘 = 该周的格子左缘 + **12dp**（`insetPx`）；
+     * > 格子左缘 = delta × 七列区宽 + 横向位移。
+     *
+     * 为什么不复用 `space3`(8dp)/`space4`(12dp)：`space4` 的值**恰好也是 12dp**，
+     * 但它属于「间距栅格」，语义是通用留白；`insetPx` 是周次槽位的**定位常量**，
+     * 两者后续可能各自调整（比如设计把栅格改成 4/8/16 而槽位内距不变）。
+     * 单独命名可避免「改栅格顺手把定位改坏」。
+     */
+    val headerLabelInset: Dp,
 ) {
     init {
-        require(TOKEN_COUNT == 40) { "SizeTokens1 应为 40 项，实际 $TOKEN_COUNT" }
+        require(TOKEN_COUNT == 41) { "SizeTokens1 应为 41 项，实际 $TOKEN_COUNT" }
     }
 
     companion object {
-        const val TOKEN_COUNT: Int = 40
+        const val TOKEN_COUNT: Int = 41
     }
 }
 
@@ -1314,6 +1334,7 @@ val LightTokens: DesignTokens = DesignTokens(
         navbarHeight = 56.dp,
         navbarIndicator = 3.dp,
         navbarRailWidth = 80.dp,
+        headerLabelInset = 12.dp,
     ),
     sizes2 = SizeTokens2(
         weekbarHeight = 56.dp,
