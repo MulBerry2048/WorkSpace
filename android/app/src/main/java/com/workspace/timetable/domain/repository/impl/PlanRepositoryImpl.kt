@@ -67,6 +67,17 @@ class PlanRepositoryImpl @Inject constructor(
     override suspend fun getAllInstances(): List<PlanInstanceEntity> = planDao.getAllInstances()
 
     /**
+     * 某一日全部规则的例外（一次查询，替代 N+1 逐规则查）。
+     *
+     * 日期格式非法时直接返回空表：SQL 是字符串等值比较，非法串查不到任何行，
+     * 返回空表与「没有例外」在调用方语义上一致，不需要额外抛错。
+     */
+    override suspend fun getInstancesOfDay(date: String): List<PlanInstanceEntity> {
+        if (date.isBlank()) return emptyList()
+        return planDao.getInstancesOfDay(date)
+    }
+
+    /**
      * 依据 03 §3.1 L466 + §9 L950 + §10 第 21 条（L1101）：删规则 = **硬删除**，
      * 例外由 `plan_instance.ruleId` 外键**级联删除**；交付物无外键，必须**显式清理**。
      *

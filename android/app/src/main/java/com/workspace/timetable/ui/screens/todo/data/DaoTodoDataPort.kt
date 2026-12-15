@@ -7,8 +7,8 @@ import com.workspace.timetable.data.db.entity.ProjectEntity
 import com.workspace.timetable.data.db.entity.TodoEntity
 import com.workspace.timetable.data.db.model.TodoListRow
 import com.workspace.timetable.data.settings.SettingsStore
-import com.workspace.timetable.domain.plan.InstanceStatus
-import com.workspace.timetable.domain.plan.PlanInstanceOverride
+import com.workspace.timetable.domain.plan.PlanInstanceRow
+import com.workspace.timetable.domain.plan.PlanOverrideGrouping
 import com.workspace.timetable.domain.plan.PlanRuleSpec
 import com.workspace.timetable.domain.plan.RecurrenceExpander
 import com.workspace.timetable.domain.repository.PlanRepository
@@ -138,37 +138,39 @@ class DaoTodoDataPort(
      * 流程：取未结束规则 → 对每条用 [RecurrenceExpander.expand] 在 `[date, date]` 区间展开
      * （内含频率、间隔、缺日策略、例外叠加的全部口径）→ 命中当天的映射成 [PlanRowEntity]。
      *
-     * ## 例外（override）取法
+     * ## 例外（override）取法：按日批量，一次查询
      *
-     * `expand` 的 `overrides` 参数要「该规则在该日的例外」。时间轴只看一天，
-     * 所以用 `planRepository.getInstance(ruleId, date)` 单条查询即可 —— **不改 `PlanRepository`**。
+     * `expand` 的 `overrides` 参数要「该规则在该日的例外」。原先按规则逐条
+     * `getInstance(ruleId, date)`，规则 N 条就是 N 次查询（N+1）。
+     * 现在改用 [PlanRepository.getInstancesOfDay] **一次取回该日全部规则的全部例外**，
+     * 再按 `ruleId` 分组——查询次数恒为 1，与规则条数无关。
      *
-     * ⚠ 已知性能限制：当前是「每条规则 1 次查询」的 N+1 模式。规则数量级在个位/十位时可接受；
-     * 若用户建到上百条规则，需要批量接口
-     * （`PlanRepository.getInstancesBetween(ruleIds, from, to)`）—— 本轮不做，见报告登记。
+     * 分组后每组**不假设只有一行**：`plan_instance` 在 `(ruleId, occurrenceDate)` 上是
+     * 非唯一索引，数据库层没有唯一约束兜底；`expand` 的 `overrides` 已声明
+     * 「同日多行时以最后一条为准」，这里原样把整组传进去，不在 ui 层另立口径。
      */
     override suspend fun getDayPlanOccurrences(date: String): List<PlanRowEntity> {
         val day = runCatching { LocalDate.parse(date) }.getOrNull() ?: return emptyList()
         val rules = runCatching { getActivePlanRules(date) }.getOrDefault(emptyList())
         if (rules.isEmpty()) return emptyList()
 
+        // 一次查询取回该日全部例外，再按规则分组（替代逐规则查的 N+1）。
+        // 分组口径收在 domain 层的 PlanOverrideGrouping，ui 层不另立一份。
+        val overridesByRule = runCatching {
+            val rows = planRepository.getInstancesOfDay(date).map { instance ->
+                PlanInstanceRow(
+                    ruleId = instance.ruleId,
+                    status = instance.status,
+                    overrideTitle = instance.overrideTitle,
+                    overrideStart = instance.overrideStart,
+                )
+            }
+            PlanOverrideGrouping.byRule(rows, day)
+        }.getOrDefault(emptyMap())
+
         val out = mutableListOf<PlanRowEntity>()
         rules.forEach { rule ->
-            // 该规则在该日的例外（可能为 null = 没有例外）
-            val instance = runCatching {
-                planRepository.getInstance(rule.id, date)
-            }.getOrNull()
-
-            val overrides = instance?.let {
-                listOf(
-                    PlanInstanceOverride(
-                        occurrenceDate = day,
-                        status = InstanceStatus.fromRaw(it.status),
-                        overrideTitle = it.overrideTitle,
-                        overrideStart = it.overrideStart,
-                    ),
-                )
-            } ?: emptyList()
+            val overrides = overridesByRule[rule.id].orEmpty()
 
             val spec = PlanRuleSpec(
                 ruleId = rule.id,

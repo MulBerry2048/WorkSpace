@@ -52,6 +52,37 @@ interface PlanRepository {
     suspend fun getAllInstances(): List<PlanInstanceEntity>
 
     /**
+     * 取**某一日期在全部规则下**的例外行（一次查询，替代「按规则逐条查」的 N+1）。
+     *
+     * ### 为什么需要它
+     *
+     * 时间轴 / 议程要渲染「某一天命中了哪些重复计划」，展开每条规则时都需要它在该日的例外。
+     * 原先调用方按规则逐条 `getInstance(ruleId, date)`，规则 N 条就是 N 次查询
+     * （`DaoTodoDataPort.getDayPlanOccurrences` 曾如此，见其注释里的性能登记）。
+     *
+     * 改为本方法后，查询次数恒为 **1 次**，与规则条数无关。
+     *
+     * ### 与 [getInstance] 的语义差别
+     *
+     * [getInstance] 带 `LIMIT 1`，返回「该规则该日的一条」；本方法返回该日**全部规则的全部行**，
+     * 调用方按 `ruleId` 分组。分组后同一规则可能拿到多行——`plan_instance` 在
+     * `(ruleId, occurrenceDate)` 上只有**非唯一**索引，逻辑层靠写入路径保证同日唯一，
+     * 数据库层没有唯一约束兜底。因此调用方**不得假设每组只有一行**；
+     * `RecurrenceExpander.expand` 的 `overrides` 参数已明确「同日多行时以最后一条为准」。
+     *
+     * ### 索引与代价
+     *
+     * `plan_instance` 现有索引是 `(ruleId, occurrenceDate)` 复合索引，前缀为 `ruleId`，
+     * 因此**按 `occurrenceDate` 单列查询用不上它**，是整表扫描。这是刻意接受的：
+     * 该表**只存例外**（用户手动改过的单次），不存每次发生，量级是「个位到十位」；
+     * 为它加单列索引需要改 `@Entity(indices=...)`、升 schema 版本并写迁移，
+     * 代价远大于收益。**若将来例外行数上万，再加索引。**
+     *
+     * @param date `yyyy-MM-dd`；格式非法时返回空表（不抛）
+     */
+    suspend fun getInstancesOfDay(date: String): List<PlanInstanceEntity>
+
+    /**
      * 删除一条计划规则（**硬删除**，例外随外键级联删除）。
      *
      * ### 规格依据

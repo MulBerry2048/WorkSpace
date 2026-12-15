@@ -87,6 +87,18 @@ interface PlanDao {
     @Query("SELECT * FROM plan_instance")
     suspend fun getAllInstances(): List<PlanInstanceEntity>
 
+    /**
+     * 取某一日期在**全部规则**下的例外行（一次查询，供时间轴/议程按日展开用）。
+     *
+     * 替代调用方「按规则逐条 `getInstance(ruleId, date)`」的 N+1 模式。
+     *
+     * **用不上 `(ruleId, occurrenceDate)` 复合索引**（其前缀是 `ruleId`，按日期单查是整表扫描）。
+     * 这是刻意接受的：`plan_instance` 只存例外（用户改过的单次），不存每次发生，
+     * 量级个位到十位；为它加单列索引要改实体、升 schema、写迁移，代价大于收益。
+     */
+    @Query("SELECT * FROM plan_instance WHERE occurrenceDate = :date")
+    suspend fun getInstancesOfDay(date: String): List<PlanInstanceEntity>
+
     /** 删某规则自某日起的例外（拆分点及之后）。 */
     @Query("DELETE FROM plan_instance WHERE ruleId = :ruleId AND occurrenceDate >= :fromDate")
     suspend fun deleteInstancesFrom(ruleId: Long, fromDate: String)
