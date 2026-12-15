@@ -32,8 +32,15 @@ internal object TimetableTexts {
     /** 周次标题模板：`第 N 周`。 */
     fun weekTitle(week: Int): String = "第 $week 周"
 
-    /** 月份角格文案（10 §2.6）：`N周`。 */
-    fun monthCorner(week: Int): String = "${week}周"
+    // ⚠ 这里原来还有一个 `fun monthCorner(week: Int) = "${week}周"`，已删除。
+    //
+    // 它有两个错：
+    //   ① 语义错 —— 名字说是「月份角格」，返回的却是「周序号」；规格 `10 §2.6` 是「N 月」；
+    //   ② 从没被调用 —— 真正渲染月份角格的地方（`TimetableBody` 的星期表头）
+    //      自己硬编码写了一份 `"${state.visualWeek}周"`，所以这个错函数一直「看着对」。
+    //
+    // 现在月份角格由 `TimetableBody.monthLabelFor(...)` 按**真实日历**取「N 月」
+    // （需要学期锚点，是几何计算，不适合放在这个纯文案对象里）。
 
     // ── 无障碍描述（不可见，但必须稳定）────────────────────────────────
     const val A11Y_DRAWER: String = "打开课表切换抽屉"
