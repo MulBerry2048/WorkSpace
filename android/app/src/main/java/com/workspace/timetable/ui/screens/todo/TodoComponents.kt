@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.workspace.timetable.ui.common.Glyph
 import com.workspace.timetable.ui.common.GlyphIcon
 import com.workspace.timetable.ui.screens.todo.logic.AgendaItem
+import com.workspace.timetable.ui.screens.todo.logic.AgendaKind
 import com.workspace.timetable.ui.screens.todo.logic.TodoViewDate
 import com.workspace.timetable.ui.tokens.Tokens
 
@@ -383,7 +384,11 @@ fun CurrentEventCardRow(
         )
         Spacer(Modifier.width(Tokens.Dim.space3))
         Text(
-            text = card.title,
+            text = when (card.kind) {
+                AgendaKind.COURSE -> "正在进行 · 课程 " + card.title
+                AgendaKind.PLAN -> "正在进行 · " + card.title
+                AgendaKind.TODO -> "正在进行 · " + card.title
+            },
             style = Tokens.Type.bodyMedium,
             color = Tokens.Color.textPrimary,
             maxLines = 1,
