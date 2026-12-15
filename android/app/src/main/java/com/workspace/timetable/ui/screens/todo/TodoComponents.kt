@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -58,13 +59,28 @@ fun TodoTopBar(
     onBackToToday: () -> Unit,
     narrow: Boolean = false,
 ) {
-    val rowHeight: Dp = if (narrow) 40.dp else 48.dp
-    Column(modifier = Modifier.fillMaxWidth()) {
+    // 顶栏两行总高：≥96dp，字体缩放 ≥1.25 时 ≥104dp（30 §2.1 L40 / §9 第 478 条）。
+    // 第 1 行固定 [Tokens.Dim.topbarHeight]（56dp），第 2 行 40dp（大字号 48dp）。
+    //
+    // **结构与原项目对齐**（原项目 `TodoScreen.kt:832-841`）：
+    //   外层 Column: `.heightIn(min = 96.dp).padding(horizontal, vertical = space2)`
+    //   第 1 行 Row:  `.height(t.topbarHeight)`  ← 标题在这 56dp 内居中
+    // 修复前第 1 行直接 `.heightIn(min = 96.dp)`，标题在 96dp 内居中，
+    // 导致标题 y1 = 205 而原项目 = 160（低 45px，视觉上偏下、与日期行挤）。
+    val fontScaleLarge = LocalConfiguration.current.fontScale >= 1.25f
+    val headerMinHeight: Dp = if (fontScaleLarge) 104.dp else 96.dp
+    val row2MinHeight: Dp = if (fontScaleLarge) 48.dp else (if (narrow) 40.dp else 48.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = headerMinHeight)
+            .padding(vertical = Tokens.Dim.space2),
+    ) {
         // ── 第 1 行：标题 + 齿轮 + ＋ ───────────────────────────────────
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 96.dp)
+                .height(Tokens.Dim.topbarHeight)
                 .padding(start = Tokens.Dim.space4, end = Tokens.Dim.space2),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -91,7 +107,7 @@ fun TodoTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = rowHeight)
+                .heightIn(min = row2MinHeight)
                 .padding(start = Tokens.Dim.space4, end = Tokens.Dim.space4),
             verticalAlignment = Alignment.CenterVertically,
         ) {
