@@ -227,10 +227,17 @@ fun PlanScreen(
                         // 上下分栏：比例约束单区最小 120dp，分割条占高先扣（20 §2.2）
                         val usable = contentH - Tokens.Dim.splitterTouchH
                         val ratio = clampRatio(splitRatio, usable)
+                        // 页面水平内距 = 8dp（space3 = 22px）。
+                        // 依据**原项目 XML 实测**：分区容器 x=22..1058（宽 1036）、
+                        // 标题文字 x=66、卡片内文字 x=140。
+                        //   22（页内距）+ 44（标题行内缩 16dp）   = 66  ✅
+                        //   22（页内距）+ 118（卡片内缩 43dp）    = 140 ✅
+                        // 注意 20 §2.4 的「外侧横向留 8dp」说的正是这个 22px 页内距，
+                        // 不是分区之间的间距——早前误取 space7(24dp) 把框挤窄成 948，反而偏离。
                         Column(
                             Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = Tokens.Dim.space2, vertical = Tokens.Dim.space1),
+                                .padding(horizontal = Tokens.Dim.space3, vertical = Tokens.Dim.space1),
                         ) {
                             Box(Modifier.fillMaxWidth().weight(ratio)) {
                                 PlanTopSection(
@@ -706,7 +713,13 @@ private fun PlanRowItem(
             .fillMaxWidth()
             .heightIn(min = Tokens.Dim.listrowHeight2line)
             .combinedClick(onClick = onClick, onLongPress = onLongPress)
-            .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space2),
+            // 计划行内水平内边距 = space4 + space4（12+12 = 24dp = 66px）：
+            // 原项目实测计划卡文字 x=140，而外层内容区左缘 33、色条与间距另有 41px，
+            // 故 padding 需 66px；只用 space4(33px) 时文字落在 107px（差 33）。
+            .padding(
+                horizontal = Tokens.Dim.space4 + Tokens.Dim.space4,
+                vertical = Tokens.Dim.space2,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 色条：宽 3dp、竖向、全圆角、最小 36dp
@@ -831,7 +844,11 @@ private fun PlanBottomSection(
                 if (showHint) {
                     PlanCaption(
                         text = "长期工程不设结束日期，全部显示",
-                        modifier = Modifier.padding(bottom = Tokens.Dim.space2),
+                        // 原项目实测该行文字 x=66；分区内容区左缘 33 → 需再内缩 33px = 12dp。
+                        modifier = Modifier.padding(
+                            start = Tokens.Dim.space4,
+                            bottom = Tokens.Dim.space2,
+                        ),
                     )
                 }
                 if (loading) {
@@ -1046,7 +1063,13 @@ private fun ProjectCardItem(
             .heightIn(min = Tokens.Dim.listrowHeight2line)
             .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
             .background(Tokens.Color.bgSurface)
-            .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space3),
+            // 卡片内水平内边距 = space4 + space5（12+16 = 28dp = 77px）。
+            // 原项目实测：分区内容区左缘 33px、卡片文字 x=140 → 卡片内缩 107px，
+            // 扣掉色条与间距后需要 28dp 的 padding；只用 space4(12dp) 时文字落在 96px（差 44）。
+            .padding(
+                horizontal = Tokens.Dim.space4 + Tokens.Dim.space5,
+                vertical = Tokens.Dim.space3,
+            ),
         verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space1),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

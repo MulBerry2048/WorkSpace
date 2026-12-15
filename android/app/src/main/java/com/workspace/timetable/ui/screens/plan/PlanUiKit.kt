@@ -573,6 +573,10 @@ internal fun PlanSectionHeader(
         Modifier
             .fillMaxWidth()
             .heightIn(min = Tokens.Dim.touchMin)
+            // 标题行在页面内距之外再内缩 16dp（space5 = 44px）：
+            // 原项目实测页内距 22px、标题文字 66px → 22 + 44 = 66；
+            // 右侧同理，＋ 图标右缘 1014 = 1058 - 44，左右对称。
+            .padding(horizontal = Tokens.Dim.space5)
             .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
