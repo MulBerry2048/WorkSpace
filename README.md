@@ -131,6 +131,36 @@ JVM 会**一个测试类都装载不到**，但 Gradle 仍会打印 `BUILD SUCCE
 
 脚本参数：`-Tests *Core*` 只跑匹配的类、`-DriveLetter Y` 指定盘符。
 
+### 当前测试规模与真实结果
+
+| 项 | 值 |
+|---|---|
+| 测试类 | **9 个** |
+| 用例数 | **70 个** |
+| 通过情况 | **70 / 70，0 失败**（`executed=70 failures=0 errors=0 skipped=0`） |
+| 验证时刻 | 2026-12-15 |
+| 凭证 | `TEST-com.workspace.timetable.*.xml` × 9（`android/app/build/test-results/testDebugUnitTest/`） |
+
+| # | 测试类 | 用例 |
+|---|---|---|
+| 1 | `AgendaRowKeyTest` | 6 |
+| 2 | `AppDatabaseVersionTest` | 10 |
+| 3 | `AppInfoVersionTest` | 9 |
+| 4 | `CourseScopeAlignmentTest` | 6 |
+| 5 | `CourseWeekFilterTest` | 5 |
+| 6 | `EventBusTest` | 10 |
+| 7 | `PlanOverrideGroupingTest` | 7 |
+| 8 | `ThemeEvaluationTest` | 10 |
+| 9 | `ThisWeekExceptionPlanTest` | 7 |
+
+复现：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "tools\check\run-tests.ps1"
+```
+
+> **不要**直接跑 `gradlew.bat :app:testDebugUnitTest` —— 会零执行却显示成功（原因见上一节）。
+
 ### 安装到设备
 
 ```bash
@@ -210,9 +240,11 @@ sdk.dir=/path/to/Android/Sdk
 | 23 个路由全部接真实页面 | 无占位骨架页残留 |
 | 数据库 | 14 张业务表、schema v8、外键约束在运行期生效 |
 
-> **说明**：本仓库不含单元测试的通过数声明——测试需在纯 ASCII 路径副本中运行
-> （中文路径会让 Gradle test worker 的 classpath 解析失败），属于环境相关项，
-> 请按 `输出/版本说明.md` 的说明自行复跑后采信。
+> **说明**：单元测试的规模与结果见上文「当前测试规模与真实结果」一节
+> （9 个测试类 / 70 个用例 / 70 通过 / 2026-12-15）。
+> 该结论**有条件**：必须在纯 ASCII 路径下运行（用 `tools\check\run-tests.ps1`），
+> 中文路径会让 test worker 的 classpath 解析失败**且不报错**。
+> 请在本地按上述命令复跑后采信；`build/` 不入库，凭证 XML 不随仓库提供。
 
 ### 已知的「非零退出」有两种，含义不同
 

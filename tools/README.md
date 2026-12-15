@@ -1,4 +1,4 @@
-﻿# 自检工具（tools/）
+# 自检工具（tools/）
 
 本目录是「里程碑持久性检查」的实现。**任一检查退步，即代表对应里程碑被破坏。**
 
@@ -45,7 +45,8 @@ powershell -ExecutionPolicy Bypass -File tools\check\arch-check.ps1
 | `ref-window-check` | 破窗风险：引用方已暂存、被引用方未跟踪 | 0 / 1 / 3 | 是 |
 | `commit-guard` | 索引污染、纯删除、复活已删文件、HEAD 被推进 | 0 / 1 / 2 | 是 |
 | `build-guard` | 构建守卫（全局锁 + 内存阈值 + 日志） | **0 成功 / 1 构建失败 / 2 锁被占 / 3 内存低 / 4 环境非法** | 是 |
-| `run-tests-ascii` | 单测（在 ASCII 路径副本里跑） | **0 全绿 / 1 有失败 / 2 编译失败 / 3 环境不成立** | 是 |
+| `run-tests` | 单测（`subst` 成 ASCII 盘符后跑，强制打印实际执行数） | **0 通过且确有执行 / 1 有失败 / 2 零执行 / 3 环境不成立** | 是 |
+| `run-tests-ascii` | 单测（旧版：`robocopy` 到 ASCII 路径副本） | **0 全绿 / 1 有失败 / 2 编译失败 / 3 环境不成立** | 是（已被 `run-tests` 取代，保留备查） |
 | `fire-flow-check` | 到点触发十步流程 + 顺序 | **2 = 结构通过但有待规格裁定项**（已裁定不改） | 否（已裁定） |
 | `plan-focus-check` | 计划深链聚焦链路 | **1 = 已知缺口，已裁定保留** | 否（已裁定） |
 | `check-all` | 汇总上面全部，出总表 | 0 全 BLOCK 通过 / 1 有 BLOCK 退步 / 3 环境不成立 | — |
@@ -189,9 +190,15 @@ $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF       # True 才算有 BO
 
 本工程曾把「源码里 19 个 `@Test`」当作「19/19 通过」引用了十几份报告，后经核查发现证据链断裂（最后一次真实成功早于测试文件的修改），于 **2026-12-14 12:20:09** 补做实测才使该声明成立。
 
+> 【已作废】该结论无执行凭证；2026-12-15 用 `run-tests.ps1` 重跑得 **70/70**（9 个类）。
+> 上面这条「12:20:09 补做实测」也站不住：中文项目路径下单测可能零执行而 Gradle 仍报 `BUILD SUCCESSFUL`，
+> 且当时的 `tests=19` 只覆盖 2 个类、不是全量。当前真实规模是 **9 个测试类 / 70 个用例**。
+
 同类情况还有：`build-guard` 的 5 个退出码中，`exit 0` 与 `exit 1` 在交付时**尚未全部实测**——我们明确标注「未测」而不是「通过」。
 
-**原则：任何「通过」类结论，必须附「验证时刻 + 当时 HEAD」；若源码在那之后变过，结论自动作废。**
+**原则：任何「通过」类结论，必须附「验证时刻 + 当时 HEAD + 实际执行数」；若源码在那之后变过，结论自动作废。**
+（原为「验证时刻 + 当时 HEAD」。补「实际执行数」是因为：`failures=0` 在「零执行」时也成立，
+只有 `executed=N` 这个数值本身能区分「跑过且全过」与「根本没跑」。）
 
 ---
 
@@ -385,13 +392,24 @@ BLOCK（exit 1）：关键标记丢失（@Upsert / PRAGMA / @Inject / Maintenanc
 WARN （不阻断） ：净减少 —— 正常重构/替换也会命中，打印但不拦
 ```
 
-### `run-tests-ascii` 为什么要在别的目录跑
+### `run-tests` 为什么要 `subst` 成别的盘符
 
-本工程路径含中文，JDK 的 `sun.jnu.encoding=GBK` 会让 Gradle 写入 test worker 的 classpath 文件里的中文路径乱码，JVM 因此报**假性** `ClassNotFoundException`（类其实已编译好）。
+本工程路径含中文。Gradle 把 test worker 的 classpath 写进一个 **argfile**（`@...`）并按 **UTF-8** 写入，
+而 Windows 上的 JVM 读 argfile 时按**系统 ANSI 代码页**（本机 936/GBK）解码，
+classpath 里的中文目录名全成乱码 → **一个 class 都装载不到** → 报假性 `ClassNotFoundException`，
+但 Gradle **仍会打印 `BUILD SUCCESSFUL`**。
 
-所以脚本先 `robocopy` 到纯 ASCII 路径的副本，在副本里跑测试，再把 XML 证据回拷。
+`-Dsun.jnu.encoding=UTF-8` 对此**完全无效**（该属性在 JVM 启动后由系统 code page 决定，
+改变不了 argfile 的解码方式）。`build.gradle.kts` 里那段「设 sun.jnu.encoding 修此问题」的注释是错的。
 
-摘要日志会记录「验证时刻 + 当时 HEAD + 被测源码 mtime 最大值」，**若 mtime 晚于构建开始会自报「结果可能过期」**——这是对「曾经通过被当成现在通过」的机器化防御。
+`run-tests.ps1` 的解法：把工程目录 `subst` 成一个纯 ASCII 盘符（如 `X:`），让 classpath 全 ASCII，
+跑完自动 `subst /D`。脚本会**强制打印实际执行数**，执行数为 0 时退 `2`，不会让「没跑」被当成「通过」。
+
+> **历史**：`run-tests-ascii.ps1` 是旧版，用 `robocopy` 复制出 ASCII 路径副本。两版都能跑，
+> 但 `subst` 版不需要复制整个工程、也不会因副本与源不同步而误判，故以 `run-tests.ps1` 为准。
+
+摘要日志会记录「验证时刻 + 当时 HEAD + 被测源码 mtime 最大值」，
+**若 mtime 晚于构建开始会自报「结果可能过期」**——这是对「曾经通过被当成现在通过」的机器化防御。
 
 ---
 

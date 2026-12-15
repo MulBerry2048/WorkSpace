@@ -82,20 +82,29 @@ Platform declaration clash: ... setSemesterWeeks(I)V / setWeekStartDay(I)V / set
 
 ```powershell
 # 默认：编译（最常用）
-powershell -NoProfile -ExecutionPolicy Bypass -File "临时\检查\build-guard.ps1"
-
-# 跑单元测试
-powershell -NoProfile -ExecutionPolicy Bypass -File "临时\检查\build-guard.ps1" -Task ":app:testDebugUnitTest"
+powershell -NoProfile -ExecutionPolicy Bypass -File "tools\check\build-guard.ps1"
 
 # 打 APK
-powershell -NoProfile -ExecutionPolicy Bypass -File "临时\检查\build-guard.ps1" -Task ":app:assembleDebug"
+powershell -NoProfile -ExecutionPolicy Bypass -File "tools\check\build-guard.ps1" -Task ":app:assembleDebug"
 
 # 指定 owner（决定日志文件名与 errors-<owner>.log 的前缀）
-powershell -NoProfile -ExecutionPolicy Bypass -File "临时\检查\build-guard.ps1" -Owner b
+powershell -NoProfile -ExecutionPolicy Bypass -File "tools\check\build-guard.ps1" -Owner b
 
 # 临时放宽内存红线（不推荐；只在确认系统空闲时用）
-powershell -NoProfile -ExecutionPolicy Bypass -File "临时\检查\build-guard.ps1" -MinFreeGb 1.2
+powershell -NoProfile -ExecutionPolicy Bypass -File "tools\check\build-guard.ps1" -MinFreeGb 1.2
 ```
+
+> ⚠️ **不要**用 `build-guard.ps1 -Task ":app:testDebugUnitTest"` 跑单元测试。
+> 它只是转调 Gradle，不处理「中文路径下 classpath 乱码」这个坑——
+> 结果会是**零执行**却报 `BUILD SUCCESSFUL`。
+> 跑单测请用专用脚本：
+>
+> ```powershell
+> powershell -NoProfile -ExecutionPolicy Bypass -File "tools\check\run-tests.ps1"
+> ```
+>
+> 它有退出码 `2 = 一个测试都没执行` 的防护，并强制打印实际执行数。
+> 关于这个坑的完整说明见 `tools/check/run-tests.ps1` 文件头注释。
 
 ## exit code 含义（**必须按此判断，不要看终端最后一行**）
 
