@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.ui.zIndex
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -330,9 +331,30 @@ private fun GridBody(
             // 挂上去会让手势坐标随自身位移反向变化，形成稳定振荡（10 §9 第 19 条）
             .timetableWeekGestures(gestureHandler),
     ) {
-        Row(modifier = Modifier.fillMaxSize().verticalScroll(scroll)) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scroll),
+        ) {
             // ── 节次轴：整条一起抬到课程块之上（z = 5，10 §9 第 10 条）──
-            Column(modifier = Modifier.width(axisWidth)) {
+            //
+            // **必须 zIndex(5f)**，依据两条：
+            //   · `10_课表页-布局与渲染.md` §9 第 10 条：节次轴整条抬到课程块之上
+            //   · 原项目 `CourseTableScreen.kt:4491-4498`
+            //     `Box(Modifier.width(axisWidth).fillMaxHeight().zIndex(5f))`，
+            //     注释：「课程块的 z 默认 0；这里取 5——低于 M-07 详情弹层（30），高于普通课块」。
+            // 为什么轴要盖住课程块：七列区横向平移时，课程块会滑到轴区域下方；
+            // 不抬 z 序就会露出课块边缘，表现为轴被啃掉一块。
+            //
+            // ⚠ 注意（排查时踩过）：给这个 `Column` 加 `.background(...)` 是**看不到**的 ——
+            // 因为每个 `PeriodAxisCell` 内部都有一个 `fillMaxWidth` + `background(bgPage)` 的 Box，
+            // 把容器整片盖满。这不是渲染失效，是正常的层叠。要验证轴的位置请看**文字 bounds**，
+            // 不要看背景色。
+            Column(
+                modifier = Modifier
+                    .width(axisWidth)
+                    .zIndex(5f),
+            ) {
                 for (p in 1..state.periodCount) {
                     val lines = PeriodMath.showTimeLines(
                         screenWidthDp = state.screenWidthDp,
@@ -357,7 +379,10 @@ private fun GridBody(
             }
 
             // ── 七列区：横向平移 1:1 跟手（11 §3.1）──
-            Box(modifier = Modifier.clipToBounds()) {
+            Box(
+                modifier = Modifier
+                    .clipToBounds()
+            ) {
                 Box(
                     modifier = Modifier
                         .width(contentWidth)
