@@ -152,12 +152,22 @@ private fun NavGraphBuilder.bindPrimaryTabs(
         //
         // 阈值取自 30 号文档逐字：§2.1「竖屏（屏宽 < 600dp）」/
         // §2.2「宽屏（屏宽 ≥ 600dp）」。不要自己换数字。
+        //
+        // ── `fontScaleLarge` 同样**必须在这里传**（缺陷 D9b）─────────────────
+        // `TodoRouteEntry` 的 `fontScaleLarge` 默认值也是 false，
+        // 而 `TodoScreen.kt:342/383` 与 `TodoComponents.kt:348` 都用它决定
+        // 「当前事项卡高 64dp 还是 88dp」。不传 ⟹ 恒 false ⟹ 字体放大到 1.3
+        // 时卡片仍是 64dp，卡内文字被裁。
+        //
+        // 阈值 `1.25` 取自 30 号文档逐字：§2.1 表第 1/4 行与 §9 第 478 行
+        // 「系统字体缩放 ≥1.25 时 … 当前事项卡高 88dp」。不要自己换数字。
         val configuration = LocalConfiguration.current
         TodoRouteEntry(
             viewDate = route.viewDate,
             onNavigate = navController.routeDispatcher(),
             resetSignal = reselect.count,
             narrow = configuration.screenWidthDp < 600,
+            fontScaleLarge = configuration.fontScale >= 1.25f,
         )
     }
 
