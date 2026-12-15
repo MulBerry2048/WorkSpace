@@ -164,7 +164,14 @@ private fun WeekHeader(
                 color = Tokens.Color.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = Tokens.Dim.space2),
+                // 左内距按 `10_课表页-布局与渲染.md` §2.5 L137 的 `insetPx` = **12dp**：
+                // > 槽位的左缘 = 该周的格子左缘 + 12dp（`insetPx`）
+                //
+                // 修复前用的是 `space2`（4dp）→ 标题左缘 = 轴宽 110 + 11 = **121px**；
+                // 原项目实测 143px。换成 12dp 后应为 110 + 33 = **143px**，与原项目一致。
+                // 新增独立令牌而不是复用 `space4`(12dp)：`space4` 属间距栅格，
+                // `insetPx` 是周次槽位的定位常量，两者语义不同、后续可能各自调整。
+                modifier = Modifier.padding(start = Tokens.Dim.headerLabelInset),
             )
             Spacer(Modifier.weight(1f))
             // 回到本周蓝圆（10 §2.3 表 L332）：
@@ -232,7 +239,14 @@ private fun WeekHeader(
                 monthLabelFor(state, columnIndex = 0)?.let { label ->
                     Text(
                         text = label,
-                        style = Tokens.Type.micro,
+                        // 字号按 `10_课表页-布局与渲染.md` §2.6 L174 逐字：
+                        // > 字号 `fontCaptionXs` = 11sp / 行高 14sp，字色 `colorTextTertiary`。
+                        //
+                        // 修复前用的是 `Tokens.Type.micro`（**9sp / 12sp**）——
+                        // 令牌本身没错（两侧 `fontCaptionXs` 都是 11sp/14sp），是**用法错**：
+                        // 规格点名要 `fontCaptionXs`，这里却取了小一号的 `micro`。
+                        // 实测「12月」文字宽 50px，原项目 70px（差 20px ≈ 7sp 的宽度差）。
+                        style = Tokens.Type.captionXs,
                         color = Tokens.Color.textTertiary,
                         maxLines = 1,
                     )
