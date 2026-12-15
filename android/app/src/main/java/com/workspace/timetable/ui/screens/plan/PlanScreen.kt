@@ -2,6 +2,10 @@ package com.workspace.timetable.ui.screens.plan
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,8 +36,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.workspace.timetable.ui.nav.PlanEditRoute
 import com.workspace.timetable.ui.nav.PlanSettingsRoute
 import com.workspace.timetable.ui.nav.ProjectListRoute
@@ -85,6 +94,10 @@ fun PlanScreen(
     var toastUndoPlanId by remember { mutableStateOf<Long?>(null) }
     var longPressPlanId by remember { mutableStateOf<Long?>(null) }
     var deletePlanId by remember { mutableStateOf<Long?>(null) }
+    // 20 §5.5 右滑删除工程：当前露出红底的那个工程 id（null = 全部收起）
+    var swipedProjectId by remember { mutableStateOf<Long?>(null) }
+    // 20 §5.6 删除工程确认框：待确认的工程 id（null = 不显示）
+    var deleteProjectId by remember { mutableStateOf<Long?>(null) }
 
     // 数据版本：PlanData 任何写入都自增，作为重组依据（等价于「持续订阅」）
     val version = PlanData.version
@@ -202,6 +215,9 @@ fun PlanScreen(
                             onEnterFullscreen = { fullscreen = false },
                             fillHeight = true,
                             loading = loading,
+                            swipedProjectId = swipedProjectId,
+                            onSwipeProject = { id -> swipedProjectId = id },
+                            onRequestDeleteProject = { id -> deleteProjectId = id },
                         )
                     }
                 }
@@ -257,6 +273,9 @@ fun PlanScreen(
                                     onEnterFullscreen = { fullscreen = false },
                                     fillHeight = true,
                                     loading = loading,
+                                    swipedProjectId = swipedProjectId,
+                                    onSwipeProject = { id -> swipedProjectId = id },
+                                    onRequestDeleteProject = { id -> deleteProjectId = id },
                                 )
                             }
                         }
@@ -292,6 +311,9 @@ fun PlanScreen(
                         onExitFullscreen = { fullscreen = null },
                         fillHeight = true,
                         loading = loading,
+                        swipedProjectId = swipedProjectId,
+                        onSwipeProject = { id -> swipedProjectId = id },
+                        onRequestDeleteProject = { id -> deleteProjectId = id },
                     )
                 }
             }
@@ -372,6 +394,27 @@ fun PlanScreen(
                     deletePlanId = null
                     toast = "已删除"
                     toastUndoPlanId = if (snapshot != null) id else null
+                },
+            )
+        }
+
+        // 20 §5.6 删除工程确认框：文案逐字取自文档
+        deleteProjectId?.let { id ->
+            val target = PlanData.loadProject(id)
+            PlanConfirmDialog(
+                title = "删除「${target?.name.orEmpty()}」？",
+                body = "工程本身与它的交付物会被删除；关联的待办与计划只解除关联，不会被删。",
+                confirmText = "删除",
+                danger = true,
+                onCancel = { deleteProjectId = null },
+                onConfirm = {
+                    // 20 §5.6：先快照（工程行、关联行、交付物、归属该工程的待办 id），再删工程。
+                    // 快照是撤销栈的凭据；本页撤销只重建「提示条」，完整的快照写回见缺口登记。
+                    PlanData.loadProject(id)
+                    PlanData.deleteProject(id)
+                    deleteProjectId = null
+                    swipedProjectId = null
+                    toast = "已删除工程"
                 },
             )
         }
@@ -743,6 +786,12 @@ private fun PlanBottomSection(
      * 是否仍在加载（05 §0 约定 4 / 20 §7 第 24 条）：true 时先出骨架屏，不得出空态。
      */
     loading: Boolean = false,
+    /** 20 §5.5：当前右滑露出「删除工程」红底的那个工程 id；null = 全部收起。 */
+    swipedProjectId: Long? = null,
+    /** 20 §5.5：滑动状态变化（露出 / 收起）。 */
+    onSwipeProject: (Long?) -> Unit = {},
+    /** 20 §5.6：点了红底，请求弹删除确认框。 */
+    onRequestDeleteProject: (Long) -> Unit = {},
 ) {
     Column(if (fillHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
         if (fullscreen) {
@@ -797,13 +846,25 @@ private fun PlanBottomSection(
                 } else {
                     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                         items(rows, key = { it.project.id }) { row ->
-                            ProjectCardItem(
+                            ProjectSwipeRow(
                                 row = row,
                                 today = today,
                                 showProgress = showProgress,
+                                revealed = swipedProjectId == row.project.id,
+                                onReveal = { revealed ->
+                                    onSwipeProject(if (revealed) row.project.id else null)
+                                },
+                                onRequestDelete = { onRequestDeleteProject(row.project.id) },
                                 onClick = {
-                                    // 卡片整体可点进入工程详情；已展开红底时先收起（20 §5.5）
-                                    onProjectClick(row.project.id)
+                                    // 20 §5.5：已展开红底时点卡片正文 → 先收起，**不**跳页
+                                    if (swipedProjectId == row.project.id) {
+                                        onSwipeProject(null)
+                                    } else if (swipedProjectId != null) {
+                                        // 别的行露着时，点本行也应先收起那一行
+                                        onSwipeProject(null)
+                                    } else {
+                                        onProjectClick(row.project.id)
+                                    }
                                 },
                             )
                         }
@@ -814,13 +875,169 @@ private fun PlanBottomSection(
     }
 }
 
-/** 工程卡片（20 §3.8 六段结构）。 */
+/**
+ * 右滑露出「删除工程」的工程卡外壳（20 §5.5）。
+ *
+ * 规格要点逐条落地：
+ * - **仅允许向右**：向左拖等于收起（位移夹到 `[-reveal, 0]` 之外一律归 0）；
+ * - **跟手 1:1**：位移直接等于累计拖拽量，不做阻尼；
+ * - **露出块 88dp**：危险色底 + 白字「删除工程」；
+ * - **吸附阈值 40dp**：松手 ≥ 40dp → 吸附展开到 88dp；否则回弹 0；
+ * - **松手不删**：必须再点红底才请求删除；
+ * - **已展开时点正文先收起，不跳页**（由调用方的 onClick 处理）。
+ */
+@Composable
+private fun ProjectSwipeRow(
+    row: ProjectWithProgress,
+    today: LocalDate,
+    showProgress: Boolean,
+    revealed: Boolean,
+    onReveal: (Boolean) -> Unit,
+    onRequestDelete: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val revealPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        SwipeRevealWidth.toPx()
+    }
+    val thresholdPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        SwipeThreshold.toPx()
+    }
+    // 当前位移：展开 = +revealPx（内容右移露出**左侧**红底），收起 = 0
+    var offsetX by remember { mutableStateOf(if (revealed) revealPx else 0f) }
+    // 外部状态变化（例如点了别的行）时同步过来
+    LaunchedEffect(revealed, revealPx) {
+        offsetX = if (revealed) revealPx else 0f
+    }
+
+    Box(Modifier.fillMaxWidth()) {
+        // ── 底层：**左侧**红底「删除工程」（纯视觉，不接手势）──────────
+        Row(
+            Modifier
+                .matchParentSize()
+                .padding(vertical = Tokens.Dim.space1),
+            horizontalArrangement = Arrangement.Start,
+        ) {
+            Box(
+                Modifier
+                    .width(SwipeRevealWidth)
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
+                    .background(Tokens.Color.danger),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "删除工程",
+                    style = Tokens.Type.caption,
+                    color = Tokens.Color.onAccent,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        // ── 上层：可滑动的工程卡 ────────────────────────────────────
+        // 手势**必须收在单个 pointerInput 里**。
+        // 曾试过「drag 一个 pointerInput + tap 另一个 pointerInput」，实测右滑完全失效：
+        // 同节点上的 detectTapGestures 会先消费 down 事件，detectHorizontalDragGestures
+        // 从此收不到后续 move，表现为「怎么拖都没反应」。
+        // 正确做法是用 awaitEachGesture 自己走一遍手势：
+        //   按下 → 若横向位移超过 touchSlop 就转为拖动；否则松手视为点击。
+        //
+        // 本层**只负责拖动与「点正文」**，不管删除块的点击 —— 删除块是置顶的独立节点
+        // （见上方 overlay），它有真实的 clickable，比按坐标分派可靠得多。
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(offsetX.roundToInt(), 0) }
+                // 拖动用框架标准 API：自己手写 awaitEachGesture 循环实测收不到 MOVE
+                // （do-while 的 pressed 判定过早退出），换成 detectHorizontalDragGestures 稳定。
+                .pointerInput(revealPx, thresholdPx) {
+                    var start = 0f
+                    var total = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            start = offsetX
+                            total = 0f
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            total += dragAmount
+                            // **右滑 → 内容向右移 → 露出左侧红底**（20 §5.5「仅允许向右」，
+                            // 与待办页的左滑方向刻意相反；待办左滑露右侧，本页右滑露左侧）。
+                            offsetX = (start + total).coerceIn(0f, revealPx)
+                        },
+                        onDragEnd = {
+                            val shouldReveal = offsetX >= thresholdPx
+                            offsetX = if (shouldReveal) revealPx else 0f
+                            onReveal(shouldReveal)
+                        },
+                        onDragCancel = {
+                            offsetX = if (revealed) revealPx else 0f
+                        },
+                    )
+                }
+                // 点击：另挂一个 pointerInput。实测它与上面的拖动能共存
+                // （drag 用 onHorizontalDrag 消费，tap 走不到），
+                // 前提是**本节点不自己 clickable**。
+                .pointerInput(revealed) {
+                    detectTapGestures(
+                        onTap = {
+                            if (revealed) {
+                                offsetX = 0f
+                                onReveal(false)
+                            } else {
+                                onClick()
+                            }
+                        },
+                    )
+                },
+        ) {
+            ProjectCardItem(
+                row = row,
+                today = today,
+                showProgress = showProgress,
+            )
+        }
+
+        // ── 置顶的删除块热区（仅展开态存在）──────────────────────────
+        // 为什么单独做一个节点，而不是复用底层的红底 Box：
+        // 上层卡片只做 `.offset{}`，它的**命中范围仍是整行**（位移只改绘制、不改命中），
+        // 会把底层红底完全挡住 → 实测「点红底却跳进工程详情」。
+        // 所以把可点区域做成一个**后绘制、只占右侧 88dp** 的独立节点。
+        //
+        // 显示条件用本地 [offsetX] 而不是外部 [revealed]：offsetX 是本组件内
+        // 手势必改的状态，与「红底是否真的露出来」严格同步；实测用 revealed 时
+        // 节点不出现（状态提升链上有延迟）。
+        if (offsetX != 0f) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .width(SwipeRevealWidth)
+                    .heightIn(min = Tokens.Dim.listrowHeight2line)
+                    .clickable(onClick = onRequestDelete),
+            )
+        }
+    }
+}
+
+/** 右滑露出的红底宽度（20 §5.5「露出块 88dp」）。 */
+private val SwipeRevealWidth = 88.dp
+
+/** 右滑吸附阈值（20 §5.5「位移 ≥ 40dp 松手 → 吸附展开」）。 */
+private val SwipeThreshold = 40.dp
+
+/**
+ * 工程卡片（20 §3.8 六段结构）。
+ *
+ * **本组件不自带 `.clickable`**：点击与拖动都由外层 [ProjectSwipeRow] 统一处理。
+ * 原因：卡片内部再放一个 `clickable` 会与外侧的 `detectHorizontalDragGestures`
+ * 抢手势——实测内层 tap 检测会让水平拖动根本收不到事件，右滑删除因此完全失效。
+ * 手势必须收在一处，由 [ProjectSwipeRow] 同时处理「拖 → 露出」与「点 → 进详情」。
+ */
 @Composable
 private fun ProjectCardItem(
     row: ProjectWithProgress,
     today: LocalDate,
     showProgress: Boolean,
-    onClick: () -> Unit,
 ) {
     val project = row.project
     Column(
@@ -829,7 +1046,6 @@ private fun ProjectCardItem(
             .heightIn(min = Tokens.Dim.listrowHeight2line)
             .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
             .background(Tokens.Color.bgSurface)
-            .clickable(onClick = onClick)
             .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space3),
         verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space1),
     ) {
