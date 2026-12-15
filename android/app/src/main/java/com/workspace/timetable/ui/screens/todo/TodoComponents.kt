@@ -383,18 +383,21 @@ fun CurrentEventCardRow(
                 .background(Tokens.Color.primary),
         )
         Spacer(Modifier.width(Tokens.Dim.space3))
-        Text(
-            text = when (card.kind) {
-                AgendaKind.COURSE -> "正在进行 · 课程 " + card.title
-                AgendaKind.PLAN -> "正在进行 · " + card.title
-                AgendaKind.TODO -> "正在进行 · " + card.title
-            },
-            style = Tokens.Type.bodyMedium,
-            color = Tokens.Color.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        // D32：weight(1f) 必须放在外层 Column 上、Text 为 wrap content
+        // （对齐原项目 TodoScreen.kt:1476-1488：Text 无 weight，宽度 309px）
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = when (card.kind) {
+                    AgendaKind.COURSE -> "正在进行 · 课程 " + card.title
+                    AgendaKind.PLAN -> "正在进行 · " + card.title
+                    AgendaKind.TODO -> "正在进行 · " + card.title
+                },
+                style = Tokens.Type.bodyMedium,
+                color = Tokens.Color.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Column(horizontalAlignment = Alignment.End) {
             card.rangeText?.let {
                 Text(
