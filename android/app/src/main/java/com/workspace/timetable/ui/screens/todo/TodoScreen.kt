@@ -1,6 +1,10 @@
 package com.workspace.timetable.ui.screens.todo
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -13,27 +17,32 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.workspace.timetable.ui.screens.todo.logic.AgendaItem
@@ -46,6 +55,7 @@ import com.workspace.timetable.ui.screens.todo.state.TodoUiState
 import com.workspace.timetable.ui.tokens.Tokens
 import com.workspace.timetable.ui.tokens.palette
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 双击分割条复位时的比例过渡时长（ms）。
@@ -54,6 +64,26 @@ import kotlin.math.abs
  * 30 号文档 §3.3 的交互表只写「比例回默认值」未给时长——以组件 KDoc 的 240ms 为准。
  */
 private const val SPLITTER_RESET_ANIM_MS = 240f
+
+// ═══ 端点回弹（D40）：三个常量，原项目 `TodoScreen.kt:1535/1547/1558` 同值 ═══
+
+/** 最大越界位移：**24dp**（原项目 `TodoScreen.kt:1535`）。 */
+private const val OVERSCROLL_MAX_DP = 24f
+
+/**
+ * 越界拖动的**初始阻尼**：**0.45**（原项目 `TodoScreen.kt:1547`）。
+ *
+ * 0.45 的含义：手指走 100px，内容只走 45px —— 越界区「越推越推不动」的手感起点。
+ */
+private const val OVERSCROLL_DRAG_DAMPING = 0.45f
+
+/**
+ * 阻尼**保底**：**0.22**（原项目 `TodoScreen.kt:1558`）。
+ *
+ * 没有保底时阻尼公式 `0.45 × (1 − progress×0.6)` 在 progress=1 时只剩 0.18，
+ * 越界到头后再怎么推都几乎不动，像「卡死」；0.22 保证仍有肉眼可见的跟手。
+ */
+private const val OVERSCROLL_DRAG_MIN_DAMPING = 0.22f
 
 /**
  * 待办页（TodoRoute，主标签页）的渲染外壳。
@@ -829,6 +859,35 @@ private fun ListPlaceholder(
     }
 }
 
+/**
+ * 议程列表（待办 / 课程 / 日程混排）+ **端点越界回弹**（D40）。
+ *
+ * ## 为什么不用 `nestedScroll`
+ *
+ * 复刻原项目 `TodoScreen.kt:1108-1112` 的实测结论：`LazyColumn` 到达端点后会把
+ * `available` 全部消耗掉（报 0），并且**不再派发后续滚动事件**。`onPreScroll` 只被
+ * 调一次（`dy=-6`），`onPostScroll` 的 `available` 恒为 0 —— 手指推 420px，内容只
+ * 偏移 3px。所以 `nestedScroll` 这条路**从原理上做不出回弹**。
+ *
+ * ## 做法：`pointerInput` 在 Initial 通道手写
+ *
+ * 手势层自己判：只有当「列表已在端点 + 手指朝越界方向」时才
+ * ① 累积 [dragOverscroll]（跟手）；② `consume()` 这段位移，防它继续传给列表（否则列表会抖）。
+ * 松手后由 [LaunchedEffect] 里的弹簧回 0。
+ *
+ * ## 两个状态变量（原项目 `TodoScreen.kt:1121-1130` 逐字）
+ *
+ * · `dragOverscroll`：普通 `mutableFloatStateOf`，拖动期直接赋值。
+ *   **不能**用 `Animatable`：它的 `snapTo` 挂 mutator 互斥锁，每个拖动事件各起一个
+ *   协程会互相取消（原项目实测 30 个事件只有最后一个生效）。
+ * · `settleOverscroll`：`Animatable`，只在松手后跑一次弹簧；能被干净打断并从当前值
+ *   续弹，**不会闪位**。
+ *
+ * ## 位移只改绘制
+ *
+ * `Modifier.offset{}` 不改滚动位置 —— 计数与空态判断都读 `listState`，绝不能因为
+ * 回弹让它们漂移（原项目 `M-14 §62.5`）。
+ */
 @Composable
 private fun AgendaList(
     state: TodoUiState,
@@ -840,7 +899,94 @@ private fun AgendaList(
     onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit = {},
     fontScaleLarge: Boolean = false,
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    val listState = rememberLazyListState()
+
+    // ── 越界回弹状态（D40）──────────────────────────────────────────────
+    var dragOverscroll by remember { mutableFloatStateOf(0f) }
+    val settleOverscroll = remember { Animatable(0f) }
+    var overscrollActive by remember { mutableStateOf(false) }
+    val shownOverscroll =
+        if (dragOverscroll != 0f) dragOverscroll else settleOverscroll.value
+
+    val overscrollMaxPx = with(LocalDensity.current) { OVERSCROLL_MAX_DP.dp.toPx() }
+
+    val overscrollDrag = remember(listState, overscrollMaxPx) {
+        Modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var lastY = down.position.y
+                    var active = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            // 手指抬起：交给弹簧（见下面的 LaunchedEffect）。
+                            if (active) overscrollActive = true
+                            break
+                        }
+                        val dy = change.position.y - lastY
+                        lastY = change.position.y
+                        if (dy == 0f) continue
+
+                        val atTop = !listState.canScrollBackward
+                        val atBottom = !listState.canScrollForward
+                        val wantOver = (atTop && dy > 0f) || (atBottom && dy < 0f)
+                        if (!wantOver && !active) continue
+
+                        // 越推越推不动：阻尼衰减，但有保底。
+                        val progress =
+                            (abs(dragOverscroll) / overscrollMaxPx).coerceIn(0f, 1f)
+                        val damping = (OVERSCROLL_DRAG_DAMPING * (1f - progress * 0.6f))
+                            .coerceAtLeast(OVERSCROLL_DRAG_MIN_DAMPING)
+                        val next = (dragOverscroll + dy * damping)
+                            .coerceIn(-overscrollMaxPx, overscrollMaxPx)
+                        if (next != dragOverscroll) {
+                            dragOverscroll = next
+                            active = true
+                            // 吃掉这段位移，别让列表跟着抖。
+                            change.consume()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress to overscrollActive }
+            .collect { (inProgress, released) ->
+                if (inProgress) return@collect
+                if (!released) return@collect
+                overscrollActive = false
+                // 手指抬起：把跟手位移**交接**给弹簧，从当前值续弹（不跳变）。
+                val handoff = dragOverscroll
+                if (handoff != 0f) {
+                    dragOverscroll = 0f
+                    settleOverscroll.snapTo(handoff)
+                }
+                if (settleOverscroll.value == 0f) return@collect
+                settleOverscroll.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        // 0.7：一次轻微过冲 —— 纯临界阻尼(1.0)读起来像「弹回去」，
+                        // 加一点过冲才像「弹性边界」。
+                        dampingRatio = 0.7f,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                )
+            }
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            // 端点回弹手势层（D40）
+            .then(overscrollDrag)
+            // 回弹位移只改**绘制**（`offset`），不改滚动位置
+            .offset { IntOffset(0, shownOverscroll.roundToInt()) },
+    ) {
         // 议程第一项就是议程本身（D30 起当前事项卡不再排在这里，见下方说明）。
         //
         // ⚠ **既定行为，不是缺陷**：当前卡对应的那条待办**仍会出现在议程里**，
