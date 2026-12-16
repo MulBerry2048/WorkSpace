@@ -67,7 +67,6 @@ fun PlanEditScreen(
     anchorDate: String = "",
     ownerProjectId: Long = 0L,
     onClose: () -> Unit = {},
-    onToast: (String) -> Unit = {},
 ) {
     // ── 绑真库（一次性；重复组合只比对实例）──────────────────────────────
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
