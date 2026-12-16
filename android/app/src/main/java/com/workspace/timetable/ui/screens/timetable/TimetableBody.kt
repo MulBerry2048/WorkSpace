@@ -26,6 +26,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -361,18 +362,25 @@ private fun GridBody(
         }
     }
 
-    // 回弹到 0（真出界，11 §5.2）：弹簧结束后归零
+    // 回弹到 0（真出界，11 §5.2 / §5.4）：逐帧积分的阻尼弹簧，420ms 兜底
+    //
+    // D37：修复前这里只计时不推进位移，420ms 后一次性归零。
+    // 位移没有绘制消费者时看不出问题，现在必须真播弹簧，否则用户会看到
+    // 「顶在越界处卡住 → 啪一下归位」。
     LaunchedEffect(state.springRunning) {
         if (!state.springRunning) return@LaunchedEffect
         var elapsed = 0L
         var lastNanos = 0L
         while (state.springRunning && elapsed < WeekPagerMath.SPRING_TIMEOUT_MS) {
             withFrameNanos { now ->
+                val dtMs = if (lastNanos == 0L) 16f else (now - lastNanos) / 1_000_000f
                 if (lastNanos == 0L) lastNanos = now
                 elapsed = (now - lastNanos) / 1_000_000L
+                state.stepSpringFrame(dtMs)
             }
         }
-        state.finishSpringBack()
+        // 超时兜底：精确对齐 0（11 §5.4 末行「超时直接赋 0」）
+        if (state.springRunning) state.finishSpringBack()
     }
 
     Box(
@@ -382,11 +390,47 @@ private fun GridBody(
             // 挂上去会让手势坐标随自身位移反向变化，形成稳定振荡（10 §9 第 19 条）
             .timetableWeekGestures(gestureHandler),
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scroll),
         ) {
+            // ── 周交替底色（10 §2.8 第 2 层）──
+            //
+            // **D37 的关键陷阱：这一层绝不能放进被平移的内容层里。**
+            //
+            // [WeekBandMath.bandsFor] 的坐标**已经含** `translateX` 与 `axisPx`
+            // （`rawLeft = delta * weekPx + translateX + axisPx`，见该文件 L119），
+            // 它算出来的是**视口坐标**。修复前它被摆在「已经右移一个轴宽」的内容 Box 里，
+            // 屏幕位置变成 `axisPx + (… + axisPx)`，整层多偏一个行标列宽。
+            // 若再随内容层一起 `graphicsLayer`，就会平移两次（背景动得比网格快一倍）。
+            //
+            // 所以本层留在**视口坐标系**：与内容层平级、画在它之前。
+            // 节次轴与内容层都在它之后绘制，自然会盖住左端那一小段重叠。
+            WeekBandLayer(bands = weekBands, height = contentHeight)
+
+            // ── 网格线（10 §2.8 第 3 层）：视口级平铺 ──
+            //
+            // D37：**不能画在内容层里**。内容层只有一周宽、且允许停在半格位置
+            // （11 §4.7「松手后位置原样保留、不对齐」），画在里面会有一半滑出视口、
+            // 露出一整片没有网格的空白（实测内容左移 700px 后 x > 380 全空）。
+            //
+            // 原项目用「按 delta 画多个 pane」解决；但 pane 之间的网格**完全相同**
+            // （列宽、行高都与第几周无关），所以等价做法是：
+            // 竖线按 `columnWidth` 为周期平铺满视口、相位取 `translationPx mod columnWidth`。
+            // 见 [GridLines] 注释。课程块仍留在内容层里跟着平移（块才属于某一周）。
+            if (state.gridLineVisible) {
+                GridLines(
+                    axisWidth = axisWidth,
+                    columnWidth = columnWidth,
+                    rowHeight = rowHeight,
+                    rowCount = state.periodCount,
+                    startOffsetPx = state.translationPx,
+                    viewportWidth = axisWidth + contentWidth,
+                )
+            }
+
+            Row(modifier = Modifier.fillMaxWidth()) {
             // ── 节次轴：整条一起抬到课程块之上（z = 5，10 §9 第 10 条）──
             //
             // **必须 zIndex(5f)**，依据两条：
@@ -430,6 +474,31 @@ private fun GridBody(
             }
 
             // ── 七列区：横向平移 1:1 跟手（11 §3.1）──
+            //
+            // **D37 修复点**：位移真正被绘制的唯一入口就是这里的 `graphicsLayer`。
+            //
+            // 修复前内容层没有任何位移修饰符，`translationPx` 的唯一消费者是周底色，
+            // 于是「手指在动、状态在变、背景斑马纹在移，但网格线与课程块一动不动」，
+            // 拖满一屏后 `commitWeek` 触发数据重读 → 整表硬跳到新周。
+            //
+            // 用 `graphicsLayer` 而不是 `Modifier.offset`：
+            // - `offset` 改的是**布局位置**，会让命中区域跟着移动，且每帧触发一次重新布局；
+            // - `graphicsLayer` 只改绘制阶段的矩阵，命中测试跟着绘制矩阵走（点击位置正确），
+            //   但**不触发重新测量/布局**，纯绘制属性，横滑时无布局开销。
+            //
+            // 平移量直接用 `translationPx`：它**已经等价于原项目的 `renderTranslateX`**
+            // ——每次重锚（`reanchorDuringDrag` / `normalizeInBounds`）都把整周部分
+            // 从位移里减掉、同帧记到 `syncBaseWeek` 上，所以它天然是「相对当前基准周」的
+            // 补偿后位移。原项目之所以另起一个名字，是因为那边周号提交走异步回传、
+            // 需要单独记「待补偿像素」；新工程是同步记账，不存在那个中间态。
+            //
+            // 裁剪仍由外层 `clipToBounds()` 负责，横向越界不会画到行标列上。
+            // ── 内容层：只有「属于某一周」的东西跟着平移 ──
+            //
+            // 位置由外层 `Row` 决定：节次轴占 `axisWidth`，本 Box 自然接在它右边。
+            // **不得**再额外 `.offset(x = axisWidth)` —— 那会双重偏移一个行标列宽
+            // （D37 自查时踩过：today 竖条整体右移 110px）。
+            val shiftPx = state.translationPx
             Box(
                 modifier = Modifier
                     .clipToBounds()
@@ -437,12 +506,9 @@ private fun GridBody(
                 Box(
                     modifier = Modifier
                         .width(contentWidth)
-                        .height(contentHeight),
+                        .height(contentHeight)
+                        .graphicsLayer { translationX = shiftPx },
                 ) {
-                    // 周交替底色（10 §2.8 第 2 层）：必须在网格线与今日竖条**之前**画，
-                    // 否则会盖住它们（L235 的 z 序不得调换）。
-                    WeekBandLayer(bands = weekBands, height = contentHeight)
-
                     // 今日竖条（10 §2.8 第 4 层）：整条从表头下沿直通网格底
                     val todayColumn = GridGeometry.columnIndexOfDay(
                         columns,
@@ -453,16 +519,6 @@ private fun GridBody(
                             columnWidth = columnWidth,
                             offsetX = columnWidth * todayColumn,
                             height = contentHeight,
-                        )
-                    }
-
-                    // 网格线（10 §2.8 第 3 层）
-                    if (state.gridLineVisible) {
-                        GridLines(
-                            columnWidth = columnWidth,
-                            columnCount = columns.size,
-                            rowHeight = rowHeight,
-                            rowCount = state.periodCount,
                         )
                     }
 
@@ -514,6 +570,7 @@ private fun GridBody(
                     }
                 }
             }
+            }
         }
 
         // 当前时间红线（10 §2.8 第 9 层 / 10 §9 第 12 条）：
@@ -537,15 +594,49 @@ private fun GridBody(
     }
 }
 
-/** 网格线：横线 P 条 + 竖线 C+1 条，1dp `colorDivider`（10 §2.8 第 3 层）。 */
+/**
+ * 网格线：横线 P 条 + 竖线若干，1dp `colorDivider`（10 §2.8 第 3 层）。
+ *
+ * ## D37：为什么改成「视口级平铺」而不是「画在内容层里」
+ *
+ * 内容层只有一周宽（七列区），它会随手指整体平移，并且**允许停在半格位置**
+ * （11 §4.7 明令「松手后位置原样保留、不强制对齐」）。若网格线画在内容层里：
+ * - 内容左移 700px 后，右侧 `x > 380` 整片没有网格（实测）；
+ * - 用户看到的是「网格被撕掉一块」，比原来「网格完全不动」更刺眼。
+ *
+ * 原项目的做法是「按 delta 画多个 pane」+ `WeekPager.paneLeft`，每屏总有 pane 填满。
+ * 但 pane 之间的**网格本身完全相同**（列宽、行高都与第几周无关），
+ * 所以等价且更省的做法是：竖线按 `columnWidth` 为周期**平铺满整个视口**，
+ * 相位用 `startOffsetPx mod columnWidth` 取余。
+ *
+ * 三个必须成立的性质：
+ * 1. 任何 `translationPx` 下视口内**恒有完整网格**（不露白）；
+ * 2. 竖线随位移**连续**移动（取余只是为了不画到视口外，不是跳变）；
+ * 3. 与课程块同相位 —— 块在内容层里 `offset(columnWidth × col)`，内容层再平移
+ *    `translationPx`；竖线用同一个 `translationPx` 取余平铺，两者天然对齐。
+ *
+ * @param startOffsetPx 内容层当前横向位移（px），只用来算平铺相位
+ * @param viewportWidth 视口宽度（轴宽 + 七列区宽），竖线铺满它
+ */
 @Composable
 private fun GridLines(
+    axisWidth: Dp,
     columnWidth: Dp,
-    columnCount: Int,
     rowHeight: Dp,
     rowCount: Int,
+    startOffsetPx: Float,
+    viewportWidth: Dp,
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    val density = LocalDensity.current
+    val columnPx = with(density) { columnWidth.toPx() }
+    val axisPx = with(density) { axisWidth.toPx() }
+    val viewportPx = with(density) { viewportWidth.toPx() }
+    Box(
+        modifier = Modifier
+            .width(viewportWidth)
+            .height(rowHeight * rowCount),
+    ) {
+        // ── 横线：P 条，铺满视口全宽（与第几周无关，任何周都同高）──
         for (r in 1..rowCount) {
             Spacer(
                 Modifier
@@ -555,14 +646,22 @@ private fun GridLines(
                     .background(Tokens.Color.divider),
             )
         }
-        for (c in 0..columnCount) {
-            Spacer(
-                Modifier
-                    .width(1.dp)
-                    .height(rowHeight * rowCount)
-                    .offset(x = columnWidth * c)
-                    .background(Tokens.Color.divider),
-            )
+        // ── 竖线：按列宽平铺 ──
+        if (columnPx > 0f) {
+            // 相位 = 位移对列宽取余（负数取余要补正，否则整组线会凭空消失）
+            val phase = ((startOffsetPx % columnPx) + columnPx) % columnPx
+            // 从节次轴右缘开始铺，保证不画到行标列上。
+            var x = axisPx + phase
+            while (x <= viewportPx) {
+                Spacer(
+                    Modifier
+                        .offset(x = with(density) { x.toDp() })
+                        .width(1.dp)
+                        .height(rowHeight * rowCount)
+                        .background(Tokens.Color.divider),
+                )
+                x += columnPx
+            }
         }
     }
 }
@@ -593,6 +692,14 @@ private fun GridLines(
  * `phase = 0`：奇数周铺底（内容层用这个）。
  * `phase = 1`：偶数周铺底（主表头/星期表头用这个，三层竖着看呈「铺 / 不铺 / 铺」）。
  *
+ * ## D37：坐标是**视口坐标**，本层不得放进被平移的内容层
+ *
+ * [WeekBandMath.bandsFor] 的 `left` / `right` / `lineX` 已经含 `axisPx` 与 `translateX`。
+ * 修复前本层被摆在「已右移一个轴宽」的内容 Box 里，屏幕位置多偏了一个行标列宽
+ * （实测浅色基线：周分界线落在 x=945 而非应有的 803+142=945… 见报告 §3）。
+ * 现在本层与内容层**平级**、画在它之前，由内容层自己的 `graphicsLayer` 负责另外四样
+ * （网格线 / 课程块 / 今日竖条 / 中央空态）——两者位移同源但只各加一次，不会双重平移。
+ *
  * @param bands 由 [WeekBandMath.bandsFor] 算出的矩形（纯数据，可单测穷举）
  * @param height 网格区总高（底色要铺满整个网格，不是只铺一行）
  */
@@ -603,7 +710,12 @@ private fun WeekBandLayer(
 ) {
     if (bands.isEmpty()) return
     val density = LocalDensity.current
-    Box(modifier = Modifier.fillMaxSize()) {
+    // 显式给高：本层在 `verticalScroll` 容器内，`fillMaxSize()` 会拿到无界高度约束而不生效。
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height),
+    ) {
         bands.forEach { band ->
             val left = with(density) { band.left.toDp() }
             val width = with(density) { (band.right - band.left).toDp() }

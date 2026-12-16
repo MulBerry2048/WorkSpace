@@ -177,13 +177,24 @@ fun Modifier.timetableWeekGestures(handler: TimetableGestureHandler): Modifier =
             while (true) {
                 val event = awaitPointerEvent()
                 val pressed = event.changes.filter { it.pressed }
-                if (pressed.size != pointerCount) {
-                    pointerCount = pressed.size
-                    current.value.onPointerCountChanged(pointerCount)
-                }
+                // ⚠ **抬手必须先于「指针数变化」处理**（D37 修复）。
+                //
+                // 修复前这里是「先 onPointerCountChanged(0) 再 onUp()」：
+                // `onPointerCountChanged(0)` 内部会把 `heldAxis` 复位成 NONE，
+                // 于是紧接着的 `onUp()` 一进门就命中 `heldAxis != HORIZONTAL` 的早退分支，
+                // **`releaseDrag / startFling / startSpringBack` 一次都没有执行过**。
+                //
+                // 后果（D37 实测）：拖动本身有效（`dragBy` 边拖边重锚，周号会跟着走），
+                // 但松手后既不做整周归一化、也不播弹簧、也不起惯性 ——
+                // 手指停在哪就永久停在哪，最多停在 15% 屏宽的越界上限上。
+                // 用户看到的就是「拖到一半松手，画面卡在半个格子上不动」。
                 if (pressed.isEmpty()) {
                     current.value.onUp(event.changes.firstOrNull()?.uptimeMillis?.times(1_000_000) ?: 0L)
                     break
+                }
+                if (pressed.size != pointerCount) {
+                    pointerCount = pressed.size
+                    current.value.onPointerCountChanged(pointerCount)
                 }
                 val change = pressed.first()
                 val dx = change.position.x - lastX

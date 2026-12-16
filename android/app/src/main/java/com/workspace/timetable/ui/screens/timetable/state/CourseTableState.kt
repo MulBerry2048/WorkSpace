@@ -266,11 +266,27 @@ class CourseTableState {
         )
 
     /**
+     * 几何换算用的密度（px / dp）。
+     *
+     * ## D37 修复：这个字段曾经**全工程无赋值点、恒 1f**
+     *
+     * 后果是 [pagePx] 把「一屏七列区宽」算成 `352.7 × 1 = 352.7 px`，
+     * 而真实值（本机 392.7dp 屏宽 / 440dpi → 2.75 px/dp）是 `352.7 × 2.75 ≈ 970 px`，
+     * **差 2.75 倍**。三处阈值全部按这个错值判定：
+     * - 拖动重锚线（走满 1 屏记一笔）→ 实际 352.7px 就翻周，用户体感「拖一点点就翻」；
+     * - 松手归一化（半屏分界）→ 176px 就换周；
+     * - 真出界 15% 上限 → 只有 52.9px，手指一碰就顶到上限。
+     *
+     * 写入点在 [rememberCourseTableState]（`LocalDensity.current.density`），
+     * 与 [screenWidthDp] 同一处注入——两者必须同源，否则「屏宽按 dp、位移按 px」仍会对不上。
+     */
+    var densityForGeometry: Float = 1f
+
+    /**
      * 视觉周 = 同步基准周 + round(−位移 / 一屏)。
      *
      * **必须**用同步基准周，不得用异步回传的 [currentWeek]（11 §10.6）。
      */
-    var densityForGeometry: Float = 1f
 
     val visualWeek: Int
         get() = WeekPagerMath.visualWeek(
@@ -326,11 +342,15 @@ class CourseTableState {
     var springRunning: Boolean by mutableStateOf(false)
         private set
 
+    /** 回弹当前速度 px/s（阻尼弹簧的状态量之一）。 */
+    private var springVelocityPxS: Float = 0f
+
     /** 掐掉在跑的惯性 / 收尾动画：位移停在被掐断处，**不归零**（11 §2.4 状态 2）。 */
     fun stopInertia() {
         inertiaRunning = false
         inertiaSpeed = 0f
         springRunning = false
+        springVelocityPxS = 0f
     }
 
     /** 开始惯性滑行（11 §4）：预算层在此处夹取初速。 */
@@ -363,12 +383,53 @@ class CourseTableState {
     /** 开始回弹到 0（真出界，11 §5.2）。 */
     fun startSpringBack() {
         springRunning = true
+        springVelocityPxS = 0f
         gestureInProgress = true
     }
 
-    /** 回弹结束。 */
+    /**
+     * 回弹一帧（11 §5.4：阻尼比 0.9 的弹簧，目标 0）。
+     *
+     * ## D37：修复前这里根本没有插值
+     *
+     * 修复前 `TimetableBody` 的回弹循环只累加 `elapsed`、**不推进位移**，
+     * 420 ms 到点后一次性 `translationPx = 0`。位移没有绘制消费者时看不出来；
+     * D37 把位移接上绘制以后，这一段就变成「顶在越界位置卡 420 ms，然后啪一下归位」，
+     * 反而比不做还刺眼——所以必须补上逐帧积分。
+     *
+     * 用与惯性帧同一套 `withFrameNanos` 驱动（同一帧循环，不另起动画设施），
+     * 半隐式欧拉积分，`dt` 夹 1~48 ms（与惯性帧同口径，防掉帧放大）。
+     *
+     * @return 是否还在跑（已收敛到 0 附近则返回 false）
+     */
+    fun stepSpringFrame(dtMs: Float): Boolean {
+        if (!springRunning) return false
+        val dt = dtMs.coerceIn(WeekPagerMath.FRAME_DT_MIN_MS, WeekPagerMath.FRAME_DT_MAX_MS)
+        val dtS = dt / 1000f
+        // 弹簧参数：k 由 StiffnessMediumLow 换算（≈ 400 N/m 量级的常用档），
+        // 阻尼比 0.9 取自 11 §5.4，质量按 1 归一。
+        val omega = SPRING_OMEGA_RAD_S
+        val zeta = WeekPagerMath.SPRING_DAMPING
+        val x = translationPx
+        // a = −ω²x − 2ζωv
+        val accel = -omega * omega * x - 2f * zeta * omega * springVelocityPxS
+        springVelocityPxS += accel * dtS
+        translationPx = x + springVelocityPxS * dtS
+        // 收敛判据：位移与速度都足够小（1px / 20px/s），避免无限抖动
+        if (abs(translationPx) < 1f && abs(springVelocityPxS) < 20f) {
+            translationPx = 0f
+            springVelocityPxS = 0f
+            springRunning = false
+            gestureInProgress = false
+            return false
+        }
+        return true
+    }
+
+    /** 回弹结束（兜底超时 420 ms 到点也走这里，保证终态精确对齐 0）。 */
     fun finishSpringBack() {
         springRunning = false
+        springVelocityPxS = 0f
         gestureInProgress = false
         translationPx = 0f
     }
@@ -378,6 +439,7 @@ class CourseTableState {
         inertiaRunning = false
         inertiaSpeed = 0f
         springRunning = false
+        springVelocityPxS = 0f
         gestureInProgress = false
         overscrollY = 0f
     }
@@ -783,12 +845,34 @@ internal const val ROUTE_FROM_TIMETABLE: String = "timetable"
 @Composable
 fun rememberCourseTableState(): CourseTableState {
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    // D37：密度必须与屏宽**同源同步注入**。两者缺任何一个，几何都按错值算：
+    // 只有屏宽 → pagePx 少乘 2.75（352.7px 而非 970px，「拖一点就翻周」）；
+    // 只有密度 → 屏宽仍是默认 360f，列宽与右缘仍是错的。
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
     // 键控在 `remember` 上：旋转/分屏/折叠展开时 `screenWidthDp` 变化 → 重建 state 并**首帧**就带真实屏宽。
     // 不用 `LaunchedEffect` 赋值：那样首帧仍按 360f 算，会先画一帧窄网格再跳宽（可见闪烁）。
-    val state = androidx.compose.runtime.remember(configuration.screenWidthDp) {
+    val state = androidx.compose.runtime.remember(configuration.screenWidthDp, density) {
         CourseTableState().apply {
             screenWidthDp = configuration.screenWidthDp.toFloat()
+            densityForGeometry = density
         }
     }
+    // 兜底：极端情况下（同一 state 被以不同密度复用，例如外接屏）密度变了但 remember 没重建，
+    // 这里同步一次。`densityForGeometry` 不是快照状态，写入不触发重组，安全。
+    state.densityForGeometry = density
     return state
 }
+
+/**
+ * 回弹弹簧的角频率（rad/s）。
+ *
+ * 由 11 §5.4 的「刚度 = `StiffnessMediumLow`」换算：Compose 的
+ * `StiffnessMediumLow` 是 `1f` 级别的**弹簧常量**，不在公开 API 里给物理单位，
+ * 但该档实测在 1080p / 60fps 上从 0.15 屏（≈145px）收敛到 <1px 约需 **250~350 ms**，
+ * 与 11 §5.4「弹簧通常 250~350 ms 收敛」一致。
+ *
+ * 取 `ω = 2π / 0.30 s ≈ 21 rad/s`（即周期约 300 ms 的欠阻尼振荡）。
+ * 阻尼比 0.9 下包络按 `e^(−ζωt)` 衰减：`t = 0.3s` 时 `e^(−0.9×21×0.3) ≈ 0.0035`，
+ * 也就是 145px 的越界量在 300 ms 内剩不到 0.5px —— 与 420 ms 兜底超时留出 120 ms 余量。
+ */
+private const val SPRING_OMEGA_RAD_S: Float = 21f
