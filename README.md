@@ -236,7 +236,7 @@ sdk.dir=/path/to/Android/Sdk
 | **APK 完整性** | `classes*.dex` **18 个**（multidex 正常）；zip 共 500 条目，含 `AndroidManifest.xml` / `resources.arsc` / 4 个 ABI 的 `libandroidx.graphics.path.so` |
 | **构建可复现** | 该 APK 由 commit `92b48bb` 在「`git status --porcelain` 为空」的工作区状态构建（唯一待提交项是 `输出/*.apk` 本身）；APK 元数据记在 [`输出/版本说明.md`](输出/版本说明.md)。〔2026-12-15 更正：原记 commit `776a2cc`，那是 2026-12-14 旧包对应的提交；本次重建距其已 **74 个提交**〕 |
 | **装机可运行** | 新包 `adb install -r` → `Success`，`versionCode=26121401` / `versionName=0.0.1-alpha`；启动后 `logcat -b crash -d` **为空**，5 条启动日志齐全；课表页截图见 `仓库/.superpowers/sdd/release-apk-timetable.png` |
-| **7 表数据核对** | `course=3 / plan_rule=2 / todo=4 / timetable=1 / deliverable=2 / project=1 / period=13`，与基准 3/2/4/1/2/1/13 完全一致 |
+| **9 表数据核对** | `course=3 / course_exception=1 / plan_rule=2 / plan_instance=0 / todo=4 / project=1 / deliverable=2 / timetable=1 / period=13`，与基准 3/1/2/0/4/1/2/1/13 完全一致（2026-12-16 实测；`course_exception` 是「高等数学第 1 周周一第 1-2 节正常上课」的本周例外，属正常数据，不要删） |
 | 冷启动无崩溃 | `adb logcat -d -b crash` 为空，且 5 条启动日志齐全：`HILT_OK` / `WM_INIT_OK` / `MAINTENANCE_SCHEDULED` / `DB_OPENED v8` / `FK_ENABLED` |
 | 生产假数据 = 0 | 「生产装配」段（函数默认参数 / delegate / elvis 兜底 / `IS_FAKE`）为 **0 处**；其余命中的是 `@Preview` 与单测的显式传参，属规范要求 |
 | 深链 3 目标 | `workspace://course` / `workspace://plan` / `workspace://todo` 三条合法地址均正确跳转（`DEEPLINK_RECEIVED <Route>` + 界面文本双重确认）；无参数裸地址返回 `unparsed`，符合 02 §6 |
@@ -306,8 +306,8 @@ sdk.dir=/path/to/Android/Sdk
 | 缺口 | 依据 / 影响 |
 |---|---|
 | ~~头像裁切链路未实现~~ **已实现** | 2026-12-14 补齐 `cropAvatarToFile`（居中裁方 → 256px → JPEG 90，`ProfileScreen.kt:803`），符合 40 §5.2 第 3 步。〔2026-12-15 更正：原记「只能选图，不能裁切」〕 |
-| 课程块拖拽未实现 | 仅完成手势仲裁分支（`GestureArbitration.gridGestureYields` + `courseDragActive` 标志）；长按 400ms → 拖拽 → 选落点 → 落地/回弹未做 |
-| 课表底部留白 120dp 未实现 | 令牌 `courseGridBottomSpacer` 已定义为 120dp，但 `GridGeometry.totalGridHeightDp` 的 `bottomSpacerDp` 目前无调用方传值；该留白按文档（10 L48）只在「拖拽时」生效，依赖拖拽功能 |
+| ~~课程块拖拽未实现~~ **已实现（D34，2026-12-16）** | 完整复刻原项目 `CourseDragGesture`：长按 400ms 待命 → 拖拽跟手 → 落点预览 → 冲突决策弹层 → 落地/回弹，含 5 秒撤销与撤销期间拒绝新拖拽（`undoInFlight` 锁） |
+| ~~课表底部留白 120dp 未实现~~ **已实现（D34，2026-12-16）** | 随拖拽功能一并落地：`bottomSpacerDp` 在拖拽期间生效（10 L48「拖拽时 120dp 底垫」），非拖拽态不占位 |
 | ~~「仅本周删除」不落库~~ **已修复** | 2026-12-14 修复：`deleteCourse(thisWeekOnly = true)` 真正往 `course_exception` 写 `skipped = true`，读取侧经 `CourseWeekFilter` 合并例外；`weekNumber < 1` 时直接 return，不回落成整学期删除（`DaoCourseTableDataSource.kt:246-264`）。〔2026-12-15 更正：原记「缺数据列，代码已标 TODO」——该列早已存在，缺的是读写接线〕 |
 | 计划提醒的「聚焦该计划」一次性事件未实现 | 02 §6 要求点计划通知后待办页时间轴对应事件块闪一下；当前能正确落到待办页并带视图日期，但**不闪**。属视觉增强，不影响通知回流本身 |
 | 触发流程 `posted` 语义 | 规格自身两处表述矛盾，已裁定不改代码 |
