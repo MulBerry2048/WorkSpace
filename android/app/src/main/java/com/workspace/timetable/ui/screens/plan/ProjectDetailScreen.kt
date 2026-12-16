@@ -64,6 +64,16 @@ fun ProjectDetailScreen(
     projectId: Long = 0L,
     onBack: () -> Unit = {},
     onNavigate: (Any) -> Unit = {},
+    /**
+     * 「别处改了数据」的信号流（缺陷 D41 场景③，与 `PlanScreen.externalChange` 同构）。
+     *
+     * 本页的读取全部键控在 `PlanData.version` 上，而「在待办页勾掉一条挂在工程下的
+     * 待办」走的是 `todo` 表、**不动** `PlanData.version`，因此停留在本页时进度不更新。
+     * 信号一到就 `reloadFromSource()` 重读快照（它内部 `version++` 会重跑下面的读取）。
+     *
+     * null（预览/单测）退化为原行为。
+     */
+    externalChange: kotlinx.coroutines.flow.Flow<Unit>? = null,
 ) {
     // ── 绑真库（一次性；重复组合只比对实例）──────────────────────────────
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -98,6 +108,21 @@ fun ProjectDetailScreen(
 
     val version = PlanData.version
     val today = remember(version) { LocalDate.now() }
+
+    /**
+     * 外部数据变更订阅（缺陷 D41 场景③）。
+     *
+     * 本页「计划页 → 本页 → 返回」这条路径上计划页组合不销毁，所以那边的
+     * 进页重读救不了；反之停留在**本页**时，别处勾待办也不会让 `version` 动。
+     * 两端由同一条 `externalChange` 信号兜住：一到就重读快照。
+     */
+    LaunchedEffect(externalChange) {
+        val flow = externalChange ?: return@LaunchedEffect
+        flow.collect {
+            // 不跳过首次发射，理由同 `PlanScreen`（4 路 combine 各自首射都会触发）。
+            PlanData.reloadFromSource()
+        }
+    }
 
     // ── 折叠态必须在读工程数据**之前**恢复（23 §9-13）────────────────────
     LaunchedEffect(projectId) {

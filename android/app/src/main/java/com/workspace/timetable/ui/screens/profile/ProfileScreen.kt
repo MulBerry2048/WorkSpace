@@ -120,7 +120,7 @@ fun ProfileScreen(
      * 数据恢复时重算；因此「本页在前台常驻、别处改了课程或待办」时数字不更新。
      * 装配侧（`ui/nav/ScreenBindings.kt`）传 `DataChangeSignals`；null 退化为原行为。
      */
-    externalFlow: kotlinx.coroutines.flow.Flow<*>? = null,
+    externalFlow: kotlinx.coroutines.flow.Flow<Unit>? = null,
     modifier: Modifier = Modifier,
     scrollToTopSignal: Int = 0,
 ) {
@@ -285,14 +285,10 @@ fun ProfileScreen(
     val externalChange = externalFlow
     LaunchedEffect(externalChange) {
         val flow = externalChange ?: return@LaunchedEffect
-        var first = true
         flow.collect {
-            // 首次发射是订阅瞬间的当前值，首屏那条 LaunchedEffect 已经算过同样的库，
-            // 跳过以免刚进页就白刷一次（40 §5.5 只要求「进页算一次」）。
-            if (first) {
-                first = false
-                return@collect
-            }
+            // 不跳过首次发射：`DataChangeSignals` 是 4 路 `combine`，每路首射都会触发，
+            // 跳「一次」会吃掉最早的真实变更（本轮实测踩到）。
+            // 代价只是进页后多算一次统计（本地毫秒级）。
             statsRefreshing = true
             runCatching {
                 val snapshot = statsProvider.load()

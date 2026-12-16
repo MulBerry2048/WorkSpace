@@ -126,6 +126,18 @@ interface ProjectDao {
     @Query("SELECT * FROM project_item")
     suspend fun getAllItems(): List<ProjectItemEntity>
 
+    /**
+     * 订阅**全部**关联行（缺陷 D41 场景③的变更信号源）。
+     *
+     * 与 [observeItems] 的区别：那个按工程订阅，服务于「工程详情页」；这个不按工程过滤，
+     * 服务于「任何工程关联变化都要感知」的跨页刷新（计划页/工程详情的进度）。
+     *
+     * 关联行变化 = 某个待办被加入/移出工程；而**待办被勾选完成**不改关联行，
+     * 只改 `todo.done`，所以调用方还必须同时订阅 `TodoDao.observeAllTodosForSignal`。
+     */
+    @Query("SELECT * FROM project_item")
+    fun observeAllItems(): Flow<List<ProjectItemEntity>>
+
     /** 物理清空整张关联表。 */
     @Query("DELETE FROM project_item")
     suspend fun deleteAllItems()

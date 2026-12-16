@@ -88,6 +88,14 @@ fun PlanScreen(
      * 不经过本端口 —— 事件发了、version 没动，页面就一直吃旧快照。
      */
     dataRestored: kotlinx.coroutines.flow.StateFlow<DataRestoredEvent?>? = null,
+    /**
+     * 「别处改了数据」的信号流（缺陷 D41 场景③）。
+     *
+     * 待办勾选 / 交付物增删 / 课程增删这类改动发生在**其它页**，既不发事件、
+     * 也不动 `PlanData.version`，而本页的读方法只读端口内存快照。装配侧
+     * （`ui/nav/ScreenBindings.kt`）传一条合并流；null（预览/单测）退化为原行为。
+     */
+    externalChange: kotlinx.coroutines.flow.Flow<Unit>? = null,
 ) {
     // ── 绑真库（一次性；重复组合只比对实例）──────────────────────────────
     // 页面 60+ 处 `PlanData.xxx` 全部走这个已绑定的端口（见 PlanData 类 KDoc）。
@@ -160,6 +168,40 @@ fun PlanScreen(
      */
     LaunchedEffect(Unit) {
         PlanData.reloadFromSource()
+    }
+
+    /**
+     * 外部数据变更订阅（缺陷 D41 场景③）。
+     *
+     * ## 症状
+     *
+     * 在待办页把一条**挂在工程下**的待办勾成完成 → 回到计划页，长期工程的进度
+     * （`assembleProjectRows` 现算的分子分母）**不变**。
+     *
+     * ## 为什么 D27 的机制救不了它
+     *
+     * D27 修的是「清空/恢复」，靠 `data.restored` 事件 + 进页重读。而「勾待办」
+     * **不发任何事件**，且这里有两种路径：
+     *  · 切页回来：组合被销毁 → 上面那条 `LaunchedEffect(Unit)` 会重读 → ✅ 能刷新；
+     *  · **计划页 → 工程详情 → 返回**：计划页**组合没销毁** → 既不重读也不重组 → ❌ 停在旧值。
+     *
+     * ## 修法
+     *
+     * 由装配侧传入一条「外部变化」信号流。信号一到就 `reloadFromSource()`：
+     * 它重读全部表并 `version++`，`projectRows` 等 `remember` 因此重算。
+     * 与 D27 完全同构，**不新增事件类型、不改 `PlanData.version` 语义**。
+     *
+     * 传 null（预览/单测）时退化为原行为。
+     */
+    LaunchedEffect(externalChange) {
+        val flow = externalChange ?: return@LaunchedEffect
+        flow.collect {
+            // **不跳过首次发射**：`DataChangeSignals` 是 4 路 `combine`，每个源各自
+            // 首次发射时都会触发一次，跳「一次」只会吃掉最早的那次真实变更
+            // （本轮实测踩到，页面因此永不刷新）。重复重读只是多一次本地全表读。
+            android.util.Log.i("PlanScreen", "外部数据变更 → 重读端口快照并重算两区")
+            PlanData.reloadFromSource()
+        }
     }
 
     // 三态之一：仍在加载（05 §0 约定 4 / 20 §7 第 24 条）→ 两区各出 3 条骨架行

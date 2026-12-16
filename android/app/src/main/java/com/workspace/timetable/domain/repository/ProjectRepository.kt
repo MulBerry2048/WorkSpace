@@ -20,6 +20,15 @@ interface ProjectRepository {
     /** 订阅全部工程（含已归档）。（03 §6.3 第 2 行） */
     fun observeAllProjects(): Flow<List<ProjectEntity>>
 
+    /**
+     * 订阅**全部**工程关联行（缺陷 D41：跨页数据变更信号）。
+     *
+     * 不服务渲染，只服务「工程关联变化 → 计划页/工程详情进度要跟着变」。
+     * 注意：**待办被勾选完成不改关联行**（只改 `todo.done`），所以信号源
+     * 还必须同时包含 `TodoRepository.observeAllTodos()`，两者由装配侧合并。
+     */
+    fun observeAllItems(): Flow<List<ProjectItemEntity>>
+
     /** 取单个工程。（03 §6.3 第 3 行） */
     suspend fun getProject(id: Long): ProjectEntity?
 

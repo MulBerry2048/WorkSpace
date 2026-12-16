@@ -31,6 +31,9 @@ class ProjectRepositoryImpl @Inject constructor(
     /** 依据 03 §6.3 第 2 行。 */
     override fun observeAllProjects(): Flow<List<ProjectEntity>> = projectDao.observeAllProjects()
 
+    /** 缺陷 D41：跨页数据变更信号，直接委托 DAO。 */
+    override fun observeAllItems(): Flow<List<ProjectItemEntity>> = projectDao.observeAllItems()
+
     /** 依据 03 §6.3 第 3 行。 */
     override suspend fun getProject(id: Long): ProjectEntity? = projectDao.getProject(id)
 

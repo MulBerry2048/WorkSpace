@@ -142,6 +142,11 @@ private fun NavGraphBuilder.bindPrimaryTabs(
             // 而计划页的读方法只读端口内存快照，不订阅这条事件就会一直显示旧数据
             // （只有 force-stop 重启、进程内快照被丢弃后才会变）。
             dataRestored = profileSources.eventBus.dataRestored,
+            // 「别处改了数据」信号（缺陷 D41 场景③）：待办勾选 / 交付物增删 / 工程关联变化
+            // 都不发事件、也不动 `PlanData.version`，而本页读的是端口内存快照。
+            // 不传这条信号时，「计划页 → 工程详情 → 返回」这条不销毁组合的路径会停在旧进度。
+            externalChange = androidx.compose.ui.platform.LocalContext.current
+                .let { ctx -> DataChangeSignals.of(ctx) },
         )
     }
 
@@ -202,6 +207,10 @@ private fun NavGraphBuilder.bindPrimaryTabs(
             statsProvider = profileSources.profileStats,
             // 「数据已恢复」订阅（43 §6.5 L472）：恢复成功后统计卡立即重算六项。
             dataRestored = profileSources.eventBus.dataRestored,
+            // 「别处改了数据」信号（缺陷 D41 场景②）：统计六项来自一次性快照，
+            // 页签常驻期间别处加课程/勾待办不会触发重算。实测修前：库里 4 门课、本页仍 3。
+            externalFlow = androidx.compose.ui.platform.LocalContext.current
+                .let { ctx -> DataChangeSignals.of(ctx) },
         )
     }
 }
@@ -462,6 +471,11 @@ private fun NavGraphBuilder.bindSecondaryPages(
             projectId = route.projectId,
             onBack = onBack,
             onNavigate = navController.routeDispatcher(),
+            // 「别处改了数据」信号（缺陷 D41 场景③），与计划页同源。
+            // 本页读取全部键控在 `PlanData.version` 上；在待办页勾掉挂在工程下的待办
+            // 走的是 `todo` 表、不动 version，因此停留在本页时进度不更新。
+            externalChange = androidx.compose.ui.platform.LocalContext.current
+                .let { ctx -> DataChangeSignals.of(ctx) },
         )
     }
 
