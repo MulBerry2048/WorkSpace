@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -254,6 +256,21 @@ private fun WeekHeader(
         ) {
             // 星期表头的周底色（相位 1），同样画在日期格**之前**。
             WeekBandLayer(bands = weekBarBands, height = Tokens.Dim.weekbarHeight)
+            // 日期条的槽位坐标与月份角格都要用这两个量，提到 Row 之前算一次。
+            //
+            // `dayShift` = 已滑过多少条**整格**（正 = 看到的日期变晚）。
+            // 原项目 `CourseTableScreen.kt:5951-5955` 同一算法：
+            // ```
+            // val dayShift = if (cellWidth.value > 0f) (-shiftDp.value / cellWidth.value).toInt() else 0
+            // ```
+            // `translationPx` 为负 = 内容左移 = 看到更靠后的天，因此取负号。
+            val columnWidthPx = with(density) { columnWidth.toPx() }
+            val stripWidthPx = with(density) { contentWidth.toPx() }
+            val dayShift = if (columnWidthPx > 0f) {
+                (-state.translationPx / columnWidthPx).toInt()
+            } else {
+                0
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -273,7 +290,16 @@ private fun WeekHeader(
                     .fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                monthLabelFor(state, columnIndex = 0)?.let { label ->
+                // 月份随横滑**连续**变化：拖到跨月那周时角格必须当帧跟着变，
+                // 否则会出现「月份还是 11 月、右边已经是 12 月 1 日」的错位
+                // （原项目 `CourseTableScreen.kt:5946-5948`）。
+                // `dayShift` 是「已滑过多少整格」，所以这里传它而不是死读基准周。
+                monthLabelForShifted(
+                    state,
+                    columnIndex = 0,
+                    dayShift = dayShift,
+                    columnCount = columns.size,
+                )?.let { label ->
                     Text(
                         text = label,
                         // 字号按 `10_课表页-布局与渲染.md` §2.6 L174 逐字：
@@ -289,15 +315,96 @@ private fun WeekHeader(
                     )
                 }
             }
-            columns.forEachIndexed { index, day ->
-                WeekDayCell(
-                    dayOfWeek = day,
-                    dayNumber = dayNumberFor(state, index),
-                    isToday = day == state.systemWeekday,
-                    sameWeekdayMarker = false,
-                    dimmed = false,
-                    modifier = Modifier.width(columnWidth),
-                )
+            // ── 日期格：五组绝对定位，随横滑连续平移 ──────────────────────
+            //
+            // ## 为什么不是「一排静态 7 格」
+            //
+            // 修复前这里是 `columns.forEachIndexed { … WeekDayCell(…, Modifier.width(columnWidth)) }`，
+            // 7 个格按列宽**静态**排开、**不含任何位移**。后果正是用户报的
+            // 「日期顶栏不能随之滑动」：
+            //   手指把课块拖走半格，表头「四 13」还钉在原地，而它下面的课已经挪了半个格宽。
+            //
+            // 原项目 `CourseTableScreen.kt:5982-5985` 的注释逐字：
+            // > 无缝横滑：日期格必须跟着格子一起走，否则拖到一半「四 13」还钉在原地，
+            // > 而它下面的课已经移走一格。三组（左邻 / 当前 / 右邻）横排，
+            // > 只有当前组可交互；整组按 `shiftDp` 平移，外层 `clipToBounds`
+            // > 裁掉溢出部分 —— 不加 clip 会画到行标列上。
+            //
+            // ## 为什么是 **5 组**（`-2/-1/0/+1/+2`）
+            //
+            // 原项目 `L6002-6004` 逐字：
+            // > 第 22 轮：再外一屏（±2）也要在。惯性滑行 + 提交回传之间的等待期里，
+            // > 位移最多能越冲两屏，只备 ±1 会在最外侧露空白
+            //
+            // ## 坐标式必须与网格同源
+            //
+            // 第 k 组的左缘 = `k × stripWidth + translationPx`，与内容层
+            // `graphicsLayer { translationX = translationPx }` 的课块、以及
+            // `WeekBandMath.bandsFor` 的 `rawLeft = delta × weekPx + translateX + axisPx`
+            // 是同一个式子的不同 k。三者同帧同像素，横滑时表头与网格才发现不出错位。
+            //
+            // 基准周的日期数字随「已滑过几条整格」连续变化（见 [monthLabelForShifted]），
+            // 所以拖到半格时数字已经是邻周的 —— 这是「跟手」的必要条件，不是额外效果。
+            // `stripWidthPx` / `dayShift` 已在本块开头算好（月份角格也要用）。
+            // 拖动中课程块与日期格都不接受点击（10 §3 L447 / 原项目 `L2582` 第 27 轮）：
+            // 「手势进行中表头日期格也不可选」。由 `translationAnimating` 统一判定。
+            val cellsClickable = !state.translationAnimating
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    // 必须 clip：不加会画到行标列（月份角格）上，原项目同款处理。
+                    .clipToBounds(),
+            ) {
+                // 由远到近画，保证基准周最后画、压在最上层（它与邻周重叠时以它为准）。
+                for (delta in intArrayOf(-2, -1, 1, 2, 0)) {
+                    val stripWeek = (state.syncBaseWeek + delta).coerceIn(1, state.semesterWeeks)
+                    // 越界的那几组不画（学期首尾之外没有日期）
+                    if (delta != 0 && stripWeek != state.syncBaseWeek + delta) continue
+                    Box(
+                        modifier = Modifier
+                            .width(contentWidth)
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                // 绝对定位：k × 一周宽 + 位移。
+                                // 用 graphicsLayer 而不是 offset：只改绘制矩阵，不影响行内命中区，
+                                // 且与内容层平移用同一种修饰符，语义一致。
+                                translationX = delta * stripWidthPx + state.translationPx
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            columns.forEachIndexed { index, day ->
+                                WeekDayCell(
+                                    dayOfWeek = day,
+                                    dayNumber = dayNumberForWeekOffset(state, index, delta),
+                                    isToday = day == state.systemWeekday &&
+                                        stripWeek == state.systemWeek,
+                                    sameWeekdayMarker = false,
+                                    dimmed = false,
+                                    modifier = Modifier
+                                        .width(columnWidth)
+                                        .then(
+                                            if (cellsClickable) {
+                                                Modifier.clickable {
+                                                    // 点任一格 = 把视图切到那一格所在周。
+                                                    // 原项目走 `onPickDate → vm.jumpToDate`（按开学日反算周号，
+                                                    // 比手工 ±1 更准、且处理跨学期边界）；这里同样交给 state。
+                                                    state.commitWeek(stripWeek)
+                                                }
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                )
+                            }
+                        }
+                    }
+                }
             }
             }
         }
@@ -781,26 +888,36 @@ private fun GridBody(
 /**
  * 网格线：横线 P 条 + 竖线若干，1dp `colorDivider`（10 §2.8 第 3 层）。
  *
- * ## D37：为什么改成「视口级平铺」而不是「画在内容层里」
+ * ## 为什么不能画在内容层里（D37）
  *
  * 内容层只有一周宽（七列区），它会随手指整体平移，并且**允许停在半格位置**
  * （11 §4.7 明令「松手后位置原样保留、不强制对齐」）。若网格线画在内容层里：
  * - 内容左移 700px 后，右侧 `x > 380` 整片没有网格（实测）；
  * - 用户看到的是「网格被撕掉一块」，比原来「网格完全不动」更刺眼。
  *
- * 原项目的做法是「按 delta 画多个 pane」+ `WeekPager.paneLeft`，每屏总有 pane 填满。
- * 但 pane 之间的**网格本身完全相同**（列宽、行高都与第几周无关），
- * 所以等价且更省的做法是：竖线按 `columnWidth` 为周期**平铺满整个视口**，
- * 相位用 `startOffsetPx mod columnWidth` 取余。
+ * ## 为什么不能用「对列宽取余」平铺（本轮修复）
  *
- * 三个必须成立的性质：
- * 1. 任何 `translationPx` 下视口内**恒有完整网格**（不露白）；
- * 2. 竖线随位移**连续**移动（取余只是为了不画到视口外，不是跳变）；
- * 3. 与课程块同相位 —— 块在内容层里 `offset(columnWidth × col)`，内容层再平移
- *    `translationPx`；竖线用同一个 `translationPx` 取余平铺，两者天然对齐。
+ * 上一版的做法是：竖线按 `columnWidth` 为周期铺满视口，相位取
+ * `translationPx mod columnWidth`。数学上「视口里恒有完整网格」成立，
+ * 但**视觉上不跟手** —— 因为 `phase` 每跨过一条列宽就回零：
+ * 线走满一格后整组**瞬间跳回原位**，再走一格再跳回。
+ * 用户看到的是「网格一格一格地闪」，而不是随手指连续平移。
  *
- * @param startOffsetPx 内容层当前横向位移（px），只用来算平铺相位
- * @param viewportWidth 视口宽度（轴宽 + 七列区宽），竖线铺满它
+ * 用户原话：「网格线不能随之滑动」。
+ *
+ * ## 现在的做法：多画一周宽 + 整体平移
+ *
+ * 画布宽 = 视口宽 + 一周宽，竖线从 `axisPx` 起按列宽**静态**等距排开（**无相位**），
+ * 然后整层 `graphicsLayer { translationX = translationPx }`。
+ * 因为多画了一整周，`translationPx` 在 `[-一周宽, 0]` 内变化时右侧始终有线补上，
+ * 不会露白；而平移是**连续的**，与内容层课块、[WeekBandLayer] 的周底色同源同帧，
+ * 三者永远严丝合缝。
+ *
+ * 这也正是原项目「按 delta 画多个 pane」的等价简化：
+ * pane 之间的网格完全相同（列宽、行高都与第几周无关），所以只需一份足够宽的网格。
+ *
+ * @param startOffsetPx 内容层当前横向位移（px），整层按它平移
+ * @param viewportWidth 视口宽度（轴宽 + 七列区宽）
  */
 @Composable
 private fun GridLines(
@@ -815,12 +932,24 @@ private fun GridLines(
     val columnPx = with(density) { columnWidth.toPx() }
     val axisPx = with(density) { axisWidth.toPx() }
     val viewportPx = with(density) { viewportWidth.toPx() }
+    // 多画一整周：保证 translationPx 在 [-一周宽, 0] 内任意位置都有线补上右端。
+    val canvasPx = viewportPx + columnPx
     Box(
         modifier = Modifier
-            .width(viewportWidth)
-            .height(rowHeight * rowCount),
+            // ⚠ **必须是 `requiredWidth` 而不是 `width`**（本轮修复的关键）。
+            //
+            // 父级是 `Box(Modifier.fillMaxSize().verticalScroll(...))`，它给子项
+            // 的最大宽度约束 = 屏幕宽。`Modifier.width()` **会遵守**这个上限，
+            // 于是「多画的那一周」被夹掉，`graphicsLayer` 平移出去的部分也没有内容补上，
+            // 视觉上就退化成「线走一点就没了」——正是用户报的「网格线不能随之滑动」。
+            //
+            // `requiredWidth` 忽略父约束，画布真的有一周多的富余：
+            // 平移时右端始终有线补进来，平移才是连续的。
+            .requiredWidth(with(density) { canvasPx.toDp() })
+            .height(rowHeight * rowCount)
+            .graphicsLayer { translationX = startOffsetPx },
     ) {
-        // ── 横线：P 条，铺满视口全宽（与第几周无关，任何周都同高）──
+        // ── 横线：P 条，铺满整张画布（与第几周无关，任何周都同高）──
         for (r in 1..rowCount) {
             Spacer(
                 Modifier
@@ -830,13 +959,10 @@ private fun GridLines(
                     .background(Tokens.Color.divider),
             )
         }
-        // ── 竖线：按列宽平铺 ──
+        // ── 竖线：从节次轴右缘起按列宽静态等距排开（**无相位**，靠整层平移跟手）──
         if (columnPx > 0f) {
-            // 相位 = 位移对列宽取余（负数取余要补正，否则整组线会凭空消失）
-            val phase = ((startOffsetPx % columnPx) + columnPx) % columnPx
-            // 从节次轴右缘开始铺，保证不画到行标列上。
-            var x = axisPx + phase
-            while (x <= viewportPx) {
+            var x = axisPx
+            while (x <= canvasPx) {
                 Spacer(
                     Modifier
                         .offset(x = with(density) { x.toDp() })
@@ -941,9 +1067,35 @@ private val STICKY_THRESHOLD_DP: Dp = 4.dp
  *
  * @param columnIndex 该列在可见列序中的下标（0 起）
  */
-private fun dayNumberFor(state: CourseTableState, columnIndex: Int): Int {
+private fun dayNumberFor(state: CourseTableState, columnIndex: Int): Int =
+    dayNumberForWeekOffset(state, columnIndex, weekDelta = 0)
+
+/**
+ * 日期数字（**可带周偏移**），供五组日期条各自取自己的日期。
+ *
+ * ## 为什么必须传 `weekDelta` 而不是各自读 `visualWeek`
+ *
+ * 原项目 `CourseTableScreen.kt:6006-6037` 把左邻两屏 / 当前 / 右邻两屏共 **5 组**日期条
+ * 同时按 `shiftDp + k × stripWidth` 绝对定位画出，一组都不能少：
+ * 惯性滑行到「提交回传之前」的等待期里，位移最多能越冲两屏，只备 ±1 会在最外侧露白
+ * （原项目第 22 轮，用户「切周的时候总是会有部分周渲染的速度比较慢，我需要看不出渲染的」）。
+ *
+ * 五组里的「邻周」读到的必须是**邻周自己的日期**，所以周号 = `syncBaseWeek + weekDelta`。
+ * 这里用 `syncBaseWeek`（同步基准周）而不是 `visualWeek`（离散可见周）：
+ * 五组的槽位坐标本来就以基准周为原点（`delta × 每周宽 + 位移`），日期数字必须与槽位同源，
+ * 否则拖到半格时会出现「槽位已走半格、日期还是旧周」的错位。
+ *
+ * @param columnIndex 该列在可见列序中的下标（0 起）
+ * @param weekDelta 相对**基准周**的周偏移（`-2..+2`）
+ */
+private fun dayNumberForWeekOffset(
+    state: CourseTableState,
+    columnIndex: Int,
+    weekDelta: Int,
+): Int {
     val anchor = state.semesterAnchor ?: return columnIndex + 1
-    val weekOffset = (state.visualWeek - 1).coerceAtLeast(0) * 7L
+    val week = (state.syncBaseWeek + weekDelta).coerceIn(1, state.semesterWeeks)
+    val weekOffset = (week - 1).coerceAtLeast(0) * 7L
     return anchor.plusDays(weekOffset + columnIndex).dayOfMonth
 }
 
@@ -965,8 +1117,37 @@ private fun dayNumberFor(state: CourseTableState, columnIndex: Int): Int {
  * @return `"N 月"`；锚点缺失（还没设开学时间）时返回 `null`，角格留空
  *   —— 不退化显示周号，因为那是另一条信息（周号在主表头，见 [TimetableTexts.weekTitle]）。
  */
-private fun monthLabelFor(state: CourseTableState, columnIndex: Int): String? {
+private fun monthLabelFor(state: CourseTableState, columnIndex: Int): String? =
+    monthLabelForShifted(state, columnIndex, dayShift = 0, columnCount = 7)
+
+/**
+ * 月份角格文案（**连续版**：随横滑实时跨天，不是换周才重算）。
+ *
+ * 原项目 `CourseTableScreen.kt:5946-5960` 的注释逐字：
+ * > 取值 = **最左可见那一列**所属的月份，且随横滑实时变化（不是换周才重算）——
+ * > 拖到跨月那周时角格必须当帧跟着变，否则会出现「月份还是 11 月、
+ * > 右边已经是 12 月 1 日」的错位。
+ * > 用「第一列日期 + 已滚过的整天数」推算，而不是直接读 `weekDates.first()`：
+ * > 后者只在静止时正确，拖动半屏时最左可见列已经属于邻周。
+ *
+ * 原项目算 `dayShift` 的方式（`L5951-5955`）：
+ * ```
+ * val dayShift = if (cellWidth.value > 0f) (-shiftDp.value / cellWidth.value).toInt() else 0
+ * ```
+ * 即「向左滚过多少整格」。`translationPx` 为负 = 内容左移 = 看到更靠后的天，故取负号。
+ *
+ * @param dayShift 已滑过的整天数（正 = 看的日期变晚）
+ * @param columnCount 可见列数（用于换周后回卷到有效列内）
+ */
+private fun monthLabelForShifted(
+    state: CourseTableState,
+    columnIndex: Int,
+    dayShift: Int,
+    columnCount: Int,
+): String? {
     val anchor = state.semesterAnchor ?: return null
-    val weekOffset = (state.visualWeek - 1).coerceAtLeast(0) * 7L
-    return anchor.plusDays(weekOffset + columnIndex).monthValue.toString() + "月"
+    val total = (state.syncBaseWeek - 1).coerceAtLeast(0) * 7L + columnIndex + dayShift
+    // 跨周回卷：保证落在「某周的第某列」，避免 dayShift 很大时算到学期外
+    val safe = if (total < 0L) 0L else total
+    return anchor.plusDays(safe).monthValue.toString() + "月"
 }

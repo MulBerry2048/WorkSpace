@@ -254,13 +254,25 @@ internal fun WeekHeaderModule(
                 }
             },
     ) {
-        // ── 七列区：三个按周定位的槽位 ──
+        // ── 七列区：三个按周定位的槽位（`-1 / 0 / +1`，与原项目 `:2092` 一致）──
+        //
+        // 容器宽度 = 七列区整宽（不是一周宽），且**不 clip**。
+        //
+        // 依据：原项目 `CourseTableScreen.kt:2119-2120` 注释
+        // > 返回值**相对七列区左缘**（下面那个 Box 已在 `weight(1f)` 的七列区里），
+        // > 不要再加 `titleAxisPx` —— 第 82 轮实测过，那会让整体右移一个节次列宽。
+        //
+        // 上一版这里是 `.width(weekPxDp).clipToBounds()`（只一周宽）。那会把
+        // `anchorLeft` 钉在左缘的基准周标题之外的部分裁掉，且邻周标题一进入就被裁。
+        // 现在改成整宽、不裁，由最外层 Box 的 `clipToBounds` 负责挡住屏幕外内容。
+        //
+        // ⚠ 不要因为「横滑时标题看起来不动」就改 [HeaderSlotMath.anchorLeft] 的钉紧逻辑 ——
+        // 原项目就是钉紧的（`HeaderLabelLayout.kt:106` 逐字相同），那是设计而非缺陷。
         Box(
             modifier = Modifier
                 .offset(x = axisWidth)
-                .width(weekPxDp)
-                .height(axisWidth)
-                .clipToBounds(),
+                .fillMaxWidth()
+                .height(axisWidth),
         ) {
             slots.forEach { slot ->
                 val delta = slot.weekNo - state.syncBaseWeek

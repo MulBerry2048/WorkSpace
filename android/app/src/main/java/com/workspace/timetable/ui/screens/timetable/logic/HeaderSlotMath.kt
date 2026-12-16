@@ -88,8 +88,20 @@ object HeaderSlotMath {
         if (!cellRight.isFinite()) return null
 
         // ① 左对齐格子左边界；② 左边界已滚出屏幕左侧 → 以屏幕左缘为左边界。
+        //
+        // ⚠ **这一行必须与原文逐字一致**（原项目 `domain/timeline/HeaderLabelLayout.kt:106`）：
+        // `val leftAligned = maxOf(cellLeft + insetPx, insetPx)`
+        //
+        // 我一度把它改成「只有 `cellIndex == 0`（基准周）才钉紧」，理由是
+        // 「横滑时基准周标题纹丝不动、看起来像卡住」。**那是错的**——
+        // 原项目的设计就是**钉紧**：用户要求「无论怎么滑，『第 N 周』这条信息都要在」，
+        // 邻周的标题从右侧平移进来、与钉住的那条替换。
+        // 把它改成「不钉」会让标题滑出左缘消失，比原来更糟。
+        //
+        // 用户报的「日期顶栏不能随之滑动」指的是**日期格**（14/15/16 那一排），
+        // 已由五组日期条修复（见 `TimetableBody` 的日期格区块），与本函数无关。
         val leftAligned = maxOf(cellLeft + insetPx, insetPx)
-        // ④ 以格子右边界为锚点（保持同一间距）。
+        // ④ 以格子右边界为锚点（保持同一间距），供右边界压过来时使用。
         val rightAnchored = cellRight - insetPx - labelWidth
         // ③ 右边界还远时用左对齐（允许溢出屏幕右侧）；④ 压过来后改用右锚点。
         val left = minOf(leftAligned, rightAnchored)
@@ -102,6 +114,15 @@ object HeaderSlotMath {
 
     /**
      * 三个槽位：更早一周 / 基准周 / 更晚一周（10 §2.5）。
+     *
+     * ⚠ **必须是 3 个，与原文一致**（原项目 `CourseTableScreen.kt:2092`
+     * `val slots = listOf(-1, 0, 1).mapNotNull { … }`）。
+     *
+     * 我一度扩到 `-2..2` 五个，理由是「惯性越冲两屏时最外侧会露白」。
+     * 那条理由只对**日期格**成立（它确实需要 5 组，见 `TimetableBody` 的日期条），
+     * 对**周次标题**不成立：标题由 `anchorLeft` 钉在左缘，
+     * 邻周从右侧平移进来替换，任何位移下屏上都有内容，不需要 ±2。
+     * 多画的两组会在边缘叠出重复的「第 N 周」。
      *
      * 周号超出 `1..totalWeeks` 的**不生成**（10 §2.5 第 1 条）。
      * 文字完全移出左缘的也不返回（同 §2.5 第 3 条末句）。

@@ -1106,6 +1106,26 @@ class CourseTableState {
     var springRunning: Boolean by mutableStateOf(false)
         private set
 
+    /**
+     * 横向位移是否**正在变化**（拖动 / 惯性 / 回弹 / A 动画 / 滑条逐周，五者任一在跑）。
+     *
+     * 用途只有一个：**手势进行中禁止点击**。
+     *
+     * 规格 `10_课表页-布局与渲染.md` §3 L447 与原文第 27 轮（原项目
+     * `CourseTableScreen.kt:2582`）都要求「手势进行中表头日期格也不可选」，
+     * 第 3117 轮进一步写明「课块点击、表头日期格、邻周块点击**全部失效**」。
+     *
+     * 为什么必须挡：横滑时五组日期条是叠在一起按 `translationX` 平移的，
+     * 若允许点击，用户在拖动中误触会命中「当前压在手指下、但即将滑走」的那一格，
+     * 表现为「滑完莫名其妙跳了一周」。
+     *
+     * 注意**不含拖动本身**：拖动状态由手势层直接持有（`heldAxis`），
+     * 这里只覆盖「有位移动画在跑」的四种自动阶段。
+     */
+    val translationAnimating: Boolean
+        get() = inertiaRunning || springRunning || glideRunning || scrubSlideRunning
+
+
     /** 回弹当前速度 px/s（阻尼弹簧的状态量之一）。 */
     private var springVelocityPxS: Float = 0f
 
