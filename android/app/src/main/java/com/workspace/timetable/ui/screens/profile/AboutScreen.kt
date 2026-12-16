@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -36,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +54,7 @@ import com.workspace.timetable.core.AppInfo
 import com.workspace.timetable.ui.nav.LicenseRoute
 import com.workspace.timetable.ui.nav.PrivacyRoute
 import com.workspace.timetable.ui.tokens.Tokens
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -356,11 +359,43 @@ private fun AboutBrand(
         }
         Spacer(modifier = Modifier.height(Tokens.Dim.space1))
         // 版本号行：完整串、13sp 等宽字距、热区 ≥48dp 整行可点（44 §9 第 4 条）。
+        //
+        // ── D40：补「点击高亮一次」（原项目 `AboutScreen.kt:293-298`）──
+        //
+        // 原项目：每次点击 `snapTo(1f)` → `animateTo(0f, 400ms)`，
+        // 底色 `primarySoft` 随 alpha 衰减。
+        // 修复前这里有 `tapState` 计数但**无高亮脉冲**——连点版本号时没有任何
+        // 「点到了」的反馈，用户不知道还要点几次。
+        //
+        // 注意：44 §9 第 5 条要求「给反馈等于把隐藏入口公开」，所以高亮只能做
+        // 「点击被接收」的通用反馈，**不能**做成「还差 N 次」的进度提示。
+        // 底色用 primarySoft 而不是 primary：不给任何「进入开发者模式」的暗示。
+        //
+        // 用 `Animatable` 而不是 `animateFloatAsState`：原项目语义是
+        // 「先 snapTo(1f) 瞬间拉满 → 再 animateTo(0f, 400ms) 衰减」，
+        // 这是**命令式两段**，animateFloatAsState 的声明式 target 表达不了
+        // （把 target 改回 0 的那一刻动画还没开始就已经是目标值了）。
+        val highlight = remember { Animatable(0f) }
+        val scope = rememberCoroutineScope()
+        val highlightAlpha = highlight.value
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = Tokens.Dim.touchMin)
-                .clickable(role = Role.Button, onClick = onVersionTap),
+                .background(
+                    Tokens.Color.primarySoft.copy(alpha = highlightAlpha * 0.6f),
+                    RoundedCornerShape(Tokens.Dim.radiusXs),
+                )
+                .clickable(role = Role.Button) {
+                    onVersionTap()
+                    scope.launch {
+                        highlight.snapTo(1f)
+                        highlight.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(durationMillis = 400),
+                        )
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
             Text(
