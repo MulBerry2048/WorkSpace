@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.workspace.timetable.ui.nav.PlanEditRoute
 import com.workspace.timetable.ui.nav.TodoEditRoute
 import com.workspace.timetable.ui.tokens.Tokens
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 /**
@@ -61,6 +65,7 @@ import java.time.LocalDate
  * 2. 移除是**解除关联**，绝不删除对象本身，确认文案必须明说
  * 3. 计划条目在工程里是「系列」不是「某一次」，不给勾选框（23 §9-9）
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ProjectDetailScreen(
     projectId: Long = 0L,
@@ -107,6 +112,21 @@ fun ProjectDetailScreen(
     var toast by remember { mutableStateOf<String?>(null) }
     var undoRemove by remember { mutableStateOf<Pair<String, Long>?>(null) }
     var removeTarget by remember { mutableStateOf<Pair<String, Long>?>(null) }
+
+    // ── D40 接线：点进度 → 定位到第一个未完成待办 → 滚过去 → 闪一下 ──
+    //
+    // 原项目 `ProjectDetailScreen.kt:114-115 / 177-180 / 203-215`：
+    //   · 触发点是 `HeaderCard` 的 `onProgressClick`（点**进度条**）；
+    //   · 目标是 `firstUndoneId` = `orderedTodos.firstOrNull { !it.done }?.id`
+    //     —— 注意是「第一个**未完成**」，不是「第一个」：进度条的语义是
+    //     「还有哪些没做完」，已完成的行不该是落点；
+    //   · 动作是 `highlightTick += 1` + `firstUndoneRequester.bringIntoView()`。
+    //
+    // 为什么「点进度条」跳待办是有意义的：进度条是这个工程「完成到哪」的唯一
+    // 概览，用户看着 40% 会想知道「那还差哪几件」——点一下直接带到下一个该做的。
+    val firstUndoneRequester = remember { BringIntoViewRequester() }
+    var highlightTick by remember { mutableStateOf(0) }
+    val jumpScope = rememberCoroutineScope()
 
     val version = PlanData.version
     val today = remember(version) { LocalDate.now() }
@@ -347,6 +367,15 @@ fun ProjectDetailScreen(
                         isComplete = isComplete,
                         ratio = ratio,
                         onDeadlineClick = { pickerOpen = PickerTarget.DEADLINE },
+                        // D40：点进度条 → 定位到第一个未完成待办并闪一下。
+                        // 没有未完成待办时什么都不做（已完成工程的进度条点了也不该跳）。
+                        onProgressClick = {
+                            val firstUndoneId = todos.firstOrNull { !it.done }?.id
+                            if (firstUndoneId != null) {
+                                highlightTick += 1
+                                jumpScope.launch { firstUndoneRequester.bringIntoView() }
+                            }
+                        },
                         onManualPercent = { value ->
                             try {
                                 PlanData.setProjectManualPercent(projectId, value)
@@ -383,6 +412,10 @@ fun ProjectDetailScreen(
                             PlanCaption(ProjectSection.TODO.emptyText)
                         } else {
                             todos.forEach { item ->
+                                // 只有「第一个未完成」那条挂 requester 并接收 tick，
+                                // 其余行始终保持 0/不挂（原项目 :214-215 同构）
+                                val isJumpTarget = !item.done &&
+                                    item.id == todos.firstOrNull { !it.done }?.id
                                 TodoRow(
                                     item = item,
                                     onToggle = {
@@ -393,6 +426,8 @@ fun ProjectDetailScreen(
                                         }
                                     },
                                     onRemove = { removeTarget = ItemType.TODO to item.id },
+                                    highlightTick = if (isJumpTarget) highlightTick else 0,
+                                    requesterView = if (isJumpTarget) firstUndoneRequester else null,
                                 )
                             }
                         }
@@ -638,6 +673,13 @@ private fun ProjectHeaderCard(
     ratio: Float?,
     onDeadlineClick: () -> Unit,
     onManualPercent: (Int) -> Unit,
+    /**
+     * 点进度条的回调（D40，原项目 `ProjectDetailScreen.kt:177-180` 的 `onProgressClick`）。
+     *
+     * 语义：把用户带到「第一个未完成待办」并闪一下。
+     * 进度条是「这个工程完成到哪」的唯一概览，点它等于问「那还差哪几件」。
+     */
+    onProgressClick: () -> Unit = {},
 ) {
     Column(
         Modifier
@@ -674,7 +716,16 @@ private fun ProjectHeaderCard(
                 .clickable(onClick = onDeadlineClick),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    // D40：整条进度条可点 → 跳到第一个未完成待办。
+                    // 热区用 heightIn(min = touchMin)：进度条本身只有几 dp 高，
+                    // 不给最小高度的话几乎点不中（原项目 HeaderCard 也是整块可点）。
+                    .heightIn(min = Tokens.Dim.touchMin)
+                    .clickable(onClick = onProgressClick),
+                contentAlignment = Alignment.CenterStart,
+            ) {
                 PlanProgressBar(ratio = ratio, complete = isComplete)
             }
             if (isComplete) {
@@ -808,6 +859,7 @@ private fun ProjectSectionBlock(
 }
 
 /** 待办行（23 §3.5）：勾选框 24dp 视觉、48dp 热区；已完成转三级色 + 删除线。 */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun TodoRow(
     item: ProjectTodoModel,
@@ -823,6 +875,16 @@ private fun TodoRow(
      * 列表不会因为出现/消失一个包裹层而跳动（原项目注释明确写了这一条）。
      */
     highlightTick: Int = 0,
+    /**
+     * 该行的滚动定位锚点（D40，原项目 `ProjectDetailScreen.kt:750/768`）。
+     *
+     * 只有「第一个未完成待办」那一行会拿到非 null；点进度条时对它调
+     * `bringIntoView()`，滚动容器（`verticalScroll`）会把这一行带进视口。
+     *
+     * 传 null 的行不挂 modifier——避免每行都建 requester 造成无谓开销，
+     * 也避免「多行同时要滚动」的歧义。
+     */
+    requesterView: BringIntoViewRequester? = null,
 ) {
     // 令牌必须先在组合上下文取成局部值：`LaunchedEffect` 的协程体不是 @Composable 上下文。
     val glowEase = Tokens.Motion.easeStandard
@@ -841,6 +903,16 @@ private fun TodoRow(
         Row(
             Modifier
                 .fillMaxWidth()
+                // D40：滚动定位锚点（原项目 :768 同构）。
+                // 必须在 background 之前挂：bringIntoView 要的是**整行**的边界，
+                // 挂在 background 之后语义一样但可读性差。
+                .then(
+                    if (requesterView != null) {
+                        Modifier.bringIntoViewRequester(requesterView)
+                    } else {
+                        Modifier
+                    },
+                )
                 .background(
                     if (glow.value > 0f) {
                         Tokens.Color.primarySoft.copy(alpha = glow.value)

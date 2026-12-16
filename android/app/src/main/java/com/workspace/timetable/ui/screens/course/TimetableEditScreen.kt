@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -65,6 +67,7 @@ import com.workspace.timetable.ui.tokens.Tokens
  *  - 顶栏 `‹`、系统返回、返回手势走同一条拦截（§9 第 8 条）；
  *  - 保存必须防重入（§9 第 5 条）。
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun TimetableEditScreen(
     timetableId: Long = 0L,
@@ -84,6 +87,19 @@ fun TimetableEditScreen(
     // 用计数器而不是「直接调 animateTo」：clickable 的 onClick 不是 suspend 上下文。
     var conflictFlashTick by remember { mutableStateOf(0) }
     var conflictFlashIndex by remember { mutableStateOf(-1) }
+    // D40 接线：冲突行的滚动定位锚点。
+    //
+    // 行在 `SecCard` 里用 `forEachIndexed` 渲染（不是 LazyColumn），节数最多几十行，
+    // 所以直接为**每一行建一个 requester** 并存进 Map，而不是只建一个——
+    // 只建一个的话，冲突点在「第 8 节」时锚点却挂在别的行上，滚过去是错的。
+    //
+    // key 用 index 而不是 row 对象：行内容（开始/结束时间）会随用户编辑变化，
+    // 用对象做 key 每编辑一次就换一批 requester，正在进行的 bringIntoView 会被打断。
+    val conflictRequesters = remember {
+        mutableMapOf<Int, BringIntoViewRequester>()
+    }
+    fun requesterFor(index: Int): BringIntoViewRequester =
+        conflictRequesters.getOrPut(index) { BringIntoViewRequester() }
 
     LaunchedEffect(timetableId, mode) {
         state = data.load(timetableId, mode, name)
@@ -143,13 +159,10 @@ fun TimetableEditScreen(
 
         // 冲突汇总条（条件出现，把内容整体下推不覆盖表单）
         //
-        // D40：补「点冲突条 → 第一处冲突行闪一下」（原项目 `TimetableEditScreen.kt:601-607`）。
+        // D40：补「点冲突条 → 滚到第一处冲突行 + 该行闪一下」
+        // （原项目 `TimetableEditScreen.kt:598-607`，规格 `P-10:119`）。
         // 修复前这条**不可点**，用户看到「有 2 处时间冲突」却不知道是哪两行，
-        // 只能自己一行行比对时间。
-        //
-        // 原项目还带「滚到该行」；新工程的行不在 LazyColumn 里（`SecCard` 内 `forEachIndexed`），
-        // 没有现成的滚动定位锚点，本轮只做闪烁。滚动定位需引 `BringIntoViewRequester`
-        // 并为每行建 requester，属功能级改动，见报告待裁决点。
+        // 只能自己一行行比对开始/结束时间。
         if (state.hasConflict) {
             Row(
                 modifier = Modifier
@@ -161,6 +174,11 @@ fun TimetableEditScreen(
                         state.conflictIndices.firstOrNull()?.let { firstIndex ->
                             conflictFlashTick += 1
                             conflictFlashIndex = firstIndex
+                            // 滚到那一行。行已经在视口内时 bringIntoView 是空操作，
+                            // 仍然照常闪烁——「已在视口内则只闪不滚」正是期望行为。
+                            scope.launch {
+                                conflictRequesters[firstIndex]?.bringIntoView()
+                            }
                         }
                     }
                     .padding(horizontal = Tokens.Dim.space5),
@@ -283,6 +301,8 @@ fun TimetableEditScreen(
                                 isConflict = index in conflicts,
                                 // 只有被点中的那一行收到递增的 tick，其余行保持 0 不播
                                 flashTick = if (index == conflictFlashIndex) conflictFlashTick else 0,
+                                // 每一行都挂自己的 requester（供「点冲突条滚到该行」用）
+                                requesterView = requesterFor(index),
                                 onStartClick = {
                                     if (TimetableEditRules.startEditable(index, state.fixedDuration)) {
                                         val m = PeriodMath.parseMinutes(row.start) ?: CourseSecDefaults.DEFAULT_FIRST_START_MIN
@@ -560,6 +580,7 @@ fun TimetableEditScreen(
 }
 
 /** 一行节次：序号 + 开始胶囊 + → + 结束胶囊。 */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun PeriodRowView(
     row: PeriodRowUi,
@@ -579,6 +600,13 @@ private fun PeriodRowView(
      * 用 `Animatable` 而非 `AnimatedVisibility`：前者只改绘制、不动行高，列表不会跳。
      */
     flashTick: Int = 0,
+    /**
+     * 该行的滚动定位锚点（D40，原项目 `TimetableEditScreen.kt:608-615` 的 `requesterView`）。
+     *
+     * 点冲突条时对**第一处冲突行**的 requester 调 `bringIntoView()`，
+     * 外层 `verticalScroll` 会把该行带进视口。
+     */
+    requesterView: BringIntoViewRequester? = null,
 ) {
     // 令牌必须先在组合上下文取成局部值（LaunchedEffect 协程体不是 @Composable 上下文）。
     val flashEase = Tokens.Motion.easeStandard
@@ -597,6 +625,15 @@ private fun PeriodRowView(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = PERIOD_ROW_HEIGHT)
+            // D40：滚动定位锚点（原项目 :613-616）。整行作为 bringIntoView 的目标，
+            // 这样滚到位后整行（序号+两个时间胶囊）都在视口内，不会只露出半截。
+            .then(
+                if (requesterView != null) {
+                    Modifier.bringIntoViewRequester(requesterView)
+                } else {
+                    Modifier
+                },
+            )
             .background(
                 when {
                     // 闪烁期间：dangerSoft 的 alpha 由 flash 驱动（覆盖在常驻冲突底色之上）
