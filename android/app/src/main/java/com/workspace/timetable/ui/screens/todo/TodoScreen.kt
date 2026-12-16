@@ -256,6 +256,7 @@ private fun TodoScreenContent(
                     onLongPressRow = overlays.onLongPressRow,
                     onOpenCourseSheet = overlays.onOpenCourseSheet,
                     timelineGestures = timelineGestures,
+                    onSelectDate = onSelectDate,
                 )
             } else {
                 WideBody(
@@ -270,6 +271,7 @@ private fun TodoScreenContent(
                     onLongPressRow = overlays.onLongPressRow,
                     onOpenCourseSheet = overlays.onOpenCourseSheet,
                     timelineGestures = timelineGestures,
+                    onSelectDate = onSelectDate,
                 )
             }
         }
@@ -370,6 +372,8 @@ private fun NarrowBody(
     onLongPressRow: (AgendaItem.TodoRow) -> Unit = {},
     onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit = {},
     timelineGestures: TodoTimelineGestures,
+    /** 点时间轴日期标签切到那一天（D35）。透传给 [TimelineBody]。 */
+    onSelectDate: (String) -> Unit,
 ) {
     val card = state.currentCard
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -533,6 +537,7 @@ private fun NarrowBody(
                     onScroll = timelineGestures.onScroll,
                     onZoom = timelineGestures.onZoom,
                     onDoubleTap = timelineGestures.onDoubleTap,
+                    onSelectDate = onSelectDate,
                 )
             }
         }
@@ -553,6 +558,8 @@ private fun WideBody(
     onLongPressRow: (AgendaItem.TodoRow) -> Unit = {},
     onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit = {},
     timelineGestures: TodoTimelineGestures,
+    /** 点时间轴日期标签切到那一天（D35）。透传给 [TimelineBody]。 */
+    onSelectDate: (String) -> Unit,
 ) {
     Row(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -609,6 +616,7 @@ private fun WideBody(
                     onScroll = timelineGestures.onScroll,
                     onZoom = timelineGestures.onZoom,
                     onDoubleTap = timelineGestures.onDoubleTap,
+                    onSelectDate = onSelectDate,
                 )
         }
     }
@@ -685,6 +693,8 @@ private fun TimelineBody(
     onScroll: (Double) -> Unit,
     onZoom: (Double) -> Unit,
     onDoubleTap: (Double, Double) -> Unit,
+    /** 点时间轴日期标签切到那一天（D35）。 */
+    onSelectDate: (String) -> Unit,
 ) {
     val viewDate = remember(state.viewDate) {
         TodoViewDate.parse(state.viewDate) ?: java.time.LocalDate.now()
@@ -721,6 +731,13 @@ private fun TimelineBody(
         onScroll = onScroll,
         onZoom = onZoom,
         onDoubleTap = onDoubleTap,
+        // D35：点日期标签切天。命中判定与"点到哪一天"在 TodoTimeline 内完成，
+        // 这里只把绝对日期转成本页统一的 yyyy-MM-dd 字符串交给 ViewModel。
+        //
+        // 走 `onSelectDate` 而不是新增入口：日历对话框（本文件 L298）用的就是它，
+        // 两条路径必须落到同一个「视图日期只由用户操作改变」的出口
+        // （30 号文档第 9 节第 59 条），否则会出现两种改视图日期的手段、状态却不一致。
+        onLabelTap = { date -> onSelectDate(TodoViewDate.format(date)) },
         blocks = blocks,
     )
 }

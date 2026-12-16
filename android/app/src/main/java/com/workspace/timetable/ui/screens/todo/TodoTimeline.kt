@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.screens.todo.logic.TimelineDayLabelHit
 import com.workspace.timetable.ui.screens.todo.logic.TimelineInertia
 import com.workspace.timetable.ui.screens.todo.logic.TimelineTicks
 import com.workspace.timetable.ui.screens.todo.logic.TimelineZoom
@@ -141,6 +143,15 @@ fun TodoTimeline(
      * （30 号文档第 9 节第 9 条）。
      */
     onDoubleTap: ((viewportWidth: Double, tapX: Double) -> Unit)? = null,
+    /**
+     * 点日期标签：上抛被点中那天的**绝对日期**（D35）。
+     *
+     * 命中判定见 [TimelineDayLabelHit]：只认刻度尺上半的标签行、
+     * 横向用**合成宽度**（含「N月」后缀）并留 8dp 容差。
+     * null = 不接管（纯展示，标签不吃触摸）。跳转目标由调用方决定
+     * ——本函数只负责「点到哪一天」，不关心跳到哪。
+     */
+    onLabelTap: ((java.time.LocalDate) -> Unit)? = null,
     /** 事件块（待办/课程/日程合并），由调用方按绝对日期装好。空表 = 只画底色与刻度。 */
     blocks: List<TimelineBlock> = emptyList(),
 ) {
@@ -152,6 +163,7 @@ fun TodoTimeline(
             tickSettingMinutes = tickSettingMinutes,
             viewDate = viewDate,
             originDayOffset = originDayOffset,
+            onLabelTap = onLabelTap,
         )
         Box(
             modifier = Modifier
@@ -326,9 +338,48 @@ private fun TimelineTitleRow(onOpenSettings: () -> Unit) {    Row(
 }
 
 /**
+ * 日期标签的**点击命中表**（D35）。
+ *
+ * ## 为什么需要一个「绘制 → 命中」的回填槽
+ *
+ * 标签的 x 只能在 draw lambda 里算（依赖 `size.width` 与 `spanHours`），
+ * 而点击处理器拿不到 draw lambda 的任何局部量。原项目
+ * （`TodoScreen.kt:2284-2285`）用 `labelsForTap` / `placedForTap` 两个
+ * `rememberUpdatedState` 把绘制时算出的位置回填给命中读，本类做同一件事。
+ *
+ * ## 为什么是普通类而不是 `MutableState`
+ *
+ * 拖时间轴时 `scrollPx` 每帧都变 → 标签位置每帧都变。写进 `MutableState`
+ * 会让**绘制**反过来触发**重组**，每帧一次，白白多一轮 layout。
+ * 这里只是一个「绘制写、命中读」的普通引用槽，不参与快照系统，
+ * 与 `rememberUpdatedState` 的实际语义（读最新值）等价而没有回调风暴。
+ */
+private class DayLabelTapTargets {
+    var targets: List<TimelineDayLabelHit.Target> = emptyList()
+}
+
+/**
  * 刻度尺 40dp。
  *
  * 上半 20dp 是日期标签行（可点），下半 20dp 是刻度线区（点击无响应）。
+ *
+ * ## D35：日期标签点击跳转
+ *
+ * 修复前本函数只有绘制：`drawDayLabels` 在 draw lambda 里按
+ * `dayIndex * dayWidth - scrollPx` 现算现画标签，算完即丢——
+ * **没有任何地方留存标签位置**，于是点击处理器无从判断「这一下点在哪个日期上」，
+ * 整条交互链路缺失，表现为「点日期标签没反应」。
+ *
+ * 修复后三处共用同一份结果（原项目第 93 轮的教训）：
+ *
+ * | 用途 | 取什么 |
+ * |---|---|
+ * | 绘制 | [TimelineDayLabelHit.labelLeftPx] 算左缘 |
+ * | 命中 | draw 回填进 [tapTargets] 的同一批 `leftPx` / `fullWidthPx` |
+ * | 行判据 | [TimelineDayLabelHit.labelRowHeightPx]（刻度尺高度 × 0.5） |
+ *
+ * 命中判定本身在纯函数 [TimelineDayLabelHit.resolve] 里，本函数只做
+ * 「dp→px 换算 + 把结果转成日期」这两件与 Compose 绑定的事。
  */
 @Composable
 private fun TimelineRuler(
@@ -337,6 +388,7 @@ private fun TimelineRuler(
     tickSettingMinutes: Int?,
     viewDate: java.time.LocalDate,
     originDayOffset: Double,
+    onLabelTap: ((java.time.LocalDate) -> Unit)? = null,
 ) {
     val measurer = rememberTextMeasurer()
     val tickLabelStyle = TextStyle(
@@ -353,10 +405,47 @@ private fun TimelineRuler(
     val dividerColor = Tokens.Color.divider
     val majorTickColor = Tokens.Color.border
     val minorTickColor = Tokens.Color.border.copy(alpha = 0.36f)
+
+    val density = LocalDensity.current
+    val rulerHeight = Tokens.Dim.timelineRulerHeight
+    // ── 命中所需的三个像素量：全部在组合作用域换算好 ──────────────────────
+    // dp→px 换算不放进 draw lambda：draw 里没有 Density 接收者，
+    // 且 pointerInput 也需要同两个值（原项目 `TodoScreen.kt:2282-2283` 同样在外层算）。
+    val hitSlopPx = with(density) { TimelineDayLabelHit.HIT_SLOP_DP.dp.toPx() }
+    val labelRowHeightPx = with(density) {
+        TimelineDayLabelHit.labelRowHeightPx(rulerHeight.toPx())
+    }
+    val labelInsetPx = with(density) { TimelineDayLabelHit.LABEL_INSET_DP.dp.toPx() }
+    // 绘制回填槽 + 回调的最新引用
+    val tapTargets = remember { DayLabelTapTargets() }
+    val currentOnLabelTap = androidx.compose.runtime.rememberUpdatedState(onLabelTap)
+
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(Tokens.Dim.timelineRulerHeight),
+            .height(rulerHeight)
+            .then(
+                // 只有调用方真的给了回调才挂手势：不给就是纯展示，不吃任何触摸
+                if (onLabelTap != null) {
+                    Modifier.pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            val epochDay = TimelineDayLabelHit.resolve(
+                                offsetX = offset.x,
+                                offsetY = offset.y,
+                                labelRowHeightPx = labelRowHeightPx,
+                                hitSlopPx = hitSlopPx,
+                                targets = tapTargets.targets,
+                            ) ?: return@detectTapGestures
+                            // 命中表里存的是 epochDay（纯函数无时区依赖），
+                            // 这里才还原成日期
+                            currentOnLabelTap.value
+                                ?.invoke(java.time.LocalDate.ofEpochDay(epochDay))
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         val perHour = TimelineZoom.pxPerHour(size.width.toDouble(), spanHours)
         if (perHour <= 0.0) return@Canvas
@@ -373,8 +462,16 @@ private fun TimelineRuler(
             majorColor = majorTickColor, minorColor = minorTickColor,
         )
 
-        // ── 日期标签行（上半 20dp）────────────────────────────────────────
-        drawDayLabels(scrollPx, perHour, measurer, dateStyle, viewDate, originDayOffset)
+        // ── 日期标签行（上半 20dp）：画的同时回填命中表 ────────────────────
+        tapTargets.targets = drawDayLabels(
+            scrollPx = scrollPx,
+            perHour = perHour,
+            measurer = measurer,
+            style = dateStyle,
+            viewDate = viewDate,
+            originDayOffset = originDayOffset,
+            insetPx = labelInsetPx,
+        )
     }
 }
 
@@ -759,6 +856,25 @@ private fun DrawScope.drawTicks(
  *
  * 合成宽度 = `X日` 加 1 日当天的 `N月` 与 2dp 间距；排布、裁剪、命中三处共用（第 9 节第 39 条）。
  * 只在「文字完全不可见」时不渲染（右缘 ≤ 0，第 9 节第 41 条）。
+ *
+ * ## D35：返回命中表
+ *
+ * 本函数原来返回 `Unit`，标签左缘算完即丢，调用点无从做命中判定。
+ * 现在把每个画出来的标签的 `(epochDay, leftPx, fullWidthPx)` 一并返回，
+ * 由调用点回填进 [DayLabelTapTargets] 供点击处理读。
+ *
+ * ⚠ 两个口径必须三处共用，不许各写一份：
+ *
+ * - **左缘**：一律走 [TimelineDayLabelHit.labelLeftPx]（天格左缘 + inset）。
+ *   绘制与命中若各写一次，命中区会整体偏一格 inset，表现为
+ *   「文字右半截点不动、左边空白点击反倒会跳」。
+ * - **合成宽度**：用 `measured.size.width`。本工程把「N月」拼进**同一个字符串**
+ *   再测量（[dayLabelText]），所以这一个宽度天然就是合成宽度——
+ *   原项目之所以出坑，是因为它把「X日」与「N月」分成两次 `measure`，
+ *   再手工相加，而命中处只用了前者的宽度（第 93 轮根因）。
+ *   此处用单次测量，坑不存在；但命中仍必须用这个「含月份」的宽度。
+ *
+ * @return 本帧实际画出的标签命中表，按天序号升序
  */
 private fun DrawScope.drawDayLabels(
     scrollPx: Double,
@@ -767,24 +883,41 @@ private fun DrawScope.drawDayLabels(
     style: TextStyle,
     viewDate: java.time.LocalDate,
     originDayOffset: Double,
-) {
+    insetPx: Float,
+): List<TimelineDayLabelHit.Target> {
     val dayWidth = perHour * TimelineZoom.HOURS_PER_DAY
-    if (dayWidth <= 0.0) return
+    if (dayWidth <= 0.0) return emptyList()
     val firstDayIndex = kotlin.math.floor(scrollPx / dayWidth).toInt() - 1
     val lastDayIndex = kotlin.math.ceil((scrollPx + size.width) / dayWidth).toInt() + 1
     val labelTop = 2.dp.toPx()
+    val targets = ArrayList<TimelineDayLabelHit.Target>(lastDayIndex - firstDayIndex + 1)
 
     for (dayIndex in firstDayIndex..lastDayIndex) {
-        val left = (dayIndex * dayWidth - scrollPx).toFloat()
         val date = dayDateOf(viewDate, originDayOffset, dayIndex) ?: continue
         val label = dayLabelText(date)
         val measured = measurer.measure(label, style)
-        if (left + measured.size.width <= 0f) continue
+        val fullWidth = measured.size.width.toFloat()
+        // 左缘与命中共用同一个算式（天格左缘 + inset）
+        val left = TimelineDayLabelHit.labelLeftPx(
+            dayIndex = dayIndex,
+            dayWidthPx = dayWidth,
+            scrollPx = scrollPx,
+            insetPx = insetPx,
+        )
+        // 完全滑出左侧才不画（原项目第 30 轮「到边缘不要直接消失」：
+        // 判据必须用合成宽度，否则「N月」还有一截在屏内时整块就被跳过了）
+        if (left + fullWidth <= 0f) continue
         drawText(
             textLayoutResult = measured,
-            topLeft = Offset(left + 4.dp.toPx(), labelTop),
+            topLeft = Offset(left, labelTop),
+        )
+        targets += TimelineDayLabelHit.Target(
+            epochDay = date.toEpochDay(),
+            leftPx = left,
+            fullWidthPx = fullWidth,
         )
     }
+    return targets
 }
 
 /**
