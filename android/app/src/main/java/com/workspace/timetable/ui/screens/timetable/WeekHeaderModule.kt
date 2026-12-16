@@ -356,10 +356,30 @@ internal fun WeekHeaderModule(
         //
         // 必须独立成层：放在槽位容器里会让它跟着「右锚点挤压」一起移动，
         // 而用户要求圆心恒在 40×40 正方形正中。
+        //
+        // ── 渐隐的 alpha 必须挂在**最外层** Box 上（本轮修复）──
+        //
+        // 修复前是挂在内层圆的 `.background(primary)` **之后**：
+        // ```
+        // .size(circle).clip(CircleShape).background(primary).graphicsLayer { alpha = … }
+        // ```
+        // Compose 的 Modifier 链是从外到内包裹、绘制时**内层先画**，
+        // 所以 `graphicsLayer` 的 alpha 作用不到它外层的 `background` ——
+        // 结果是**只有「回到/本周」两行字淡出，蓝色圆盘始终不透明**，
+        // 滑走时看到一个孤零零的蓝圆挂在左上角。
+        // （这与 D40 待办呼吸色条是同一类链序错误。）
+        //
+        // 原项目 `CourseTableScreen.kt:2454-2460` 的正确写法：
+        // ```
+        // Box(Modifier.width(axis).height(titleRowHeight)
+        //         .graphicsLayer { alpha = backBtnAlpha })   // ← 在外层
+        // ```
+        // 现在照此改成「外层挂 alpha、内层只管背景」，整个圆连字一起渐隐。
         Box(
             modifier = Modifier
                 .width(axisWidth)
-                .height(axisWidth),
+                .height(axisWidth)
+                .graphicsLayer { alpha = backCircleAlpha },
             contentAlignment = Alignment.Center,
         ) {
             if (backCircleAlpha > 0.01f) {
@@ -370,7 +390,6 @@ internal fun WeekHeaderModule(
                         .size(circle)
                         .clip(CircleShape)
                         .background(Tokens.Color.primary)
-                        .graphicsLayer { alpha = backCircleAlpha }
                         .clickable(onClick = { state.backToSystemWeek() }),
                     contentAlignment = Alignment.Center,
                 ) {
