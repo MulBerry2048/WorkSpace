@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -107,15 +108,36 @@ internal fun WeekDayCell(    dayOfWeek: Int,
     dimmed: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val weekdayColor = when {
-        isToday || sameWeekdayMarker -> Tokens.Color.primary
-        else -> Tokens.Color.textTertiary
-    }
-    val dayColor = when {
-        isToday || sameWeekdayMarker -> Tokens.Color.primary
-        else -> Tokens.Color.textSecondary
-    }
-    val background = if (sameWeekdayMarker) Tokens.Color.primarySoft else Color.Transparent
+    // ── D40：配色过渡（原项目 `GridComponents.kt:140-164`）──
+    //
+    // 原项目用 `animateColorAsState` 让「今天 / 同星期标记」的配色**渐变**过去，
+    // 而不是一帧换色。修复前这里是 `when` 直接取值——切周时今天列从
+    // 蓝跳到灰（或反之），有一帧的突兀感。
+    //
+    // 三处都用 `animateColorAsState` 且**同一时长**：星期文字、日期数字、底色。
+    // 只用一处做动画会更糟——底色渐变而文字瞬变，看起来像文字在闪。
+    // 时长取 `durationFastMs`（原项目此处用 `t.durationFast`）。
+    val weekdayColor by androidx.compose.animation.animateColorAsState(
+        targetValue = when {
+            isToday || sameWeekdayMarker -> Tokens.Color.primary
+            else -> Tokens.Color.textTertiary
+        },
+        animationSpec = androidx.compose.animation.core.tween(Tokens.Motion.durationFastMs),
+        label = "weekday-color",
+    )
+    val dayColor by androidx.compose.animation.animateColorAsState(
+        targetValue = when {
+            isToday || sameWeekdayMarker -> Tokens.Color.primary
+            else -> Tokens.Color.textSecondary
+        },
+        animationSpec = androidx.compose.animation.core.tween(Tokens.Motion.durationFastMs),
+        label = "weekday-day-color",
+    )
+    val background by androidx.compose.animation.animateColorAsState(
+        targetValue = if (sameWeekdayMarker) Tokens.Color.primarySoft else Color.Transparent,
+        animationSpec = androidx.compose.animation.core.tween(Tokens.Motion.durationFastMs),
+        label = "weekday-background",
+    )
     val alpha = if (dimmed) 0.45f else 1f
 
     Column(

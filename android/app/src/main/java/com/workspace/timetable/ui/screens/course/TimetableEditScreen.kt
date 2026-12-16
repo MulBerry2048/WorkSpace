@@ -1,5 +1,6 @@
 package com.workspace.timetable.ui.screens.course
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,6 +80,10 @@ fun TimetableEditScreen(
     // 时间滚轮草稿：时 / 分
     var hourDraft by remember { mutableStateOf(8) }
     var minuteDraft by remember { mutableStateOf(0) }
+    // D40：点冲突条后「第一处冲突行闪一下」的触发器（原项目 flashTick 同构）。
+    // 用计数器而不是「直接调 animateTo」：clickable 的 onClick 不是 suspend 上下文。
+    var conflictFlashTick by remember { mutableStateOf(0) }
+    var conflictFlashIndex by remember { mutableStateOf(-1) }
 
     LaunchedEffect(timetableId, mode) {
         state = data.load(timetableId, mode, name)
@@ -137,12 +142,27 @@ fun TimetableEditScreen(
         )
 
         // 冲突汇总条（条件出现，把内容整体下推不覆盖表单）
+        //
+        // D40：补「点冲突条 → 第一处冲突行闪一下」（原项目 `TimetableEditScreen.kt:601-607`）。
+        // 修复前这条**不可点**，用户看到「有 2 处时间冲突」却不知道是哪两行，
+        // 只能自己一行行比对时间。
+        //
+        // 原项目还带「滚到该行」；新工程的行不在 LazyColumn 里（`SecCard` 内 `forEachIndexed`），
+        // 没有现成的滚动定位锚点，本轮只做闪烁。滚动定位需引 `BringIntoViewRequester`
+        // 并为每行建 requester，属功能级改动，见报告待裁决点。
         if (state.hasConflict) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(CONFLICT_BAR_HEIGHT)
                     .background(Tokens.Color.dangerSoft)
+                    .clickable {
+                        // 只在有冲突时才可点（已在外层 if 内），点一次 +1 → 触发第一处闪烁
+                        state.conflictIndices.firstOrNull()?.let { firstIndex ->
+                            conflictFlashTick += 1
+                            conflictFlashIndex = firstIndex
+                        }
+                    }
                     .padding(horizontal = Tokens.Dim.space5),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -261,6 +281,8 @@ fun TimetableEditScreen(
                                 row = row,
                                 fixedDuration = state.fixedDuration,
                                 isConflict = index in conflicts,
+                                // 只有被点中的那一行收到递增的 tick，其余行保持 0 不播
+                                flashTick = if (index == conflictFlashIndex) conflictFlashTick else 0,
                                 onStartClick = {
                                     if (TimetableEditRules.startEditable(index, state.fixedDuration)) {
                                         val m = PeriodMath.parseMinutes(row.start) ?: CourseSecDefaults.DEFAULT_FIRST_START_MIN
@@ -547,12 +569,44 @@ private fun PeriodRowView(
     onEndClick: () -> Unit,
     onReadOnlyLongClick: () -> Unit,
     onDelete: () -> Unit,
+    /**
+     * 每点一次冲突条 +1，用来触发一次闪烁（D40，原项目 `TimetableEditScreen.kt:601-607`）。
+     *
+     * 原项目场景：点「有 N 处冲突」→ 滚到第一处冲突行 + 该行**闪一下**。
+     * 修复前新工程连冲突条都不可点，用户看到「有 2 处时间冲突」却不知道是哪两行。
+     *
+     * 闪烁 = `dangerSoft` 底从 1 衰减到 0（`durationSlow` = 320ms），
+     * 用 `Animatable` 而非 `AnimatedVisibility`：前者只改绘制、不动行高，列表不会跳。
+     */
+    flashTick: Int = 0,
 ) {
+    // 令牌必须先在组合上下文取成局部值（LaunchedEffect 协程体不是 @Composable 上下文）。
+    val flashEase = Tokens.Motion.easeStandard
+    val flashDuration = Tokens.Motion.durationSlowMs
+    val flash = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(flashTick) {
+        if (flashTick > 0) {
+            flash.snapTo(1f)
+            flash.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(flashDuration, easing = flashEase),
+            )
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = PERIOD_ROW_HEIGHT)
-            .background(if (isConflict) Tokens.Color.dangerSoft else androidx.compose.ui.graphics.Color.Transparent)
+            .background(
+                when {
+                    // 闪烁期间：dangerSoft 的 alpha 由 flash 驱动（覆盖在常驻冲突底色之上）
+                    flash.value > 0f -> Tokens.Color.dangerSoft.copy(
+                        alpha = flash.value.coerceIn(0f, 1f),
+                    )
+                    isConflict -> Tokens.Color.dangerSoft
+                    else -> androidx.compose.ui.graphics.Color.Transparent
+                },
+            )
             .padding(horizontal = Tokens.Dim.space5),
         verticalAlignment = Alignment.CenterVertically,
     ) {
