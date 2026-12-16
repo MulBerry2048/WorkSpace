@@ -1,8 +1,13 @@
 package com.workspace.timetable.ui.nav
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
@@ -238,6 +243,19 @@ private fun NavGraphBuilder.bindSecondaryPages(
             weekOfContext = route.weekOfContext,
             onNavigate = navController.routeDispatcher(),
             onClose = onBack,
+            // D38：保存/删除成功后**必须出栈**（13 §9 第 20 条「保存成功立刻退回课程表页」）。
+            // 修复前没传，形参默认 `{ _, _ -> }`，于是保存成功页面纹丝不动，
+            // 用户以为没保存上会反复点（`saving` 防重入，第二次起点了真没反应）。
+            //
+            // 出栈口径与规格一致：**退到课表页**，不是「退一层」。从课程清单 / 导入页
+            // 进来时栈上还有中间页，只 pop 一层会停在中间页而看不到刚存的课
+            // （原项目 `AppRoot.kt:652-665` 也是 pop 到课表页）。
+            // 课表页是导航图的 `startDestination`（`WorkspaceApp.kt:225`），
+            // 用它的 id 出栈是唯一不依赖路由参数比对的写法。
+            onSaved = { _, _ ->
+                val startId = navController.graph.findStartDestination().id
+                if (!navController.popBackStack(startId, inclusive = false)) onBack()
+            },
         )
     }
 
@@ -251,9 +269,14 @@ private fun NavGraphBuilder.bindSecondaryPages(
         // 已接线 eng-d2 的真实页面（17 号文档）。
         // defaultSource / returnTo **声明保留但不消费**：页面每次进页都停在
         // 「五个来源全部收起」的初始态（01 §3.1、00 §8）。
+        //
+        // D38：`pickedSchoolKey` / `pickedSchoolName` 是**真实消费**的两个参数——
+        // 学校列表页选完学校后，本页据此展开教务行并显示校名。
         ImportScreen(
             defaultSource = route.defaultSource,
             returnTo = route.returnTo,
+            pickedSchoolKey = route.pickedSchoolKey,
+            pickedSchoolName = route.pickedSchoolName,
             onNavigate = navController.routeDispatcher(),
             onClose = onBack,
         )
@@ -352,10 +375,42 @@ private fun NavGraphBuilder.bindSecondaryPages(
         // 已接线 eng-d2 的真实页面（17 号文档学校列表部分）。
         // `from` 是**真实消费**的参数：`import` = 选校模式（点行即选中并回导入页）、
         // `manage` = 管理模式（点行留在本页）；非法值落回 import（02 §7.2）。
+        //
+        // D38：页面在选校模式下点行会**先回调 onSchoolPicked、再调 onClose()**。
+        // 这里已经在 onSchoolPicked 里导航走了，紧接着的那次 onClose() 会把刚建好的
+        // 导入页再弹掉、退回旧导入页——表现就是「选了学校跟没选一样」。
+        // 用一次性标记挡掉这一次多余的出栈（比比对当前目的地简单且没有 API 依赖）。
+        var pickedAndNavigated by remember { mutableStateOf(false) }
         EduSchoolListScreen(
             from = route.from,
             onNavigate = navController.routeDispatcher(),
-            onClose = onBack,
+            onClose = {
+                if (!pickedAndNavigated) onBack()
+                pickedAndNavigated = false
+            },
+            // D38：选校回填。用**路由参数**承载选中的学校（组长裁决，不用事件总线）：
+            // 声明式、进程被回收后重进导入页仍能恢复。
+            //
+            // 口径沿用原项目（`AppRoot.kt:717-723`）的语义——「写回导入页、弹掉选校页」，
+            // 但落点换成路由参数：popUpTo<ImportRoute> 把**旧的导入页也一起弹掉**，
+            // 否则栈里会留下两个导入页，用户从新导入页再按返回会停在旧导入页上。
+            onSchoolPicked = { key, name ->
+                // 旧导入页上的 defaultSource / returnTo 原样带过去，不丢入口语义。
+                val prev = runCatching { navController.getBackStackEntry<ImportRoute>() }.getOrNull()
+                    ?.toRoute<ImportRoute>()
+                pickedAndNavigated = true
+                navController.navigate(
+                    ImportRoute(
+                        defaultSource = prev?.defaultSource ?: "FILE",
+                        returnTo = prev?.returnTo ?: "course",
+                        pickedSchoolKey = key,
+                        pickedSchoolName = name,
+                    ),
+                ) {
+                    popUpTo<ImportRoute> { inclusive = true }
+                    launchSingleTop = true
+                }
+            },
         )
     }
 
@@ -439,7 +494,37 @@ private fun NavGraphBuilder.bindSecondaryPages(
         val route = entry.toRoute<TodoSettingsRoute>() // from 声明保留但不消费（01 §3.1）
         // 已接线 eng-f 的路由级入口（32 号文档）。
         // 入口刻意不接收 `from`：三个来源进来页面内容完全一致。
-        TodoSettingsRouteEntry(onBack = onBack)
+        //
+        // D38：「通知权限」行与「提醒不会响，点此去系统设置开启」提示都必须**真跳系统设置**。
+        // 修复前只传了 onBack，形参默认 `{}`，两处点击（`TodoSettingsScreen.kt:251/259/264`）
+        // 全部空转——规格 32 §9 第 13 条明写首次安装的应用在系统设置里找不到通知条目，
+        // 这条引导是唯一出口，点了没反应等于权限永远开不了。
+        TodoSettingsRouteEntry(
+            onBack = onBack,
+            onOpenSystemNotificationSettings = {
+                val ctx = navController.context
+                // 从非 Activity context 启动必须带 NEW_TASK，否则抛
+                // `AndroidRuntimeException: Calling startActivity() from outside of an
+                // Activity context requires the FLAG_ACTIVITY_NEW_TASK flag`。
+                // minSdk = 26，`ACTION_APP_NOTIFICATION_SETTINGS` 全版本可用；
+                // 仍按原项目（`AppRoot.kt:108-119`）保留老系统回落与 runCatching——
+                // ROM 阉割掉该入口时不能崩，宁可这一次跳转静默失败。
+                val intent = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                } else {
+                    android.content.Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", ctx.packageName, null),
+                    )
+                }
+                runCatching {
+                    ctx.startActivity(
+                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            },
+        )
     }
 
     composable<SettingsHomeRoute>(
