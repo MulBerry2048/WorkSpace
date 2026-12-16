@@ -1,5 +1,6 @@
 package com.workspace.timetable.ui.screens.timetable
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -167,6 +168,40 @@ internal fun WeekHeaderModule(
         label = "week-scrub-bar-alpha",
     )
 
+    // ── 标题行「抬起来」的位移动画（D45 补齐，原项目 `CourseTableScreen.kt:2272-2279`）──
+    //
+    // 进入滑条态时，整行标题**上移 4dp**；退出时落回 0。
+    // 原项目注释逐字（`:2265-2271`）：
+    // > 第 87 轮为了修越界把上移量恒设为 0 → 完全没动画了。
+    // > 现在改用**安全幅度**：
+    // >   上移 4dp = 11px → 文字占 [11, 77]（原来 [22, 88]）
+    // >   · 距模块上沿 11px 安全余量 → 永不越界 ✓
+    // >   · 文字底 77 → 滑条顶 88，间隙 11px → 互不干扰 ✓
+    // > 观感上明显有「抬起来」的动效，同时物理上不可能被裁。
+    //
+    // 4dp 不是随手取的数：模块高 40dp，滑条占下半 20%（`40 × 0.20 = 8dp`，见
+    // 10 §2.5 L158），上移超过 4dp 会让 16sp 标题撞到模块上沿被 `clipToBounds` 裁掉。
+    //
+    // 曲线：进 = 减速（`easeDecelerate`，快起慢停，像「弹起后稳住」）；
+    //       出 = 加速（`easeAccelerate`，慢起快落，落回时更干脆）。
+    // 与原项目的 `scrubBarAlpha` 同一套曲线，两者同步进出。
+    val scrubOffsetAnim by animateDpAsState(
+        targetValue = if (state.weekScrubMode) -(4.dp) else 0.dp,
+        animationSpec = tween(
+            durationMillis = if (state.weekScrubMode) {
+                Tokens.Motion.durationBaseMs
+            } else {
+                Tokens.Motion.durationFastMs
+            },
+            easing = if (state.weekScrubMode) {
+                Tokens.Motion.easeDecelerate
+            } else {
+                Tokens.Motion.easeAccelerate
+            },
+        ),
+        label = "week-row-scrub-lift",
+    )
+
     // ── 长按 400ms 判定 ──
     //
     // 为什么用「按下标志 + LaunchedEffect 计时」而不是 `awaitLongPressOrCancellation`：
@@ -270,6 +305,15 @@ internal fun WeekHeaderModule(
         // 原项目就是钉紧的（`HeaderLabelLayout.kt:106` 逐字相同），那是设计而非缺陷。
         Box(
             modifier = Modifier
+                .offset {
+                    // 滑条态整行上移 4dp（`scrubOffsetAnim`）；用 `offset{}` 的 lambda 版
+                    // 是为了走**放置阶段**而非重组：每帧只改布局位置，不触发重新组合，
+                    // 与原项目 `:2295` 的 `.offset { IntOffset(0, scrubOffsetAnim.roundToPx()) }` 同款。
+                    androidx.compose.ui.unit.IntOffset(
+                        0,
+                        scrubOffsetAnim.roundToPx(),
+                    )
+                }
                 .offset(x = axisWidth)
                 .fillMaxWidth()
                 .height(axisWidth),
