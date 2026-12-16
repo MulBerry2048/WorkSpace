@@ -1,5 +1,12 @@
 package com.workspace.timetable.ui.screens.todo
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,10 +30,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -374,13 +385,44 @@ fun CurrentEventCardRow(
             .padding(horizontal = Tokens.Dim.space3, vertical = Tokens.Dim.space2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // ── 呼吸色条（D40，原项目 `TodoScreen.kt:1457-1474` 逐字）──
+        //
+        // 规格 C-09:94/:131/:141、M-15:88/:121：**1.6s 往返 100% ↔ 45%，
+        // 只作用于竖条**，不作用于整卡与文字。
+        //
+        // 原项目：
+        //   val breath = rememberInfiniteTransition(label = "ongoing-breath")
+        //   val breathAlpha by breath.animateFloat(
+        //       initialValue = 1f, targetValue = 0.45f,
+        //       animationSpec = infiniteRepeatable(
+        //           animation = tween(1600, easing = LinearEasing),
+        //           repeatMode = RepeatMode.Reverse),
+        //       label = "ongoing-breath-alpha")
+        //   然后那根 3dp 竖条 `.alpha(breathAlpha)`
+        //
+        // 修复前是静态 `.background(primary)`，注释却自称「呼吸色条」——
+        // 卡片的「此刻正在发生」识别特征消失，变成一条普通静态信息条。
+        //
+        // 为什么必须只作用于竖条、不作用于整卡：整卡闪会像加载失败的重绘，
+        // 文字跟着闪则影响阅读；只有色条脉动才表达「正在发生」而不干扰内容。
+        val breath = rememberInfiniteTransition(label = "ongoing-breath")
+        val breathAlpha by breath.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.45f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "ongoing-breath-alpha",
+        )
         // 呼吸色条：高 = 卡高 − 16dp
         Box(
             modifier = Modifier
                 .width(3.dp)
                 .height(cardHeight - 16.dp)
                 .clip(CircleShape)
-                .background(Tokens.Color.primary),
+                .background(Tokens.Color.primary)
+                .graphicsLayer { alpha = breathAlpha },
         )
         Spacer(Modifier.width(Tokens.Dim.space3))
         // D32：weight(1f) 必须放在外层 Column 上、Text 为 wrap content
@@ -613,9 +655,31 @@ internal fun todoDateTextOf(viewDate: String): String = TodoViewDate.dateText(vi
  * 三页共用（待办页长按菜单、编辑页提醒渠道、设置页全部开关），因此定义在本文件，
  * **不要在页面文件里再写一个同名开关**——两套开关的参数（轨道高、圆点直径、热区）
  * 只要有一处不同，同一个 App 里就会出现两种手感的开关。
+ *
+ * ## D40：补轨道色过渡 + 圆点位移（原项目 `FormComponents.kt:108-129`）
+ *
+ * 修复前用 `contentAlignment = if (checked) CenterEnd else CenterStart` 让圆点
+ * **瞬移**，轨道 `background(if (checked) primary else switchOff)` **瞬变**。
+ * 于是待办页的开关与设置主页的开关（`WorkspaceSwitch`，带 lerp + 滑动）手感不同。
+ *
+ * 现在与 `WorkspaceSwitch` 同一套写法：
+ * - 轨道色 `lerp(switchOff, primary, progress)`，`tween(durationCheck)`；
+ * - 圆点位移用 `animateFloatAsState` 的 progress 乘可移动区间，同一个时长。
+ *
+ * 为什么不用原项目的两个 `animateDpAsState`：Compose 的 DP 动画与 float 动画
+ * 在同一时长下视觉效果等价（本工程 `Cards.kt:482` 已用 float 版验收过），
+ * 而 float 版能让两个属性**读同一个值**，不会出现「颜色到位了圆点还在路上」。
  */
 @Composable
 fun TodoSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val progress by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = Tokens.Motion.durationCheckMs,
+            easing = Tokens.Motion.easeStandard,
+        ),
+        label = "todo-switch-progress",
+    )
     Box(
         modifier = Modifier
             .size(Tokens.Dim.touchMin)
@@ -627,12 +691,14 @@ fun TodoSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
                 .width(40.dp)
                 .height(22.dp)
                 .clip(CircleShape)
-                .background(if (checked) Tokens.Color.primary else Tokens.Color.switchOff),
-            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+                .background(lerp(Tokens.Color.switchOff, Tokens.Color.primary, progress)),
+            contentAlignment = Alignment.CenterStart,
         ) {
+            // 轨道宽 40dp、圆点 18dp、左右各 2dp 内距 → 可移动区间 = 40 − 18 − 4 = 18dp
             Box(
                 modifier = Modifier
                     .padding(horizontal = 2.dp)
+                    .offset(x = 18.dp * progress)
                     .size(18.dp)
                     .clip(CircleShape)
                     .background(Tokens.Color.bgSurface),
