@@ -1,6 +1,7 @@
 package com.workspace.timetable.ui.screens.plan
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -811,11 +813,41 @@ private fun TodoRow(
     item: ProjectTodoModel,
     onToggle: () -> Unit,
     onRemove: () -> Unit,
+    /**
+     * 每点一次进度条 +1，用来触发一次 1.2s 高亮脉冲（D40，原项目 `ProjectDetailScreen.kt:757-763`）。
+     *
+     * 原项目的场景：点工程进度条 → 列表滚到该待办行并**闪一下**。
+     * 修复前跳过去了但目标行没有任何标记，用户不知道跳到了哪。
+     *
+     * 用 `Animatable` 而不是 `AnimatedVisibility`：前者只改绘制、不动行高，
+     * 列表不会因为出现/消失一个包裹层而跳动（原项目注释明确写了这一条）。
+     */
+    highlightTick: Int = 0,
 ) {
+    // 令牌必须先在组合上下文取成局部值：`LaunchedEffect` 的协程体不是 @Composable 上下文。
+    val glowEase = Tokens.Motion.easeStandard
+    val glow = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(highlightTick) {
+        if (highlightTick > 0) {
+            glow.snapTo(1f)
+            glow.animateTo(
+                targetValue = 0f,
+                // 1.2s 单次衰减（原项目 tween(1200, easeStandard)）
+                animationSpec = tween(1_200, easing = glowEase),
+            )
+        }
+    }
     Column {
         Row(
             Modifier
                 .fillMaxWidth()
+                .background(
+                    if (glow.value > 0f) {
+                        Tokens.Color.primarySoft.copy(alpha = glow.value)
+                    } else {
+                        Color.Transparent
+                    },
+                )
                 .heightIn(min = Tokens.Dim.todolineHeight),
             verticalAlignment = Alignment.CenterVertically,
         ) {

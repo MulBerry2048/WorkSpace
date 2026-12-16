@@ -1,5 +1,7 @@
 package com.workspace.timetable.ui.common
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +22,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -233,6 +238,19 @@ sealed interface TopBarAction {
         val contentDescription: String,
         val onClick: () -> Unit,
         val enabled: Boolean = true,
+        /**
+         * 该动作**刚刚失败**（D40，原项目 `TopBarComponents.kt:211-222`）。
+         *
+         * 置 true 会让图标左右抖一轮（±2dp × 2 次 + 回位，共 400ms），
+         * 然后自动归位——不循环，失败提示不该在顶栏一直晃。
+         *
+         * 为什么需要这个参数：修复前保存失败时顶栏图标**完全不动**，
+         * 用户只看到一条 toast，容易错过；而顶栏图标正是他刚点过的那个东西，
+         * 让它抖一下等于「你点的这个被拒了」，比 toast 更直接。
+         *
+         * 页面用法：失败时置 true，400ms 后置回 false（或用 `LaunchedEffect` 自己复位）。
+         */
+        val failed: Boolean = false,
     ) : TopBarAction
 }
 
@@ -252,12 +270,52 @@ private fun TopBarIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    failed: Boolean = false,
 ) {
+    // ── D40：失败抖动（原项目 `TopBarComponents.kt:211-222` / 规格 `C-02:72`）──
+    //
+    // 原项目原文：左右抖动 2 次（±2dp）、400ms。用 `Animatable` 手动跑一轮，
+    // **不循环**——失败提示不该在顶栏一直晃。
+    //
+    // 时序逐字照搬：+2dp(60ms) → -2dp(60ms)，重复 2 次 → 0(80ms)。
+    // 合计 4×60 + 80 = 320ms 位移 + 每段缓动收尾，观感约 400ms。
+    //
+    // 为什么用 `Animatable` 而不是 `animateFloatAsState`：这是**命令式多段**
+    // （正-负-正-负-回零五段，每段目标不同），声明式 target 表达不了。
+    // 和「版本号点击高亮」是同一类问题。
+    // 令牌必须先在组合上下文取成局部值：`LaunchedEffect` 的协程体**不是** @Composable 上下文，
+    // 直接写 `Tokens.Motion.easeStandard` 会报
+    // 「@Composable invocations can only happen from the context of a @Composable function」。
+    val shakeEase = Tokens.Motion.easeStandard
+    val shake = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(failed) {
+        if (failed) {
+            repeat(2) {
+                shake.animateTo(
+                    targetValue = 2f,
+                    animationSpec = tween(60, easing = shakeEase),
+                )
+                shake.animateTo(
+                    targetValue = -2f,
+                    animationSpec = tween(60, easing = shakeEase),
+                )
+            }
+            shake.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(80, easing = shakeEase),
+            )
+        } else {
+            // 复位用 snapTo（不播动画）：否则每次重组都会从上次位置滑回 0
+            shake.snapTo(0f)
+        }
+    }
     IconButton(
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier
             .size(Tokens.Dim.touchMin)
+            // 抖动只位移、不改尺寸：`offset` 在布局后生效，不影响相邻图标的位置
+            .offset(x = shake.value.dp)
             .semantics { this.contentDescription = contentDescription },
         colors = IconButtonDefaults.iconButtonColors(
             contentColor = Tokens.Color.icon,
@@ -276,6 +334,7 @@ private fun TopBarIconButton(action: TopBarAction.Icon) {
         contentDescription = action.contentDescription,
         onClick = action.onClick,
         enabled = action.enabled,
+        failed = action.failed,
     )
 }
 

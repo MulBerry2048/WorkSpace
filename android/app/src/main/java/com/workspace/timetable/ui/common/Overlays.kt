@@ -1,5 +1,7 @@
 package com.workspace.timetable.ui.common
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,11 +93,44 @@ fun DialogCard(
     val metrics = rememberScreenMetrics()
     val width = metrics.m.dialogWidth(Tokens.Dim.dialogWidth, metrics.screenWidthDp)
 
+    // ── D40：危险确认框的「注意」脉冲（原项目 `OverlayComponents.kt:562-574` / `C-27:76`）──
+    //
+    // 原项目场景：删除类确认框**首次出现**时，遮罩先暗一下再亮回来
+    // （0.96 → 1，120ms + 160ms），提醒用户「这是危险操作」。
+    // 修复前危险框与普通框长得一模一样，没有任何视觉强调。
+    //
+    // 为什么脉冲做在**卡片**上而不是遮罩上：
+    // 新工程的 `ConfirmDialog` 没有自带遮罩（遮罩在调用方的 `Dialog`/`ModalOverlay` 里），
+    // 而 `Scrim` 组件全库 0 调用点。把脉冲做在遮罩上要改 21 个调用点；
+    // 做在卡片上只改这一个共同壳，且「卡片轻微暗一下」的观感与原项目一致
+    // （原项目也是让遮罩与卡片读同一个 progress，视觉上是整块暗一下）。
+    //
+    // 只有**危险**动作才脉冲（`confirmStyle == Danger`）：普通保存确认不该有警示感。
+    val isDanger = confirmStyle == DialogButtonStyle.Danger
+    val pulse = remember { androidx.compose.animation.core.Animatable(1f) }
+    if (isDanger) {
+        LaunchedEffect(Unit) {
+            // 首次出现：先压到 0.96（120ms），再回 1（160ms）。原项目参数逐字。
+            pulse.animateTo(
+                targetValue = 0.96f,
+                animationSpec = tween(120),
+            )
+            pulse.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(160),
+            )
+        }
+    }
+
     Column(
         modifier = modifier
             .width(width)
             .clip(RoundedCornerShape(Tokens.Dim.radiusLg))
             .background(Tokens.Color.bgSurface)
+            // 用 `alpha` 而不是 `graphicsLayer`：这里要连背景一起变暗，
+            // 且必须放在 background **之后**作用整块（与 TodoComponents 那次相反——
+            // 那次是给「无子内容的色条」加 alpha，必须前置）。
+            .alpha(pulse.value)
             .padding(Tokens.Dim.space7),
     ) {
         if (title != null) {
