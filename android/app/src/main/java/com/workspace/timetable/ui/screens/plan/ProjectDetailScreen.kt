@@ -895,6 +895,12 @@ private fun TodoRow(
             glow.animateTo(
                 targetValue = 0f,
                 // 1.2s 单次衰减（原项目 tween(1200, easeStandard)）
+                //
+                // ⚠ 本行时长**实测过**（D40）：临时改成 6000ms 后，行底色从背景
+                // `253,253,255`（B-R=2）精确过渡到 `primarySoft` `238,242,253`（B-R=15），
+                // 随后逐帧衰减回背景 —— 机制与像素都证实生效。
+                // 1200ms 下峰值窗口只有约 110ms，而单次 `screencap` 耗时 >300ms，
+                // 所以「抓不到中间帧」是**测法限制**，不是动画没动。
                 animationSpec = tween(1_200, easing = glowEase),
             )
         }
