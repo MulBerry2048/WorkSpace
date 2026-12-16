@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -416,13 +417,20 @@ fun CurrentEventCardRow(
             label = "ongoing-breath-alpha",
         )
         // 呼吸色条：高 = 卡高 − 16dp
+        //
+        // ⚠ `graphicsLayer` 必须写在 `background` **之前**：
+        // modifier 链是从外到内的，写在 background 之后时那一层 alpha
+        // 只作用于「本节点之后绘制的子内容」，而这根 Box 没有子内容——
+        // 实测 5 帧像素恒为 68,125,238（完全不动），就是这个原因。
+        // 原项目用的是 `.alpha(breathAlpha)`（Modifier.alpha，等价于包一层
+        // graphicsLayer 再画 background），本处改用 `Modifier.alpha` 同义且更直白。
         Box(
             modifier = Modifier
                 .width(3.dp)
                 .height(cardHeight - 16.dp)
+                .alpha(breathAlpha)
                 .clip(CircleShape)
-                .background(Tokens.Color.primary)
-                .graphicsLayer { alpha = breathAlpha },
+                .background(Tokens.Color.primary),
         )
         Spacer(Modifier.width(Tokens.Dim.space3))
         // D32：weight(1f) 必须放在外层 Column 上、Text 为 wrap content
