@@ -1,5 +1,7 @@
 package com.workspace.timetable.ui.screens.timetable
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -129,105 +131,96 @@ private fun WeekHeader(
     columns: List<Int>,
     scrolledFromTop: Boolean,
 ) {
+    val density = LocalDensity.current
+    val contentWidth = columnWidth * columns.size.coerceAtLeast(1)
+    // ── 主表头的周底色（10 §2.8 第 2 层，相位 0 = 奇数周铺底）──
+    val mainHeaderBands = remember(
+        state.syncBaseWeek,
+        state.translationPx,
+        contentWidth,
+        axisWidth,
+        state.semesterWeeks,
+    ) {
+        with(density) {
+            WeekBandMath.bandsFor(
+                currentWeek = state.syncBaseWeek,
+                translateX = state.translationPx,
+                weekPx = contentWidth.toPx(),
+                axisPx = axisWidth.toPx(),
+                viewportWidth = (axisWidth + contentWidth).toPx(),
+                maxWeek = state.semesterWeeks,
+                phase = 0,
+                unify = 0f,
+            )
+        }
+    }
+    // ── 星期表头的周底色（10 §2.8 第 2 层，相位 1 = 偶数周铺底）──
+    //
+    // 三层必须共用同一套几何、同一份 `unify`，只是相位不同，竖着看才呈「铺 / 不铺 / 铺」
+    // （10 §2.8 L252 / §9 第 6 条）。修复前星期表头这层**整层缺失**，是一片纯 bgPage，
+    // 与原项目（偶数周时 `colorBgSubtle` 压 62%）不一致。
+    val weekBarBands = remember(
+        state.syncBaseWeek,
+        state.translationPx,
+        contentWidth,
+        axisWidth,
+        state.semesterWeeks,
+    ) {
+        with(density) {
+            WeekBandMath.bandsFor(
+                currentWeek = state.syncBaseWeek,
+                translateX = state.translationPx,
+                weekPx = contentWidth.toPx(),
+                axisPx = axisWidth.toPx(),
+                viewportWidth = (axisWidth + contentWidth).toPx(),
+                maxWeek = state.semesterWeeks,
+                phase = 1,
+                unify = 0f,
+            )
+        }
+    }
+
     Column(modifier = Modifier.fillMaxWidth()) {
         // 主表头：高固定 = 节次轴宽（10 §2.1 第 3 块）
         //
         // 结构（10 §2.3 表 L330「周次标题『第 N 周』| 主表头七列区，按周定位」）：
-        //   左：A（节次轴宽）的**空白占位** —— 主表头第一格与节次轴同宽、同底
-        //   右：七列区，「第 N 周」从这里开始
+        //   左：第一格（= 节次轴宽）—— 蓝圆叠在它上方独立一层
+        //   右：七列区，三个按周定位的槽位
         //
-        // 修复前是「整条 Row 通宽，标题 weight(1f) 顶到最左」：
-        // 标题左缘落在 11px（Row 的 space2 内边距），而原项目落在 **143px**
-        // （= 轴宽 110 + 一列内的左内距）。差 132px 是本轮表头区差异的主要来源。
-        //
-        // ⚠ 未完整复刻原项目的「按周定位 + 随横滑滑动」算法
-        //   （原项目 `HeaderLabelLayout`，经第 82/83/97 轮反复调整）——
-        //   新工程没有这套设施，硬搬风险远大于收益。这里只把**静态位置**对齐到
-        //   「轴宽之后」，横滑时不跟随位移。**已登记为待裁决点。**
-        Row(
+        // D42 修复点：标题不再是**定死在「轴宽之后」的静态文字**，
+        // 而是三个槽位各自按 `delta × 七列区宽 + 位移` 定位、随横滑连续平移。
+        // 详见 [WeekHeaderModule] 的 KDoc。
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(axisWidth)
-                .background(Tokens.Color.bgSubtle),
-            verticalAlignment = Alignment.CenterVertically,
+                .background(Tokens.Color.bgPage),
         ) {
-            // 第一格占位：与节次轴同宽（保证标题不从 0 起，也不压到节次轴上方）
-            Spacer(Modifier.width(axisWidth))
-            Text(
-                text = "第 ${state.visualWeek} 周",
-                // 字号/字重按 10 §2.5 L136 逐字：
-                // > 文案「第 N 周」，字色 colorTextPrimary，字号 fontTitle = **16sp**，
-                // > 字重 **600**，不指定行高（用默认行高），单行、maxLines = 1。
-                //
-                // 修复前是 `Tokens.Type.caption.copy(fontSize = 12.sp)` —— 12sp、
-                // 默认字重 400。对比基线：原项目「第 1 周」明显更大更粗，
-                // 新工程是一行小字，这是表头区最显眼的差异。
-                style = Tokens.Type.title.copy(
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = Tokens.Color.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                // 左内距按 `10_课表页-布局与渲染.md` §2.5 L137 的 `insetPx` = **12dp**：
-                // > 槽位的左缘 = 该周的格子左缘 + 12dp（`insetPx`）
-                //
-                // 修复前用的是 `space2`（4dp）→ 标题左缘 = 轴宽 110 + 11 = **121px**；
-                // 原项目实测 143px。换成 12dp 后应为 110 + 33 = **143px**，与原项目一致。
-                // 新增独立令牌而不是复用 `space4`(12dp)：`space4` 属间距栅格，
-                // `insetPx` 是周次槽位的定位常量，两者语义不同、后续可能各自调整。
-                modifier = Modifier.padding(start = Tokens.Dim.headerLabelInset),
+            // 周底色必须画在文字**之前**（10 §2.8 z 序第 2 层），否则会把标题盖住。
+            WeekBandLayer(bands = mainHeaderBands, height = axisWidth)
+            WeekHeaderModule(
+                state = state,
+                axisWidth = axisWidth,
+                columnWidth = columnWidth,
+                columns = columns,
             )
-            Spacer(Modifier.weight(1f))
-            // 回到本周蓝圆（10 §2.3 表 L332）：
-            // > 回到本周圆 | 圆形按钮 | 主表头第一格中心 | 31.2dp 正圆 | 两行「回到」「本周」
-            // > **系统本周完全不可见时显示；可见时 160ms 淡出**
-            //
-            // 修复前这里是「本周时仍以 8% alpha 画一个浅蓝圆、只是不可点」——
-            // 规格要的是**完全不可见**（淡出），原项目也是本周时看不到这个圆
-            // （对比基线：原项目主表头右端无任何圆点，新工程有一个浅蓝圆）。
-            //
-            // 用 `animateFloatAsState` 做 160ms 淡出而不是硬切：硬切在横滑跨过本周边界时
-            // 会「啪」一下（原项目 `CourseTableScreen.kt:2228-2234` 同一理由）。
-            val atCurrentWeek = state.visualWeek == state.systemWeek
-            val backCircleAlpha by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (atCurrentWeek) 0f else 0.22f,
-                animationSpec = androidx.compose.animation.core.tween(durationMillis = 160),
-                label = "back-to-current-week-alpha",
-            )
-            Box(
-                modifier = Modifier
-                    .size(Tokens.Dim.touchMin)
-                    .then(
-                        if (atCurrentWeek) {
-                            Modifier
-                        } else {
-                            Modifier.clickable(onClick = { state.backToSystemWeek() })
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (backCircleAlpha > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .size(Tokens.Dim.space5)
-                            .background(
-                                Tokens.Color.primary.copy(alpha = backCircleAlpha),
-                                RoundedCornerShape(Tokens.Dim.radiusFull),
-                            ),
-                    )
-                }
-            }
         }
 
         // 星期表头：月份角格 + 日期格，高固定 56dp（10 §2.1 第 4 块）
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(Tokens.Dim.weekbarHeight)
                 .background(Tokens.Color.bgPage),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
+            // 星期表头的周底色（相位 1），同样画在日期格**之前**。
+            WeekBandLayer(bands = weekBarBands, height = Tokens.Dim.weekbarHeight)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(Tokens.Dim.weekbarHeight),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
             // 月份角格：宽 = 节次轴宽（10 §2.6）。
             //
             // 修复前这里硬编码 `"${state.visualWeek}周"` —— 把「周序号」画进了
@@ -266,6 +259,7 @@ private fun WeekHeader(
                     dimmed = false,
                     modifier = Modifier.width(columnWidth),
                 )
+            }
             }
         }
 
@@ -321,8 +315,8 @@ private fun GridBody(
     // phase = 0：内容层按奇数周铺底。主表头/星期表头用 phase = 1，
     // 三层竖着看才是「铺 / 不铺 / 铺」（10 §2.8 L252）。
     //
-    // `unify` 本轮恒传 0f（长按滑条的全铺动画未实现，见 D23）。传 0 时
-    // band 的 (left,right,alpha) 完全不随 translateX 变化，符合原项目第 93 轮锁定的性质 2。
+    // `unify` 传 0：band 的 (left,right,alpha) 完全不随 translateX 变化，
+    // 符合原项目第 93 轮锁定的性质 2。
     val density = LocalDensity.current
     val weekBands = remember(
         state.syncBaseWeek,
