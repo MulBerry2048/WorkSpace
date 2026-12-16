@@ -1,5 +1,7 @@
 package com.workspace.timetable.ui.screens.todo
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,18 +21,23 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.workspace.timetable.ui.common.OverlayMotion
 import com.workspace.timetable.ui.screens.todo.logic.DeliverableRules
 import com.workspace.timetable.ui.screens.todo.logic.RemindAheadSteps
 import com.workspace.timetable.ui.screens.todo.logic.TodoViewDate
@@ -53,31 +60,92 @@ import com.workspace.timetable.ui.tokens.Tokens
  * ⚠ 本文件不得出现 `Color(0x...)` 字面量：色值全取自 [Tokens]。
  */
 
-/** 统一遮罩容器：点遮罩关闭。 */
+/**
+ * 统一遮罩容器：点遮罩关闭。
+ *
+ * ## D40：补进场动画（原项目 `WkBottomSheet`，`OverlayComponents.kt:92`）
+ *
+ * 原项目：面板 240ms 从屏外上移 + 遮罩 `alpha(progress)` 淡入，**关闭 = 入场倒放**。
+ * 修复前这里是纯 `Box(fillMaxSize().background(bgScrim))` + 贴底面板，硬现硬消。
+ *
+ * 为什么改这两个容器而不是逐个改 6 个调用点：
+ * 待办编辑页/待办页的所有浮层都走 `SheetScrim` / `DialogScrim`（共 6 处调用点），
+ * 在这两个函数里加一次，6 处**同时**获得一致的手感，且不会出现
+ * 「改了这个漏了那个」——原项目也是靠统一的 `WkBottomSheet` 壳保证一致性的。
+ *
+ * 这里补的是**入场**：这些浮层由页面里的 `if (xxx != null)` 控制挂载，
+ * 组合被移除时没有退场播放窗口。退场要等调用方改成
+ * `AnimatedVisibility(visible = ...)` 结构（本轮未做，见报告待裁决点）。
+ */
 @Composable
 private fun SheetScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    // 入场：从屏外上滑 + 淡入，240ms（原项目 WkBottomSheet 的 enter）
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val density = LocalDensity.current
+    val fromPx = with(density) { 240.dp.toPx() }
+    val offsetY by animateFloatAsState(
+        targetValue = if (shown) 0f else fromPx,
+        animationSpec = tween(Tokens.Motion.durationBaseMs),
+        label = "sheet-scrim-slide",
+    )
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(Tokens.Motion.durationBaseMs),
+        label = "sheet-scrim-alpha",
+    )
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Tokens.Color.bgScrim)
+            .background(Tokens.Color.bgScrim.copy(alpha = scrimAlpha))
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Box(modifier = Modifier.clickable(enabled = false) { }) { content() }
+        Box(
+            modifier = Modifier
+                .clickable(enabled = false) { }
+                .graphicsLayer { translationY = offsetY },
+        ) { content() }
     }
 }
 
-/** 对话框容器：居中。 */
+/**
+ * 对话框容器：居中。
+ *
+ * ## D40：补进场动画（原项目 `WkDialog`，`OverlayComponents.kt:487-500`）
+ *
+ * 原项目：卡片 `scale 0.94 → 1` 160ms + 同长同曲线 `alpha` 淡入。
+ * 修复前卡片直接出现/消失。
+ */
 @Composable
 private fun DialogScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val scale by animateFloatAsState(
+        targetValue = if (shown) 1f else OverlayMotion.DIALOG_SCALE_FROM,
+        animationSpec = tween(OverlayMotion.DIALOG_MS),
+        label = "dialog-scrim-scale",
+    )
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(OverlayMotion.DIALOG_MS),
+        label = "dialog-scrim-alpha",
+    )
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Tokens.Color.bgScrim)
+            .background(Tokens.Color.bgScrim.copy(alpha = scrimAlpha))
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center,
     ) {
-        Box(modifier = Modifier.clickable(enabled = false) { }) { content() }
+        Box(
+            modifier = Modifier
+                .clickable(enabled = false) { }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                },
+        ) { content() }
     }
 }
 

@@ -33,6 +33,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.workspace.timetable.ui.common.Glyph
 import com.workspace.timetable.ui.common.GlyphIcon
+import com.workspace.timetable.ui.common.OverlayEnter
+import com.workspace.timetable.ui.common.OverlayMotion
+import com.workspace.timetable.ui.common.overlayEnter
+import com.workspace.timetable.ui.common.scrimFadeIn
 import com.workspace.timetable.ui.screens.todo.logic.TodoSettingKeys
 import com.workspace.timetable.ui.screens.todo.logic.TodoViewDate
 import com.workspace.timetable.ui.tokens.Tokens
@@ -73,6 +77,8 @@ fun TodoCalendarDialog(
         modifier = Modifier
             .fillMaxSize()
             .background(Tokens.Color.bgScrim)
+            // D40：遮罩淡入（原项目 WkBottomSheet 的遮罩与面板读同一 progress）
+            .scrimFadeIn(OverlayMotion.DIALOG_MS)
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center,
     ) {
@@ -82,6 +88,8 @@ fun TodoCalendarDialog(
                 .clip(RoundedCornerShape(Tokens.Dim.radiusLg))
                 .background(Tokens.Color.bgSurface)
                 .clickable(enabled = false) { }
+                // D40：卡片 0.94 → 1 缩放进场，160ms（原项目 WkDialog）
+                .overlayEnter(OverlayEnter.Dialog)
                 .padding(Tokens.Dim.space4),
         ) {
             // 月份标题 + 左右翻月
@@ -248,6 +256,8 @@ fun TodoTimelineSettingsSheet(
         modifier = Modifier
             .fillMaxSize()
             .background(Tokens.Color.bgScrim)
+            // D40：遮罩淡入
+            .scrimFadeIn(OverlayMotion.SHEET_MS)
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -258,6 +268,8 @@ fun TodoTimelineSettingsSheet(
                 .clip(RoundedCornerShape(topStart = Tokens.Dim.radiusLg, topEnd = Tokens.Dim.radiusLg))
                 .background(Tokens.Color.bgSurface)
                 .clickable(enabled = false) { }
+                // D40：面板从屏外上滑，240ms（原项目 WkBottomSheet）
+                .overlayEnter(OverlayEnter.Sheet)
                 .verticalScroll(rememberScrollState())
                 .padding(Tokens.Dim.space4),
         ) {
@@ -350,6 +362,8 @@ fun TodoLongPressMenu(
         modifier = Modifier
             .fillMaxSize()
             .background(Tokens.Color.bgScrim)
+            // D40：遮罩淡入
+            .scrimFadeIn(OverlayMotion.DIALOG_MS)
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center,
     ) {
@@ -358,6 +372,8 @@ fun TodoLongPressMenu(
                 .width(Tokens.Dim.menuMinWidth)
                 .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
                 .background(Tokens.Color.bgSurface)
+                // D40：长按菜单卡片 0.94 → 1 缩放，160ms（原项目 WkDialog）
+                .overlayEnter(OverlayEnter.Dialog)
                 .clickable(enabled = false) { }
                 .padding(vertical = Tokens.Dim.space2),
         ) {
@@ -410,12 +426,16 @@ fun TodoCourseDetailSheet(
         modifier = Modifier
             .fillMaxSize()
             .background(Tokens.Color.bgScrim)
+            // D40：遮罩淡入
+            .scrimFadeIn(OverlayMotion.SHEET_MS)
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                // D40：面板从屏外上滑，240ms
+                .overlayEnter(OverlayEnter.Sheet)
                 .clip(RoundedCornerShape(topStart = Tokens.Dim.radiusLg, topEnd = Tokens.Dim.radiusLg))
                 .background(Tokens.Color.bgSurface)
                 .clickable(enabled = false) { }

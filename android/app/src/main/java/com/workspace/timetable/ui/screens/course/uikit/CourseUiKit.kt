@@ -40,6 +40,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.workspace.timetable.ui.common.dialogEnterScale
+import com.workspace.timetable.ui.common.sheetEnterSlide
 import com.workspace.timetable.ui.tokens.Tokens
 import kotlinx.coroutines.delay
 
@@ -449,7 +451,10 @@ fun SecDialog(
                 .width(Tokens.Dim.dialogWidth)
                 .clip(RoundedCornerShape(Tokens.Dim.radiusLg))
                 .background(Tokens.Color.bgSurface)
-                .padding(Tokens.Dim.space7),
+                .padding(Tokens.Dim.space7)
+                // D40：入场缩放 0.94 → 1 + 淡入，160ms（原项目 WkDialog）。
+                // Dialog 挂载无法播退场（窗口被移除即消失），只补入场。
+                .dialogEnterScale(),
         ) {
             Text(text = title, style = Tokens.Type.dialogTitle, color = Tokens.Color.textPrimary)
             if (!body.isNullOrEmpty()) {
@@ -638,7 +643,10 @@ fun SecBottomSheet(
                         ),
                     )
                     .background(Tokens.Color.bgSurface)
-                    .padding(Tokens.Dim.space5),
+                    .padding(Tokens.Dim.space5)
+                    // D40：入场从屏外上滑，240ms（原项目 WkBottomSheet）。
+                    // Dialog 挂载无法播退场（窗口被移除即消失），只补入场。
+                    .sheetEnterSlide(),
             ) {
                 Column(content = content)
             }

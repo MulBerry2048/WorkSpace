@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.workspace.timetable.ui.common.sheetEnterSlide
 import com.workspace.timetable.ui.tokens.Course
 import com.workspace.timetable.ui.tokens.Tokens
 
@@ -166,7 +167,10 @@ internal fun PlanSheet(
                     .clip(RoundedCornerShape(topStart = Tokens.Dim.radiusLg, topEnd = Tokens.Dim.radiusLg))
                     .background(Tokens.Color.bgSurface)
                     .clickable(enabled = false) {}
-                    .padding(Tokens.Dim.space6),
+                    .padding(Tokens.Dim.space6)
+                    // D40：入场上滑 240ms（原项目 WkBottomSheet）。
+                    // Dialog 挂载无法播退场，只补入场。
+                    .sheetEnterSlide(),
             ) {
                 content()
             }
