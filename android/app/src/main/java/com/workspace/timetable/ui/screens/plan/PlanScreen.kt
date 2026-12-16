@@ -1,5 +1,7 @@
 package com.workspace.timetable.ui.screens.plan
 
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -329,7 +331,74 @@ fun PlanScreen(
                     }
                 }
             } else {
-                when (fullscreen) {
+                // ── D40：分区全屏切换补动画（原项目 `PlanScreen.kt:220-262`）──
+                //
+                // 原项目注释里直接写着用户原话（第 80 轮）：
+                //   「点击重复计划日程或者长期工程时，动画改成这个容器平滑延伸开来，
+                //     里面的按钮有淡入淡出显示」
+                // 修复前这里是裸 `when (fullscreen)`，三个分支硬切——点分区表头整个页面跳一下。
+                //
+                // 四条参数逐字照搬原项目：
+                //   · 容器 `expandIn(clip = false)` 自带 SizeTransform，尺寸平滑延伸；
+                //   · 内容 `fadeIn` **延迟 60ms** —— 先看到容器延伸开、再看到按钮淡入，
+                //     这个时间差正是用户要的「层次」；
+                //   · 进入 `easeDecelerate`（末尾渐停）、退出 `easeAccelerate`（开头渐收）；
+                //   · 延伸方向：进上区从顶部往下、进下区从底部往上、收起从中心。
+                //
+                // 为什么 `clip = false`：延伸过程中裁剪内容会把卡片边框/阴影切掉一半，
+                // 看起来像「被刀切了一下」。原项目注释专门写了这一条。
+                //
+                // 令牌必须先在组合上下文取成局部值：`transitionSpec` 的 lambda
+                // **不是** @Composable 上下文，直接写 `Tokens.Motion.xxx` 会报
+                // 「@Composable invocations can only happen from the context of a @Composable function」。
+                val animDurationBase = Tokens.Motion.durationBaseMs
+                val animDurationFast = Tokens.Motion.durationFastMs
+                val animEaseDecelerate = Tokens.Motion.easeDecelerate
+                val animEaseAccelerate = Tokens.Motion.easeAccelerate
+                androidx.compose.animation.AnimatedContent(
+                    targetState = fullscreen,
+                    transitionSpec = {
+                        val from = when {
+                            initialState == null && targetState == true ->
+                                Alignment.TopCenter
+                            initialState == null && targetState == false ->
+                                Alignment.BottomCenter
+                            else -> Alignment.Center
+                        }
+                        (
+                            androidx.compose.animation.expandIn(
+                                expandFrom = from,
+                                clip = false,
+                                animationSpec = tween(
+                                    durationMillis = animDurationBase,
+                                    easing = animEaseDecelerate,
+                                ),
+                            ) + androidx.compose.animation.fadeIn(
+                                animationSpec = tween(
+                                    durationMillis = animDurationBase,
+                                    delayMillis = 60,
+                                    easing = animEaseDecelerate,
+                                ),
+                            )
+                            ) togetherWith (
+                            androidx.compose.animation.fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = animDurationFast,
+                                    easing = animEaseAccelerate,
+                                ),
+                            ) + androidx.compose.animation.shrinkOut(
+                                shrinkTowards = from,
+                                clip = false,
+                                animationSpec = tween(
+                                    durationMillis = animDurationFast,
+                                    easing = animEaseAccelerate,
+                                ),
+                            )
+                            )
+                    },
+                    label = "plan-section-expand",
+                ) { target ->
+                when (target) {
                     null -> {
                         // 上下分栏：比例约束单区最小 120dp，分割条占高先扣（20 §2.2）
                         val usable = contentH - Tokens.Dim.splitterTouchH
@@ -429,6 +498,7 @@ fun PlanScreen(
                         onSwipeProject = { id -> swipedProjectId = id },
                         onRequestDeleteProject = { id -> deleteProjectId = id },
                     )
+                }
                 }
             }
         }
@@ -704,6 +774,9 @@ private fun PlanTopSection(
                         showArrow = plans.size > 4,
                         onClick = onEnterFullscreen,
                         onPlus = onPlus,
+                        // D40：按下从指尖向外扩散变灰、松手倒放收回（原项目 `C-11 §69`）。
+                        // 只有 P-02 的这两个分区表头打开（原项目同一取舍）。
+                        pressReveal = true,
                     )
                 }
 
@@ -968,6 +1041,8 @@ private fun PlanBottomSection(
                         showArrow = rows.size > 4,
                         onClick = onEnterFullscreen,
                         onPlus = onPlus,
+                        // D40：同上方分区表头，按下扩散/松手倒放（原项目 `C-11 §69`）。
+                        pressReveal = true,
                     )
                 }
                 // 口径说明行只在分栏态渲染（20 §3.7）

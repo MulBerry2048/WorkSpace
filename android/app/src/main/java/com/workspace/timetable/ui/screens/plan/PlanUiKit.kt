@@ -1,8 +1,14 @@
 package com.workspace.timetable.ui.screens.plan
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,11 +24,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -568,7 +583,58 @@ internal fun PlanSectionHeader(
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     onPlus: (() -> Unit)? = null,
+    /**
+     * 按下时「从指尖向外扩散变灰」（D40，原项目 `BaseComponents.kt:495` / `C-11 §69`）。
+     *
+     * 用户原话（第 69 轮）：
+     *   「点击重复计划日程或长期日程表头，要有一个从指尖往外扩散变灰的一个动画，
+     *     如果松开指尖则动画倒放收回。」
+     *
+     * 默认关闭：这是视觉增强，其它页面复用本组件时不希望行为变化
+     * （原项目也是只有 P-02 的两个分区表头打开）。
+     */
+    pressReveal: Boolean = false,
 ) {
+    // ── D40：扩散灰圈的驱动 ──
+    //
+    // 用 `Animatable` 而不是 `animateFloatAsState`：需要**按下往 1、松手往 0**
+    // 双向驱动，且能在中途反向（用户按住一半松手）。
+    val revealProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+    /** 按下点在组件内的坐标（px）。扩散的圆心。 */
+    var pressCenter by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    /** 组件尺寸，用来算「覆盖四角的最大半径」。 */
+    var rowSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val revealInteraction = remember { MutableInteractionSource() }
+    val revealPressed by revealInteraction.collectIsPressedAsState()
+    // 令牌先在组合上下文取成局部值（LaunchedEffect / drawWithContent 的 lambda 都不是组合上下文）
+    val revealDuration = Tokens.Motion.durationBaseMs
+    val revealEase = Tokens.Motion.easeStandard
+    // 扩散圈的底色：`bgSubtle`（原项目 `t.colorBgSubtle`）——比 bgPressed 更淡，
+    // 大面积的圆铺开时不会显得发灰发脏。
+    val pressRevealColor = Tokens.Color.bgSubtle
+    if (pressReveal) {
+        LaunchedEffect(revealPressed) {
+            if (revealPressed) {
+                revealProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(revealDuration, easing = revealEase),
+                )
+            } else {
+                // 倒放：时长按当前进度比例缩短，但**下限 60ms**。
+                // 若按下时间极短（进度才 0.05），仍完整走一遍收回，
+                // 避免「闪一下」——那比没有动画更差（原项目 `C-11 §69.3`）。
+                revealProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = (revealDuration * revealProgress.value)
+                            .toInt()
+                            .coerceAtLeast(60),
+                        easing = revealEase,
+                    ),
+                )
+            }
+        }
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -578,7 +644,66 @@ internal fun PlanSectionHeader(
             // 原项目实测：框左缘 22px、标题文字 66px → 22 + 11 + 33 = 66 ✅。
             // 右侧同理，＋ 图标右缘 1014 = 1058 − 11 − 33，左右对称。
             .padding(horizontal = Tokens.Dim.space4)
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier),
+            .onSizeChanged { rowSize = it }
+            .then(
+                if (pressReveal) {
+                    // 用 `drawWithContent` 在**内容下层**画（先画灰底再画内容），
+                    // 否则灰底会盖住标题文字。
+                    //
+                    // ★ `clipToBounds()` 必须在 `drawWithContent` **之前**挂：
+                    // 原项目第 70 轮踩过这个坑——`drawWithContent` 默认不裁剪，
+                    // 半径按「到四角最大距离」算，圆会溢出到下面的内容区。
+                    // 用户原话：「动画溢出到了内容模块（这是不对的）」。
+                    Modifier
+                        .clipToBounds()
+                        .drawWithContent {
+                            if (revealProgress.value > 0f && rowSize.width > 0) {
+                                // 覆盖四角所需半径：取按下点到四角的最大距离。
+                                // 用最大值而非「对角线一半」，因为按下点常不在中心。
+                                val corners = listOf(
+                                    androidx.compose.ui.geometry.Offset(0f, 0f),
+                                    androidx.compose.ui.geometry.Offset(rowSize.width.toFloat(), 0f),
+                                    androidx.compose.ui.geometry.Offset(0f, rowSize.height.toFloat()),
+                                    androidx.compose.ui.geometry.Offset(
+                                        rowSize.width.toFloat(),
+                                        rowSize.height.toFloat(),
+                                    ),
+                                )
+                                val maxRadius = corners.maxOf { (it - pressCenter).getDistance() }
+                                drawCircle(
+                                    color = pressRevealColor,
+                                    radius = maxRadius * revealProgress.value,
+                                    center = pressCenter,
+                                )
+                            }
+                            drawContent()
+                        }
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        // 按下点必须自己取（`clickable` 不给坐标）。
+                        // 用 `awaitEachGesture` 在 **Initial** 通道观察，不消费事件。
+                        .pointerInput(pressReveal) {
+                            if (!pressReveal) return@pointerInput
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                pressCenter = down.position
+                            }
+                        }
+                        .clickable(
+                            enabled = enabled,
+                            interactionSource = revealInteraction,
+                            indication = null,
+                            onClick = onClick,
+                        )
+                } else {
+                    Modifier
+                },
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
