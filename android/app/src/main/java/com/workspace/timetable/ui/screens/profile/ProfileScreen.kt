@@ -1,5 +1,11 @@
 package com.workspace.timetable.ui.screens.profile
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +49,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -106,6 +113,14 @@ fun ProfileScreen(
      * 装配侧（`ui/nav/ScreenBindings.kt`）传 `ProfileSources.eventBus.dataRestored`。
      */
     dataRestored: kotlinx.coroutines.flow.StateFlow<DataRestoredEvent?>,
+    /**
+     * 「别处改了数据」的信号流（缺陷 D41 场景②）。
+     *
+     * 统计六项来自 `statsProvider.load()` 这一次性快照，只在首屏/切周期/点刷新/
+     * 数据恢复时重算；因此「本页在前台常驻、别处改了课程或待办」时数字不更新。
+     * 装配侧（`ui/nav/ScreenBindings.kt`）传 `DataChangeSignals`；null 退化为原行为。
+     */
+    externalFlow: kotlinx.coroutines.flow.Flow<*>? = null,
     modifier: Modifier = Modifier,
     scrollToTopSignal: Int = 0,
 ) {
@@ -243,6 +258,49 @@ fun ProfileScreen(
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0) {
             listState.animateScrollToItem(0)
+        }
+    }
+
+    /**
+     * 「别处改了数据」→ 重算六项统计（缺陷 D41 场景②）。
+     *
+     * ## 症状与为什么本页也需要
+     *
+     * 本页统计来自 `statsProvider.load()`（`DaoProfileStats`，**一次性 suspend 快照**），
+     * 只在三处重算：首屏 `LaunchedEffect(Unit)`、切周期、点刷新按钮、以及 `data.restored`。
+     *
+     * 于是「用户页在前台常驻，别处/后台改了课程或待办」时数字不更新。实测：
+     * 库里课程 4 门，本页仍显示 3（本轮修前复现）。
+     *
+     * **切页回来是好的**（组合被销毁 → `LaunchedEffect(Unit)` 重跑），所以这处比待办页
+     * 轻；但「页签常驻」这一档确实坏，且用户已经能感知（回到本页时若组合未被销毁就停旧）。
+     *
+     * ## 为什么用快照信号而不是把 `statsProvider` 改成 Flow
+     *
+     * 六项统计是**跨四张表聚合**（todo / course / deliverable / project）且带周期换算，
+     * 没有单条 SQL 能表达；改成 Flow 要在 `DaoProfileStats` 里手写多表 combine + 聚合，
+     * 改动面大且会把「统计口径」这一层从「一次算完」拆成「增量维护」，回归风险高。
+     * 因此复用同一条粗粒度信号：**一变就整块重算**（本地毫秒级）。
+     */
+    val externalChange = externalFlow
+    LaunchedEffect(externalChange) {
+        val flow = externalChange ?: return@LaunchedEffect
+        var first = true
+        flow.collect {
+            // 首次发射是订阅瞬间的当前值，首屏那条 LaunchedEffect 已经算过同样的库，
+            // 跳过以免刚进页就白刷一次（40 §5.5 只要求「进页算一次」）。
+            if (first) {
+                first = false
+                return@collect
+            }
+            statsRefreshing = true
+            runCatching {
+                val snapshot = statsProvider.load()
+                stats = aggregateFor(snapshot, period)
+                storageText = StorageEstimate.format(snapshot.totalStorageBytes())
+                statsError = false
+            }.onFailure { statsError = true }
+            statsRefreshing = false
         }
     }
 
@@ -1059,6 +1117,24 @@ private fun CompletionRing(
         ),
         label = "ringProgress",
     )
+    // ── D40：刷新时的呼吸态（原项目 `RingComponents.kt:161-172`）──
+    //
+    // 原项目：`loading` 时**整环 alpha 0.4 ↔ 1 往返**，周期取 `t.breathPeriod`。
+    // 修复前 `refreshing` 只把 target 设为 0，环「重新画一遍」——没有「正在算」的活感。
+    //
+    // 周期沿用待办呼吸色条的 1.6s：两处「正在发生」的脉动同频更像同一个设计语言
+    // （规格 C-09:94 给的是 1.6s，原项目环形图用 `breathPeriod` 令牌，本工程没这个令牌）。
+    val breath = rememberInfiniteTransition(label = "ring-breath")
+    val breathAlpha by breath.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "ring-breath-alpha",
+    )
+    val ringAlpha = if (refreshing) breathAlpha else 1f
     // 令牌是 @Composable 访问器；Canvas 的 DrawScope lambda 不是组合上下文，
     // 必须先在外层把令牌取成局部值再进绘图作用域。
     val ringSize = Tokens.Dim.ringChartSize
@@ -1069,7 +1145,7 @@ private fun CompletionRing(
         modifier = Modifier.size(ringSize),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(ringSize)) {
+        Canvas(modifier = Modifier.size(ringSize).graphicsLayer { alpha = ringAlpha }) {
             val stroke = ringStroke.toPx()
             val inset = stroke / 2f
             val arcSize = Size(size.width - stroke, size.height - stroke)

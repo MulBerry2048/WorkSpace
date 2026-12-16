@@ -3,6 +3,12 @@ package com.workspace.timetable.ui.screens.profile
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -227,25 +233,44 @@ fun AboutScreen(
                 }
 
                 // ── 构建信息卡（条件出现，44 第一部分 §3）──────────────────
-                if (buildInfoExpanded) {
-                    Spacer(modifier = Modifier.height(Tokens.Dim.space5))
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        BuildInfoCard(
-                            density = density,
-                            modifier = if (screenWidthDp >= 600) {
-                                Modifier.widthIn(max = Tokens.Dim.contentMaxWidth)
-                            } else {
-                                Modifier
-                            },
-                            onLongPressCopy = { key, value ->
-                                copyToClipboard(
-                                    label = key,
-                                    text = value,
-                                    successText = FIELD_COPIED,
-                                    failText = FIELD_COPY_FAILED,
-                                )
-                            },
-                        )
+                //
+                // D40：补展开/收起动画（原项目 `AboutScreen.kt:171-190`）：
+                // `fadeIn + expandVertically`（160ms）/ `fadeOut + shrinkVertically`。
+                // 修复前是纯 `if (buildInfoExpanded)` —— 连点版本号 5 次后卡片**瞬间撑开**，
+                // 把下方内容顶下去，没有高度过渡。
+                AnimatedVisibility(
+                    visible = buildInfoExpanded,
+                    enter = fadeIn(tween(Tokens.Motion.durationFastMs)) +
+                        expandVertically(
+                            animationSpec = tween(Tokens.Motion.durationFastMs),
+                            expandFrom = Alignment.Top,
+                        ),
+                    exit = fadeOut(tween(Tokens.Motion.durationFastMs)) +
+                        shrinkVertically(
+                            animationSpec = tween(Tokens.Motion.durationFastMs),
+                            shrinkTowards = Alignment.Top,
+                        ),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(modifier = Modifier.height(Tokens.Dim.space5))
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            BuildInfoCard(
+                                density = density,
+                                modifier = if (screenWidthDp >= 600) {
+                                    Modifier.widthIn(max = Tokens.Dim.contentMaxWidth)
+                                } else {
+                                    Modifier
+                                },
+                                onLongPressCopy = { key, value ->
+                                    copyToClipboard(
+                                        label = key,
+                                        text = value,
+                                        successText = FIELD_COPIED,
+                                        failText = FIELD_COPY_FAILED,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
 

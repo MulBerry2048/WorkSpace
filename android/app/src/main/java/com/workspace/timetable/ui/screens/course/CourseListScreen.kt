@@ -1,9 +1,13 @@
 package com.workspace.timetable.ui.screens.course
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -475,12 +480,33 @@ private fun CourseRowView(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    // ── D40：长按「已抓住」视觉反馈（原项目 `CourseListScreen.kt:563-572`）──
+    //
+    // 原项目：`highlighted` 时行底色转 `primarySoft`（`animateColorAsState` +
+    // `tween(durationFast)`），同处还有 1dp 内缩 `animateDpAsState`。
+    // 修复前这里只有 `combinedClickable`，**按住行时没有任何视觉反馈**——
+    // 用户不确定是否触发成功，只能等对话框弹出。
+    //
+    // 用 `interactionSource.collectIsPressedAsState()` 而不是自己记 `pressed` 状态：
+    // 后者在手指滑出行的边界时不会复位，会留下「一直高亮」的残留。
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val highlight by animateColorAsState(
+        targetValue = if (pressed) Tokens.Color.primarySoft else Color.Transparent,
+        animationSpec = tween(durationMillis = Tokens.Motion.durationFastMs),
+        label = "course-row-highlight",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             // 无节次数据时行降为单行（16 §7）
             .heightIn(min = if (row.hasSubtitle) Tokens.Dim.listrowHeight2line else Tokens.Dim.listrowMin)
-            .combinedClickableCompat(onClick = onClick, onLongClick = onLongClick),
+            .background(highlight)
+            .combinedClickableCompat(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                interactionSource = interactionSource,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 左侧色条：宽 3dp、满行高、圆角 2dp、颜色随课程
@@ -546,8 +572,16 @@ private fun UndoBar(onUndo: () -> Unit, onTimeout: () -> Unit) {
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun Modifier.combinedClickableCompat(onClick: () -> Unit, onLongClick: () -> Unit): Modifier =
-    this.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+private fun Modifier.combinedClickableCompat(
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    interactionSource: MutableInteractionSource? = null,
+): Modifier = this.combinedClickable(
+    interactionSource = interactionSource,
+    indication = null,
+    onClick = onClick,
+    onLongClick = onLongClick,
+)
 
 private val GROUP_HEADER_HEIGHT = 40.dp
 private val FOOTER_HEIGHT = 44.dp

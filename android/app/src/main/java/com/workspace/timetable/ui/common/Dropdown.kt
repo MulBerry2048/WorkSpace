@@ -1,5 +1,7 @@
 package com.workspace.timetable.ui.common
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,11 +23,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,12 +82,45 @@ fun DropdownMenuCard(
     val idealHeight = rowHeight * visibleRows + 16.dp // 上下各 8dp 内边距
     val height = minOf(idealHeight, maxHeight)
 
+    // D40：展开进度 0 → 1（160ms 标准缓动，见下方 modifier 的说明）
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { expanded = true }
+    val dropProgress by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = Tokens.Motion.durationBaseMs,
+            easing = Tokens.Motion.easeStandard,
+        ),
+        label = "dropdown-expand",
+    )
+
     Column(
         modifier = modifier
             .widthIn(min = 160.dp)
             .heightIn(max = height)
             .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
             .background(Tokens.Color.bgSurface)
+            // ── D40：进出场动画（本文件头 L42-43 的规格，此前**未实现**）──
+            //
+            // 规格原文：
+            // > 进出动画：从高度 0 → 目标高，**锚点为顶部**（向上展开会与字段重叠），
+            // > 160ms 标准缓动；关闭时反向 120ms；进出都带 0.96 → 1 的透明度淡入
+            // > （不做位移，避免与字段抢视线）
+            //
+            // 为什么「不做位移」：锚定浮层紧贴字段，位移会让它与字段之间出现一条缝，
+            // 观感像「菜单从字段里抽出来」；而高度展开是从字段底边「长出来」，
+            // 位置感最强。原项目 `WkAnchoredDropdown` 也是这个做法（`PickerComponents.kt:780`）。
+            //
+            // 「锚点为顶部」的实现：`transformOrigin` 默认就是顶部居中，
+            // 配合 `scaleY` 从 0 起才是「从顶部长出来」；若用 `animateContentSize`
+            // 会从中心展开，与规格不符。
+            .graphicsLayer {
+                // 0.96 → 1 透明度（规格 L43）
+                alpha = 0.96f + 0.04f * dropProgress
+                // 高度 0 → 目标高（用 scaleY 达到「锚点顶部」的效果）
+                scaleY = dropProgress
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+            }
             // 上下边缘各留 8dp（05 §4.1：不留会露出白线）
             .padding(vertical = Tokens.Dim.space3),
     ) {

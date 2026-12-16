@@ -1,5 +1,12 @@
 package com.workspace.timetable.ui.screens.course
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +36,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -693,12 +705,59 @@ private fun ProgressOverlay(main: String, sub: String) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // 环形进度位（不显示百分比，17 §4.3）
-            Box(
-                modifier = Modifier
-                    .size(Tokens.Dim.ringSize)
-                    .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
-                    .border(Tokens.Dim.ringStroke, Tokens.Color.primary, RoundedCornerShape(Tokens.Dim.radiusFull)),
+            //
+            // ── D40：补「不定进度环」的旋转（原项目 `RingComponents.kt:257-266`）──
+            //
+            // 原项目：整环 1.0s 线性旋转（`infiniteRepeatable(tween(1000, LinearEasing),
+            // RepeatMode.Restart)`，0 → 360）；导入页该位置传 `progress = null` 表示不定进度。
+            // 修复前这里是**静态描边圆**（`Box.size(ringSize).border(...)`），
+            // 既无旋转也无扫描 —— 用户会以为卡死。
+            //
+            // 实现：用 `rotate` 修饰符转一个「缺口环」——整环旋转在视觉上等于不动，
+            // 所以必须画成有一段的弧才看得出在转（原项目也是画扫描弧，不是转整圆）。
+            // 令牌是 @Composable 访问器；Canvas 的 DrawScope lambda 不是组合上下文，
+            // 必须先在外层取成局部值再进绘图作用域。
+            val trackRingColor = Tokens.Color.primary15
+            val arcRingColor = Tokens.Color.primary
+            val ringSizeDp = Tokens.Dim.ringSize
+            val ringStrokeDp = Tokens.Dim.ringStroke
+            val spin = rememberInfiniteTransition(label = "import-ring-spin")
+            val angle by spin.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1000, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "import-ring-angle",
             )
+            Canvas(
+                modifier = Modifier
+                    .size(ringSizeDp)
+                    .rotate(angle),
+            ) {
+                val stroke = ringStrokeDp.toPx()
+                // 轨道：整圈浅色
+                drawArc(
+                    color = trackRingColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = Offset(stroke / 2f, stroke / 2f),
+                    size = Size(size.width - stroke, size.height - stroke),
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+                // 扫描弧：约 1/4 圈主色，随角度整体旋转
+                drawArc(
+                    color = arcRingColor,
+                    startAngle = -90f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(stroke / 2f, stroke / 2f),
+                    size = Size(size.width - stroke, size.height - stroke),
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            }
             Spacer(Modifier.height(Tokens.Dim.space4))
             Text(text = main, style = Tokens.Type.body, color = Tokens.Color.textPrimary)
             Spacer(Modifier.height(Tokens.Dim.space1))
