@@ -87,12 +87,43 @@ internal fun TimetableBody(
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        // ── 三层共用的「背景统一度」动画（D23，原项目第 90 轮）──
+        //
+        // 用户原话（原项目记录）：「长按进入拖动的时候背景统一一下不要间隔分明了，
+        // 等到结束拖动之后再淡入颜色。」
+        //
+        // 三层周底色的相位是交错的（主表头 0 / 星期表头 1 / 内容层 0），竖着看是
+        // 「铺/不铺/铺」的斑马纹。长按时把 `unify` 从 0 推到 1 → 斑马纹被填平成整块；
+        // 抬手后按**更长**的时长淡回交错（用户要的「之后再淡入颜色」）。
+        //
+        // 时长/缓动逐字照原项目 `CourseTableScreen.kt:747-754`：
+        //   进 = `durationBase` 240ms + `easeAccelerate`
+        //   出 = `durationSlow` 320ms + `easeDecelerate`
+        // 修理前这里恒传 0f（`unify` 参数零消费者），长按完全看不出背景变化。
+        val scrubUnify by animateFloatAsState(
+            targetValue = if (state.weekScrubMode) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = if (state.weekScrubMode) {
+                    Tokens.Motion.durationBaseMs
+                } else {
+                    Tokens.Motion.durationSlowMs
+                },
+                easing = if (state.weekScrubMode) {
+                    Tokens.Motion.easeAccelerate
+                } else {
+                    Tokens.Motion.easeDecelerate
+                },
+            ),
+            label = "week-scrub-unify",
+        )
+
         WeekHeader(
             state = state,
             axisWidth = axisWidth,
             columnWidth = columnWidth,
             columns = columns,
             scrolledFromTop = scroll.value > stickyThresholdPx,
+            scrubUnify = scrubUnify,
         )
 
         if (showSkeleton) {
@@ -112,6 +143,7 @@ internal fun TimetableBody(
                 columns = columns,
                 rowHeight = rowHeight,
                 scroll = scroll,
+                scrubUnify = scrubUnify,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -130,6 +162,7 @@ private fun WeekHeader(
     columnWidth: Dp,
     columns: List<Int>,
     scrolledFromTop: Boolean,
+    scrubUnify: Float,
 ) {
     val density = LocalDensity.current
     val contentWidth = columnWidth * columns.size.coerceAtLeast(1)
@@ -140,6 +173,7 @@ private fun WeekHeader(
         contentWidth,
         axisWidth,
         state.semesterWeeks,
+        scrubUnify,
     ) {
         with(density) {
             WeekBandMath.bandsFor(
@@ -150,7 +184,7 @@ private fun WeekHeader(
                 viewportWidth = (axisWidth + contentWidth).toPx(),
                 maxWeek = state.semesterWeeks,
                 phase = 0,
-                unify = 0f,
+                unify = scrubUnify,
             )
         }
     }
@@ -165,6 +199,7 @@ private fun WeekHeader(
         contentWidth,
         axisWidth,
         state.semesterWeeks,
+        scrubUnify,
     ) {
         with(density) {
             WeekBandMath.bandsFor(
@@ -175,7 +210,7 @@ private fun WeekHeader(
                 viewportWidth = (axisWidth + contentWidth).toPx(),
                 maxWeek = state.semesterWeeks,
                 phase = 1,
-                unify = 0f,
+                unify = scrubUnify,
             )
         }
     }
@@ -301,6 +336,7 @@ private fun GridBody(
     columns: List<Int>,
     rowHeight: Dp,
     scroll: androidx.compose.foundation.ScrollState,
+    scrubUnify: Float,
     modifier: Modifier = Modifier,
 ) {
     val contentWidth = columnWidth * columns.size.coerceAtLeast(1)
@@ -315,8 +351,9 @@ private fun GridBody(
     // phase = 0：内容层按奇数周铺底。主表头/星期表头用 phase = 1，
     // 三层竖着看才是「铺 / 不铺 / 铺」（10 §2.8 L252）。
     //
-    // `unify` 传 0：band 的 (left,right,alpha) 完全不随 translateX 变化，
-    // 符合原项目第 93 轮锁定的性质 2。
+    // `unify` 是长按滑条态的「背景统一度」（D23）：传 0 时 band 的 (left,right,alpha)
+    // 完全不随 translateX 变化，符合原项目第 93 轮锁定的性质 2；长按时 0→1 把斑马纹
+    // 填平成整块（用户在长按那一刻要的「背景统一」）。
     val density = LocalDensity.current
     val weekBands = remember(
         state.syncBaseWeek,
@@ -324,6 +361,7 @@ private fun GridBody(
         contentWidth,
         axisWidth,
         state.semesterWeeks,
+        scrubUnify,
     ) {
         with(density) {
             WeekBandMath.bandsFor(
@@ -334,7 +372,7 @@ private fun GridBody(
                 viewportWidth = (axisWidth + contentWidth).toPx(),
                 maxWeek = state.semesterWeeks,
                 phase = 0,
-                unify = 0f,
+                unify = scrubUnify,
             )
         }
     }
@@ -352,6 +390,24 @@ private fun GridBody(
                 val dtMs = if (lastNanos == 0L) 16f else (now - lastNanos) / 1_000_000f
                 lastNanos = now
                 state.stepFlingFrame(dtMs, tier.decayPerMs, tier.stopPxS)
+            }
+        }
+    }
+
+    // ── 滑条切周的位移滑动（D33）──
+    //
+    // 拖动滑条每跨一周，位移要**滑到**该周居中而不是瞬切（原项目第 87 轮：
+    // 「在长按周次显示滑块的时候，滑动过程中切周不要瞬切」）。
+    // 复用同一个 `translationPx` 位移通道，因此**不新增**任何绘制消费者
+    // ——D37 修好的平移链路（内容层 graphicsLayer / 网格平铺 / WeekBandLayer）原样生效。
+    LaunchedEffect(state.scrubSlideRunning) {
+        if (!state.scrubSlideRunning) return@LaunchedEffect
+        var lastNanos = 0L
+        while (state.scrubSlideRunning) {
+            withFrameNanos { now ->
+                val dtMs = if (lastNanos == 0L) 16f else (now - lastNanos) / 1_000_000f
+                lastNanos = now
+                state.stepScrubSlide(dtMs)
             }
         }
     }

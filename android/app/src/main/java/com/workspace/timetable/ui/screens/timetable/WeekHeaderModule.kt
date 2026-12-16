@@ -8,18 +8,23 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,10 +37,16 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.workspace.timetable.system.haptic.haptics
+import com.workspace.timetable.ui.common.HapticTier
 import com.workspace.timetable.ui.screens.timetable.logic.HeaderSlotMath
+import com.workspace.timetable.ui.screens.timetable.logic.WeekScrub
 import com.workspace.timetable.ui.screens.timetable.state.CourseTableState
 import com.workspace.timetable.ui.tokens.Tokens
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -65,6 +76,27 @@ import kotlin.math.roundToInt
  * 位移是**连续量**、半格时同时露出两周。单份标题在哪一帧换文案都会「跳」，
  * 而用户要的正是「像时间轴的日一样跟随」。三份各自挂在自己格子上，天然连续。
  *
+ * ## D43：蓝圆显隐改**几何可见性**
+ *
+ * 判据见 [HeaderSlotMath.systemWeekVisible]：本周那一屏与视口有交集（哪怕 1px）就淡出。
+ * 修复前用 `visualWeek == systemWeek`（离散相等），拖动到半格时本周已部分可见、
+ * 但 `visualWeek` 仍是旧值 → 圆还在显示，而原项目那时已淡出。
+ *
+ * 圆的绘制也对齐原项目 `:2461-2508`：直径 = 40dp × 0.78 = **31.2dp** 实心
+ * `colorPrimary`，内含两行「回到 / 本周」（8sp / 9sp / Medium / `colorOnAccent`）。
+ * 修复前是一个 16dp、22% alpha 的浅色圆点、无文字——那不是「按钮」，是「装饰点」。
+ *
+ * ## D33：长按 400ms → 滑条（原项目第 75/82/87 轮）
+ *
+ * - 长按判定 **400ms**（`Tokens.Motion.longpressDelay`，05 §11 第 13 条禁用系统默认 500ms）；
+ * - 滑条置于模块**下半部**：高 `0.20H`、纵向偏移 `0.80H`（10 §2.5 L158）；
+ * - 拖动 → `WeekScrub.weekAtX` 换算周号 → 逐周切换 + 逐档轻震；
+ * - 抬手退出。
+ *
+ * **标题不上移**：任务书红线 + 原项目第 87 轮像素实测（模块 [282,392]、文字 [282,348]，
+ * 上方余量 0，任何上移都会被 `clipToBounds` 裁掉）。滑条因此放在文字下方那 12~22px 里，
+ * 两者同屏存在、互不重叠。
+ *
  * @param axisWidth 节次轴宽（= 模块高 = 第一格宽）
  * @param columnWidth 单列宽；`columnWidth × columns.size` = 七列区宽 = 一周步距
  */
@@ -80,6 +112,8 @@ internal fun WeekHeaderModule(
     val weekPxDp = columnWidth * columns.size.coerceAtLeast(1)
     val weekPx = with(density) { weekPxDp.toPx() }
     val insetPx = with(density) { Tokens.Dim.headerLabelInset.toPx() }
+    // 滑条轨道：左起节次轴宽、右至 8dp（`space3`），见 10 §2.5 L158
+    val trackPx = (weekPx - with(density) { Tokens.Dim.space3.toPx() }).coerceAtLeast(1f)
 
     // ── 槽位文字实测宽（首帧为空，第二帧到位）──
     // 必须实测：'第 1 周' 与 '第 19 周' 不等宽，字号放大后差更多；
@@ -98,10 +132,6 @@ internal fun WeekHeaderModule(
     )
 
     // ── D43：几何可见性（不是 visualWeek == systemWeek）──
-    //
-    // 判据见 [HeaderSlotMath.systemWeekVisible]：本周那一屏与视口有交集（哪怕 1px）就淡出。
-    // 修复前用 `visualWeek == systemWeek`（离散相等），拖动到半格时本周已部分可见、
-    // 但 `visualWeek` 仍是旧值 → 圆还在显示，而原项目那时已淡出。
     val systemWeekVisible = HeaderSlotMath.systemWeekVisible(
         systemWeek = state.systemWeek,
         baseWeek = state.syncBaseWeek,
@@ -119,30 +149,98 @@ internal fun WeekHeaderModule(
         label = "back-to-current-week-alpha",
     )
 
+    // ── D33：滑条淡入淡出（240ms 进 / 160ms 出，10 §2.5 L157）──
+    val scrubBarAlpha by animateFloatAsState(
+        targetValue = if (state.weekScrubMode) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (state.weekScrubMode) {
+                Tokens.Motion.durationBaseMs
+            } else {
+                Tokens.Motion.durationFastMs
+            },
+            easing = if (state.weekScrubMode) {
+                Tokens.Motion.easeDecelerate
+            } else {
+                Tokens.Motion.easeAccelerate
+            },
+        ),
+        label = "week-scrub-bar-alpha",
+    )
+
+    // ── 长按 400ms 判定 ──
+    //
+    // 为什么用「按下标志 + LaunchedEffect 计时」而不是 `awaitLongPressOrCancellation`：
+    // 后者取 `ViewConfiguration.longPressTimeoutMillis`（系统默认 **500ms**），
+    // 规格要求 400ms。而 `awaitEachGesture` 的块是受限协程作用域
+    // （`AwaitPointerEventScope`），里面不能 `withTimeoutOrNull` 包 `awaitPointerEvent`
+    // （编译报 Restricted suspending functions），所以计时必须放到组合层的普通协程里。
+    var pressed by remember { mutableStateOf(false) }
+    var downX by remember { mutableStateOf(0f) }
+    val hapticsGate = haptics
+    val longPressMs = Tokens.Motion.longpressDelay.inWholeMilliseconds
+
+    LaunchedEffect(pressed, trackPx) {
+        if (!pressed) return@LaunchedEffect
+        delay(longPressMs)
+        if (pressed && !state.weekScrubMode) {
+            // 手指位置 → 目标周：先对齐到该周，再进滑条态（原项目 :1863-1884 同序）
+            val target = WeekScrub.weekAtX(downX - axisPx, trackPx, state.semesterWeeks)
+            state.enterScrubMode(target)
+            // 进入滑条震一次：原项目 BottomNav 档（45ms/255）
+            hapticsGate.fire(HapticTier.Navigation)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(axisWidth)
             .clipToBounds()
-            .pointerInput(axisPx) {
+            .pointerInput(trackPx, axisPx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    // 第一格（= 节次轴宽）属于「回到本周」圆，不参与点跳周
+                    // 第一格（= 节次轴宽）属于「回到本周」圆，不参与长按 / 拖滑条 / 点跳周
                     // （原项目 :1996-2000 同一判据：点第一格不该跳到第 1 周）
                     if (down.position.x < axisPx) return@awaitEachGesture
+                    pressed = true
+                    downX = down.position.x
+                    var movedBeforeLongPress = false
                     while (true) {
                         val ev = awaitPointerEvent()
                         val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ch.pressed) break
+                        if (!ch.pressed) break // 抬手
+                        if (!state.weekScrubMode) {
+                            // 长按成立前就滑走 → 取消长按（不给「拖一下也进滑条」）
+                            if (abs(ch.position.x - downX) > viewConfiguration.touchSlop) {
+                                movedBeforeLongPress = true
+                                pressed = false
+                            }
+                        } else {
+                            // 滑条态：拖到哪周就跟到哪周，逐周切换 + 逐档轻震
+                            ch.consume()
+                            val dest = WeekScrub.weekAtX(
+                                ch.position.x - axisPx,
+                                trackPx,
+                                state.semesterWeeks,
+                            )
+                            if (state.updateScrubWeek(dest)) {
+                                hapticsGate.fire(HapticTier.Tick)
+                            }
+                        }
                     }
-                    // ── 点主表头 = 对齐到**手指所指那一周**（10 §3 L447）──
-                    //
-                    // 不能按 x 线性映射到 1..总周数（那是滑条轨道的语义）：
-                    // 界面上一次只显示一周，点 x=700 会跳到第 12 周，完全无法预测。
-                    // 查槽位命中区间；没命中（点在两个文字之间的空白）→ 退化为
-                    // 「视口里最接近的一周」，即可预测的兜底。
-                    val hit = hitRects.entries.firstOrNull { down.position.x in it.value }?.key
-                    state.jumpToWeek(hit ?: state.visualWeek)
+                    pressed = false
+                    if (state.weekScrubMode) {
+                        state.exitScrubMode()
+                    } else if (!movedBeforeLongPress) {
+                        // ── 点主表头 = 对齐到**手指所指那一周**（10 §3 L447）──
+                        //
+                        // 不能按 x 线性映射到 1..总周数（那是滑条轨道的语义）：
+                        // 界面上一次只显示一周，点 x=700 会跳到第 12 周，完全无法预测。
+                        // 查槽位命中区间；没命中（点在两个文字之间的空白）→ 退化为
+                        // 「视口里最接近的一周」，即可预测的兜底。
+                        val hit = hitRects.entries.firstOrNull { downX in it.value }?.key
+                        state.jumpToWeek(hit ?: state.visualWeek)
+                    }
                 }
             },
     ) {
@@ -192,11 +290,6 @@ internal fun WeekHeaderModule(
         //
         // 必须独立成层：放在槽位容器里会让它跟着「右锚点挤压」一起移动，
         // 而用户要求圆心恒在 40×40 正方形正中。
-        //
-        // 绘制对齐原项目 `:2461-2508`：直径 = 40dp × 0.78 = **31.2dp** 实心
-        // `colorPrimary`，内含两行「回到 / 本周」（8sp / 9sp / Medium / `colorOnAccent`）。
-        // 修复前是一个 16dp、22% alpha 的浅色圆点、无文字——那不是「按钮」，是「装饰点」；
-        // 且不可点区域是 48dp 的 touchMin，比圆本身大一圈，点边缘会跳周。
         Box(
             modifier = Modifier
                 .width(axisWidth)
@@ -228,6 +321,57 @@ internal fun WeekHeaderModule(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("回到", style = lineStyle, color = Tokens.Color.onAccent, maxLines = 1)
                         Text("本周", style = lineStyle, color = Tokens.Color.onAccent, maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        // ── 滑条（长按态，叠加在模块下半部）──
+        //
+        // 10 §2.5 L158：区高 = 40dp × 0.20、纵向偏移 = 40dp × 0.80。
+        // 模块高恒 40dp，所以滑条叠在模块内部、**不撑高布局**（原项目第 82 轮的纠错）。
+        if (scrubBarAlpha > 0.01f) {
+            val progress = WeekScrub.progressOf(
+                week = WeekScrub.shownWeek(state.scrubWeek, state.syncBaseWeek),
+                maxWeek = state.semesterWeeks,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(axisWidth * 0.20f)
+                    .offset(y = axisWidth * 0.80f)
+                    .padding(start = axisWidth, end = Tokens.Dim.space3)
+                    .graphicsLayer { alpha = scrubBarAlpha },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    // 轨道：6dp / 圆角 3dp / bgSubtle
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Tokens.Color.bgSubtle),
+                    )
+                    // 已填充：同尺寸 / primary
+                    Box(
+                        Modifier
+                            .fillMaxWidth(progress)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Tokens.Color.primary),
+                    )
+                    // 右端圆点：14dp 正圆 / primary
+                    Box(
+                        Modifier.fillMaxWidth(progress),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(Tokens.Color.primary),
+                        )
                     }
                 }
             }

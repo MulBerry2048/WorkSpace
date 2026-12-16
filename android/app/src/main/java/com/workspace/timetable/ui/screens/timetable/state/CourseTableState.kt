@@ -160,6 +160,30 @@ class CourseTableState {
     var translationPx: Float by mutableStateOf(0f)
         private set
 
+    // ═══ 长按滑条态（D33，原项目第 75 轮 / `CourseTableScreen.kt:734-756`）══════
+    /**
+     * 「滑条模式」是否成立：长按主表头 **400ms** 成立 → true，抬手 → false。
+     *
+     * 这个标志有两个消费者，两者必须同步：
+     * - 主表头模块：标题行上移 4dp + 滑条淡入（`TimetableBody` 内的动画）；
+     * - 三层周底色的 `unify`：240ms 填平斑马纹 / 320ms 淡回交错（D23）。
+     *
+     * 放在 state 里而不是 `remember`：`unify` 的动画要在**主表头那一层**算，
+     * 而它的目标值来自手势层（也在同一棵树的不同位置）。若各自 `remember`，
+     * 两处会拿到不同的实例、动画不同帧。
+     */
+    var weekScrubMode: Boolean by mutableStateOf(false)
+        private set
+
+    /**
+     * 滑条模式下「手指当前指到第几周」；**`-1` = 未开始**（原项目同一哨兵值）。
+     *
+     * 只在 [weekScrubMode] 为 true 时有意义。渲染层用它画进度与（未来）标题数字，
+     * 不要自己去解释 `-1`——统一走 `WeekScrub.shownWeek(...)`。
+     */
+    var scrubWeek: Int by mutableStateOf(-1)
+        private set
+
     /** 越界视觉位移（纵向），松手归零。 */
     var overscrollY: Float by mutableStateOf(0f)
 
@@ -317,6 +341,101 @@ class CourseTableState {
         if (clamped == currentWeek) return
         currentWeek = clamped
         syncBaseWeek = clamped
+    }
+
+    // ═══ 动作：长按滑条（D33）════════════════════════════════════════════
+
+    /**
+     * 进入滑条态（长按 400ms 成立时调用）。
+     *
+     * 原项目 `CourseTableScreen.kt:1858-1884` 的顺序：
+     * ① 手指位置 → 目标周；② `jumpToWeek(alignTo)`；③ `weekScrubMode = true`。
+     *
+     * 本工程的 `jumpToWeek` 是**瞬时对齐**（`translationPx = 0`），
+     * 原项目那一步是「A 动画滑过去」。这里的差异已在报告里登记：
+     * 新工程没有 A 动画设施（`WeekAnimA` 未复刻），瞬时对齐在长按成立那一刻
+     * 与滑条淡入（240ms）同时发生，观感上是「按下去、标题淡入滑条」，
+     * 不会出现原项目那种「先滑一整屏再出滑条」的两段。**已登记为待裁决点。**
+     *
+     * @param alignWeek 长按位置对应的目标周
+     */
+    fun enterScrubMode(alignWeek: Int) {
+        weekScrubMode = true
+        scrubSlideRunning = false
+        jumpToWeek(alignWeek)
+        scrubWeek = alignWeek.coerceIn(1, semesterWeeks)
+    }
+
+    /**
+     * 拖动滑条：手指指到的周变了才切（原项目「只在周号真的变化时才切」）。
+     *
+     * 切周**不瞬切**：位移按 220ms 的减速曲线滑到该周居中（`translationPx = 0`）。
+     * 曲线形状取「先快后慢」的二次减速，与 A 动画同形状、时长压缩到
+     * `SCRUB_SLIDE_MS`（原项目 `CourseTableScreen.kt:1924-1936` 的同一决策：
+     * 逐周连续拖动时不能用整屏 A 动画，那样每跨一周要 1 秒，严重滞后于手指）。
+     *
+     * @return 是否真的换了周（调用方据此决定要不要发一次逐档震动）
+     */
+    fun updateScrubWeek(week: Int): Boolean {
+        if (!weekScrubMode) return false
+        val clamped = week.coerceIn(1, semesterWeeks)
+        if (clamped == scrubWeek) return false
+        scrubWeek = clamped
+        commitWeek(clamped)
+        // 位移滑到该周居中。起点记为当前位移；已经在 0（未偏移）就不必起动画。
+        scrubSlideFromPx = translationPx
+        scrubSlideElapsedMs = 0f
+        scrubSlideRunning = scrubSlideFromPx != 0f
+        if (!scrubSlideRunning) translationPx = 0f
+        return true
+    }
+
+    /** 滑条态是否在播「切周滑动」（渲染层据此起帧循环）。 */
+    var scrubSlideRunning: Boolean by mutableStateOf(false)
+        private set
+
+    private var scrubSlideFromPx: Float = 0f
+    private var scrubSlideElapsedMs: Float = 0f
+
+    /**
+     * 切周滑动一帧；返回是否还在跑。
+     *
+     * 用 `graphicsLayer` 那一条位移通道（`translationPx`），因此**不新增**任何
+     * 绘制消费者——D37 修好的平移链路原样复用（红线：不得动它）。
+     */
+    fun stepScrubSlide(dtMs: Float): Boolean {
+        if (!scrubSlideRunning) return false
+        scrubSlideElapsedMs += dtMs.coerceIn(
+            WeekPagerMath.FRAME_DT_MIN_MS,
+            WeekPagerMath.FRAME_DT_MAX_MS,
+        )
+        val p = (scrubSlideElapsedMs / SCRUB_SLIDE_MS).coerceIn(0f, 1f)
+        // 二次减速：eased = 1 − (1 − p)²（与 A 动画同形状的减速段）
+        val inv = 1f - p
+        val eased = 1f - inv * inv
+        translationPx = scrubSlideFromPx * (1f - eased)
+        if (p >= 1f) {
+            translationPx = 0f
+            scrubSlideRunning = false
+            return false
+        }
+        return true
+    }
+
+    /**
+     * 退出滑条态（抬手）。
+     *
+     * 必须**强制把位移归零**：若抬手时切周滑动还没播完，`translationPx` 会残留
+     * 几十像素，而 `scrubWeek` 已经指向目标周——两者不同源会画出「周号是第 N 周、
+     * 画面停在半格」（10 §9 第 2 条警告的同一类故障）。
+     */
+    fun exitScrubMode() {
+        weekScrubMode = false
+        scrubWeek = -1
+        scrubSlideRunning = false
+        scrubSlideElapsedMs = 0f
+        scrubSlideFromPx = 0f
+        translationPx = 0f
     }
 
     // ═══ 动作：位移（拖动 / 惯性 / 归一化）══════════════════════════════
@@ -876,3 +995,13 @@ fun rememberCourseTableState(): CourseTableState {
  * 也就是 145px 的越界量在 300 ms 内剩不到 0.5px —— 与 420 ms 兜底超时留出 120 ms 余量。
  */
 private const val SPRING_OMEGA_RAD_S: Float = 21f
+
+/**
+ * 滑条切周时「位移滑到该周居中」的时长（ms）。
+ *
+ * 原项目 `CourseTableScreen.kt:1924-1936` 的定案：曲线形状照 A 动画（二次减速），
+ * 但**时长必须压缩**——A 动画对「跨 1 周」算出近 1 秒，而滑条是逐周连续拖动的，
+ * 每跨一周播 1 秒会严重滞后于手指、拖不动。原项目取 `SCRUB_SLIDE_MS = 220`。
+ */
+private const val SCRUB_SLIDE_MS: Float = 220f
+
