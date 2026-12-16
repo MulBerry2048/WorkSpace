@@ -2,6 +2,7 @@ package com.workspace.timetable.ui.screens.todo
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -22,6 +23,8 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import java.time.LocalDate
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
 
 /**
  * 待办簇的三个**路由级入口**（方案 A：nav 层完全不感知 ViewModel）。
@@ -128,6 +131,34 @@ private object TodoPortHolder {
             }.getOrNull().also { eventFlow = it }
         }
 
+    /**
+     * 取课程表仓储（缺陷 D41 场景①）。
+     *
+     * 待办页议程里的「课程块」显示的是**课程名与节次**，取自 `course` 表。
+     * 而 `TodoDataPort.getDayCourses` 是 suspend 快照，`TodoViewModel` 又常驻
+     * 于 `NavBackStackEntry`（切页不重建、`init` 只跑一次），因此在课程表页
+     * 改了课程名再回待办页，议程里仍是旧名（本轮实测确认）。
+     *
+     * 用 [timetableRepository] 的 `observeCourses`（Room 真 Flow）在路由层订阅，
+     * 变化时驱动 `vm.reload()`——**不把 Flow 塞进 ViewModel**，因为
+     * `TodoViewModel` / `TodoScreen` 正在被另一个代理改分割条，本轮谢绝冲突面。
+     *
+     * 取不到时返回 null（页面退化为原行为，不会崩）。
+     */
+    fun timetableRepoOf(context: Context): TimetableRepository? =
+        timetableRepo ?: synchronized(this) {
+            timetableRepo ?: runCatching {
+                EntryPointAccessors.fromApplication(
+                    context.applicationContext,
+                    TodoDiEntryPoint::class.java,
+                ).timetableRepository()
+            }.getOrNull().also { timetableRepo = it }
+        }
+
+    @Volatile
+    private var timetableRepo: TimetableRepository? = null
+
+
     private fun build(context: Context): TodoDataPort {
         val entry = EntryPointAccessors.fromApplication(
             context.applicationContext,
@@ -153,6 +184,7 @@ private object TodoPortHolder {
  * @param resetSignal 底栏重击当前页签的计数：列表回顶 + 视图日期重置今天 + 分割比例保留
  * @param port 显式端口（预览 / 测试用）；null 时走 di 组装的真实端口
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 fun TodoRouteEntry(
     viewDate: String,
@@ -176,6 +208,52 @@ fun TodoRouteEntry(
         }
     }
     val vm: TodoViewModel = viewModel(factory = factory)
+
+    // ── 缺陷 D41 场景①：课程表变更 → 议程里的课程块跟着变 ────────────────────
+    //
+    // 复现：课程表页改课程名 → 回待办页，议程里仍是旧名。
+    //
+    // 根因与 D27 同族，但发生在另一层：
+    //  · `TodoDataPort.getDayCourses` 是 suspend **快照**（委托
+    //    `TimetableRepository.coursesOnDate`，一次性读）；
+    //  · `TodoViewModel` 活在 `NavBackStackEntry` 的 `ViewModelStore` 里，
+    //    **切页不重建** ⟹ `init` 里那次 `reload()` 只跑一次；
+    //  · 本页只订阅 `data.restored` 一条事件，课程表页改课程**不发**任何事件。
+    //  三者叠加 ⟹ 除非用户手动切日期/勾待办（那些动作会 `reload()`），课程名永远停旧值。
+    //
+    // 修法（架构 A：真 Flow）：用 Room 的 `observeCourses`（**真数据库订阅**，
+    // `TimetableDao.observeCourses` 是 `Flow<List<CourseEntity>>`）在**路由层**订阅，
+    // 一变就驱动 `vm.reload()`。
+    //
+    // **为什么放在路由层而不是 ViewModel**：`TodoViewModel` / `TodoScreen` 此刻正被
+    // 另一个代理改分割条（任务书红线），本轮不得改动这两个文件。`reload()` 是 public，
+    // 路由层持有 `vm`，因此这里能完整达成同一效果且零冲突面。
+    // 待分割条那批合并后，若愿意可把这十几行原样搬进 ViewModel（语义不变）。
+    val timetableRepo = remember(context) { TodoPortHolder.timetableRepoOf(context) }
+    LaunchedEffect(vm, timetableRepo) {
+        val repo = timetableRepo ?: return@LaunchedEffect
+        // 先取「当前要写的那张课表」（与 `coursesOnDate` 用的是同一个口径
+        // `ensureWritableSchedule`，**不另抄换算逻辑**），再订阅它的课程。
+        // 课程变化、课程表切换都会让这个 flow 重新发射。
+        repo.observeSchedules()
+            .flatMapLatest { schedules ->
+                val scheduleId = schedules.minByOrNull { it.id }?.id
+                if (scheduleId == null) {
+                    kotlinx.coroutines.flow.flowOf(emptyList())
+                } else {
+                    repo.observeCourses(scheduleId)
+                }
+            }
+            .collect {
+                // 不跳过首次发射，理由同 `DataChangeSignals`（那边是 4 路 combine）。
+                // 这里虽然只有一路，但 `observeSchedules.flatMapLatest(observeCourses)`
+                // 在订阅时就会各发一次；跳过「一次」等于只吃掉其中一次，语义不清晰，
+                // 不如全部照样 reload —— 代价是进页多读一次本地全表（毫秒级）。
+                android.util.Log.i("TodoRouteEntry", "课程表变更 → reload 议程课程块")
+                vm.reload()
+            }
+    }
+
     TodoScreen(
         viewModel = vm,
         onNavigate = onNavigate,

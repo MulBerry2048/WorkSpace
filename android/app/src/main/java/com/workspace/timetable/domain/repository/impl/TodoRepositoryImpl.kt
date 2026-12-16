@@ -42,6 +42,9 @@ class TodoRepositoryImpl @Inject constructor(
      */
     override fun observeOverdueCount(today: String): Flow<Int> = todoDao.observeOverdueCount(today)
 
+    /** 缺陷 D41：跨页数据变更信号，直接委托 DAO（不在仓储层 map，理由同 [observeOverdueCount]）。 */
+    override fun observeAllTodos(): Flow<List<TodoEntity>> = todoDao.observeAllTodos()
+
     /** 依据 03 §6.4 第 7 行。 */
     override suspend fun getTodo(id: Long): TodoEntity? = todoDao.getTodo(id)
 

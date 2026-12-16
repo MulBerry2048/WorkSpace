@@ -37,6 +37,17 @@ interface TodoRepository {
     /** 取全部待办（备份与统计用，**含软删行**）。（03 §6.4 第 12 行） */
     suspend fun getAllTodos(): List<TodoEntity>
 
+    /**
+     * 订阅**全部**待办（缺陷 D41：跨页数据变更信号）。
+     *
+     * 不服务任何页面的列表渲染，只服务「别的页改了待办 → 计划页/工程详情的
+     * 进度要跟着变」这条跨页刷新。与 [observeOverdueCount] 的区别：
+     * 那个按逾期口径过滤、只给角标用；这个不筛任何条件，任何一行变化都会发射。
+     *
+     * 含软删行：软删也是数据变化（工程分母要跟着变）。
+     */
+    fun observeAllTodos(): Flow<List<TodoEntity>>
+
     /** 软删待办。（03 §6.4 第 14 行） */
     suspend fun softDeleteTodo(id: Long, deletedAt: Long)
 

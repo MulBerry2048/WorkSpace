@@ -151,6 +151,20 @@ interface TodoDao {
     @Query("SELECT * FROM todo")
     suspend fun getAllTodos(): List<TodoEntity>
 
+    /**
+     * 订阅**全部**待办（缺陷 D41 场景③的变更信号源）。
+     *
+     * 用途与其它 `observe*` 都不同：不服务于某个页面的渲染，只服务于
+     * 「别的页面改了待办 → 计划页/工程详情的进度要跟着变」这条跨页刷新。
+     *
+     * 为什么不能复用 `observeDayCount` / `observeDoneCount`：那些按日期过滤，
+     * 而工程进度的分子分母是「工程关联的全部待办」，跨任意日期。
+     *
+     * 含软删行：软删也是数据变化，删除同样要刷新进度。
+     */
+    @Query("SELECT * FROM todo")
+    fun observeAllTodos(): Flow<List<TodoEntity>>
+
     /** 数全部已完成且未软删的条数。 */
     @Query("SELECT COUNT(*) FROM todo WHERE done = 1 AND deletedAt IS NULL")
     suspend fun countDoneTodos(): Int
