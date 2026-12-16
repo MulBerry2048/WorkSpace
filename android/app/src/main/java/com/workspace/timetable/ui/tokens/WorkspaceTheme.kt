@@ -83,7 +83,8 @@ fun WorkspaceTheme(
     content: @Composable () -> Unit,
 ) {
     // ① 同步选令牌：没有动画、没有异步、没有第二帧。这是「首帧不闪白」的关键一步。
-    val tokens = if (darkTheme) Tokens.Dark else Tokens.Light
+    //    `tokens` 必须在 ② 之后定义 —— 它要用运行时尺寸覆盖 `sizes2.sheetMaxHeight`，
+    //    见下面的 D50 说明。
 
     // ② 运行时令牌：依赖屏幕尺寸/窗口，必须在组合期按当前配置算，**不得编译期定死**。
     //    04 §9 第 7 条明写这个坑：--sheet-max-height 初值 0，不复算会把弹层压成 0 高，
@@ -94,6 +95,29 @@ fun WorkspaceTheme(
             screenWidthDp = configuration.screenWidthDp,
             screenHeightDp = configuration.screenHeightDp,
             density = configuration.densityDpi / 160f,
+        )
+    }
+
+    // ── D50：把运行时尺寸**真正接进令牌**（此前只算不用，弹层恒为 0 高）──
+    //
+    // 修复前：`val tokens = if (darkTheme) Tokens.Dark else Tokens.Light` 取的是
+    // **编译期常量令牌**，而 `SheetShell` 读的是 `Tokens.Dim.sheetMaxHeight`
+    // → `Tokens.current.sizes2.sheetMaxHeight`，那个字段的常量初值就是 `0.dp`
+    // （04 §9 第 7 条要求的「运行时按屏高 × 0.88 覆盖」从未接上）。
+    //
+    // 后果：`SheetShell` 的 `.heightIn(max = 0.dp)` 让面板高度恒为 0 ——
+    // **所有底部弹层（日期 / 时间 / 提醒 / 交付物 / 确认框）都只剩遮罩、完全不可见**。
+    // 实测（临时加日志读出）：修复前该值为 `0.0` dp，屏幕整片灰遮罩、无面板；
+    // 修复后为 `686.4` dp，面板正常显示（1080×2340 屏，屏高 780dp × 0.88）。
+    //
+    // 现在把 `runtimeDims.sheetMaxHeight`（屏高 × 0.88，最小 96dp）写回令牌，
+    // 与 `LocalRuntimeDims` 同源，两条读取路径拿到同一个值。
+    //
+    // 用 `remember` 缓存：`tokens.copy` 每帧都造一个新对象会让整棵子树重组。
+    val tokens = remember(darkTheme, runtimeDims) {
+        val base = if (darkTheme) Tokens.Dark else Tokens.Light
+        base.copy(
+            sizes2 = base.sizes2.copy(sheetMaxHeight = runtimeDims.sheetMaxHeight),
         )
     }
 

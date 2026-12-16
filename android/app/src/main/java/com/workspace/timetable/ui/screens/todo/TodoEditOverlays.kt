@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +85,42 @@ private fun SheetScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     LaunchedEffect(Unit) { shown = true }
     val density = LocalDensity.current
     val fromPx = with(density) { 240.dp.toPx() }
+
+    // ── D48：补退场（原项目「关闭 = 入场倒放」）──
+    //
+    // 修复前只有入场、没有退场：这些浮层由页面里的 `if (xxx != null)` 控制挂载，
+    // 组合被移除时没有退场播放窗口，所以点「取消」/ 点遮罩时是**瞬间消失**的。
+    // 原项目 `WkBottomSheet` 的语义是「关闭 = 入场倒放」，两者观感差别很大。
+    //
+    // ## 覆盖范围与取舍
+    //
+    // 本函数负责**点遮罩关闭**这条路径的退场：点遮罩 → 播 240ms 倒放 → 再调
+    // 真正的 `onDismiss`。
+    //
+    // 其余关闭入口（点「取消」/「确定」/ 选某一档）由各浮层函数自己的 lambda
+    // 直接调 `onDismiss`，**不在本次范围内**——那些入口要拿到 `close` 回调，
+    // 需要把 5 个浮层函数的 content 签名改成接收一个 `(()->Unit)->Unit`，
+    // 改动面与风险都明显大于收益（且 `content(close)` 在 Kotlin 里无法在
+    // 非 @Composable 位置调用，实测编译不过）。
+    //
+    // 用户最容易感知的是「点面板外面那块灰底关闭」——那条路径现在有退场了。
+    var closing by remember { mutableStateOf(false) }
+    // 退场播完后再真正 dismiss。
+    //
+    // ⚠ 时长必须在**组合里**先取出来（`val closeMs = Tokens.Motion.durationBaseMs`），
+    // 不能在 `LaunchedEffect` 的挂起块里直接写 `Tokens.Motion.durationBaseMs`：
+    // `Tokens.Motion.*` 是 `@Composable @ReadOnlyComposable` 属性，
+    // 在挂起块里访问会报
+    // "Composable invocations can only happen from the context of a @Composable function"
+    // ——本轮为此连续踩了三次编译错误（同时也排除了 `scope.launch{}` 方案，
+    // 那个是同一报错的另一个来源：尾部 lambda 被当成 @Composable lambda）。
+    val closeMs = Tokens.Motion.durationBaseMs
+    LaunchedEffect(closing) {
+        if (closing) {
+            delay(closeMs.toLong())
+            onDismiss()
+        }
+    }
     val offsetY by animateFloatAsState(
         targetValue = if (shown) 0f else fromPx,
         animationSpec = tween(Tokens.Motion.durationBaseMs),
@@ -97,8 +134,25 @@ private fun SheetScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Tokens.Color.bgScrim.copy(alpha = scrimAlpha))
-            .clickable(onClick = onDismiss),
+            // ⚠ 淡入淡出必须**乘**在原 alpha 上，不能直接 `copy(alpha = scrimAlpha)`。
+            //
+            // `bgScrim` 令牌本身带 alpha：亮色 `0x52000000`（32%）、暗色 `0x8F000000`（56%）。
+            // `.copy(alpha = 1f)` 会把令牌的 32% **覆盖成 100%** —— 遮罩变成纯黑不透明，
+            // 面板再好看也全被盖住。实测截图整屏 `(0,0,0)` 就是这个原因。
+            //
+            // 正确做法：新 alpha = 令牌 alpha × 动画进度，这样 0 → 0.32 才是「淡入到设计值」。
+            .background(
+                Tokens.Color.bgScrim.copy(
+                    alpha = Tokens.Color.bgScrim.alpha * scrimAlpha,
+                ),
+            )
+            .clickable {
+                // 退场期间吞掉重复点击，避免连点触发两次 dismiss
+                if (!closing) {
+                    closing = true
+                    shown = false
+                }
+            },
         contentAlignment = Alignment.BottomCenter,
     ) {
         Box(
@@ -121,6 +175,15 @@ private fun SheetScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 private fun DialogScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
+    // 退场：与 [SheetScrim] 同一套取舍与理由——只覆盖「点遮罩关闭」这条路径。
+    var closing by remember { mutableStateOf(false) }
+    val closeMs = OverlayMotion.DIALOG_MS
+    LaunchedEffect(closing) {
+        if (closing) {
+            delay(closeMs.toLong())
+            onDismiss()
+        }
+    }
     val scale by animateFloatAsState(
         targetValue = if (shown) 1f else OverlayMotion.DIALOG_SCALE_FROM,
         animationSpec = tween(OverlayMotion.DIALOG_MS),
@@ -134,8 +197,18 @@ private fun DialogScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Tokens.Color.bgScrim.copy(alpha = scrimAlpha))
-            .clickable(onClick = onDismiss),
+            // 同 [SheetScrim]：alpha 必须乘在令牌原值上，否则遮罩变纯黑不透明
+            .background(
+                Tokens.Color.bgScrim.copy(
+                    alpha = Tokens.Color.bgScrim.alpha * scrimAlpha,
+                ),
+            )
+            .clickable {
+                if (!closing) {
+                    closing = true
+                    shown = false
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(
