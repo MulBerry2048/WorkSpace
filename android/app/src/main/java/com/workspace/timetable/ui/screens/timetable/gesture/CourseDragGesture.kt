@@ -179,6 +179,8 @@ internal fun Modifier.courseDrag(
  * @param block 挂手势的那一块
  * @param columnWidthPx 一列的实际像素宽
  * @param rowHeightPx 一节的实际像素高（**含捏合倍率**）
+ * @param bottomSpacerPx 网格底部额外落点区高度（px，0 = 无底垫）。
+ *   拖拽时页面把网格下方真的空出 120dp（10 §2.4 / §9-20），落点判定要认这块空间。
  */
 @Composable
 internal fun Modifier.courseDragFor(
@@ -186,6 +188,7 @@ internal fun Modifier.courseDragFor(
     block: com.workspace.timetable.ui.screens.timetable.model.CourseBlock,
     columnWidthPx: Float,
     rowHeightPx: Float,
+    bottomSpacerPx: Float = 0f,
 ): Modifier {
     val hapticsGate = com.workspace.timetable.system.haptic.haptics
     return courseDrag(
@@ -198,7 +201,9 @@ internal fun Modifier.courseDragFor(
             state.onDragArmed(block)
         },
         onDragStart = { state.onDragStart() },
-        onDrag = { off -> state.onDragMove(off.x, off.y, columnWidthPx, rowHeightPx) },
+        onDrag = { off ->
+            state.onDragMove(off.x, off.y, columnWidthPx, rowHeightPx, bottomSpacerPx)
+        },
         onDrop = { state.onDragDrop { id -> state.openDetailById(id) } },
         onCancel = { state.cancelDrag() },
         onArmedEnd = {

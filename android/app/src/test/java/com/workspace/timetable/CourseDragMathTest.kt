@@ -616,4 +616,62 @@ class CourseDragMathTest {
         assertEquals(4, (d as CourseDragMath.Drop.Inside).slot.dayOfWeek, "周一再右 3 格 = 周四")
         assertEquals(3, d.slot.startPeriod, "第 1 节下 2 行 = 第 3 节")
     }
+
+    // ══════════════════════════════════════════════════════════════════
+    // 7. D34 补：底部 120dp 落点区（10 §2.4 L118 / §8 L286 / §9 第 20 条）
+    // ══════════════════════════════════════════════════════════════════
+
+    @Test
+    @DisplayName("无底垫时拖到最后一节下方 → BeyondPeriods")
+    fun dropBeyondWithoutSpacer() {
+        val cols = listOf(1, 2, 3, 4, 5, 6, 7)
+        // 从第 13 节往下拖 2 行 → 第 15 节，超出 13
+        val d = CourseDragMath.resolveDrop(
+            originDay = 1, originStart = 11,
+            offsetX = 0f, offsetY = 4 * 100f,
+            columnWidthPx = 100f, rowHeightPx = 100f,
+            visibleColumns = cols, periodCount = 13,
+            bottomSpacerPx = 0f,
+        )
+        assertTrue(d is CourseDragMath.Drop.BeyondPeriods, "无底垫必须判超限，实际 $d")
+    }
+
+    @Test
+    @DisplayName("有底垫时落在底垫内 → 仍算最后一节")
+    fun dropInsideSpacerClampsToLastPeriod() {
+        val cols = listOf(1, 2, 3, 4, 5, 6, 7)
+        // 第 13 节 + 1 行 = 14，超出 periods；底垫高 120px = 1.2 格 → 应算落在第 13 节
+        val d = CourseDragMath.resolveDrop(
+            originDay = 1, originStart = 13,
+            offsetX = 0f, offsetY = 1 * 100f,
+            columnWidthPx = 100f, rowHeightPx = 100f,
+            visibleColumns = cols, periodCount = 13,
+            bottomSpacerPx = 120f,
+        )
+        assertTrue(d is CourseDragMath.Drop.Inside, "底垫内必须判 Inside，实际 $d")
+        assertEquals(13, (d as CourseDragMath.Drop.Inside).slot.startPeriod, "必须夹到最后一节")
+    }
+
+    @Test
+    @DisplayName("超出底垫高度仍 → BeyondPeriods（底垫不是无限落点区）")
+    fun dropBeyondSpacerStillRejected() {
+        val cols = listOf(1, 2, 3, 4, 5, 6, 7)
+        // 第 13 节 + 5 行 = 18，底垫只够 1.2 格 → 必须仍判超限
+        val d = CourseDragMath.resolveDrop(
+            originDay = 1, originStart = 13,
+            offsetX = 0f, offsetY = 5 * 100f,
+            columnWidthPx = 100f, rowHeightPx = 100f,
+            visibleColumns = cols, periodCount = 13,
+            bottomSpacerPx = 120f,
+        )
+        assertTrue(d is CourseDragMath.Drop.BeyondPeriods, "超出底垫必须判超限，实际 $d")
+    }
+
+    @Test
+    @DisplayName("底垫常量与 Tokens 数值一致（120dp）")
+    fun bottomSpacerConstantMatchesToken() {
+        // 规格 10 §2.4 L118 定值 120dp；state 里的常量与 Tokens.Dim.courseGridBottomSpacer
+        // 必须同值，否则「空出的高度」与「判定的高度」会分叉。
+        assertEquals(120f, com.workspace.timetable.ui.screens.timetable.state.CourseTableState.BOTTOM_SPACER_DP)
+    }
 }

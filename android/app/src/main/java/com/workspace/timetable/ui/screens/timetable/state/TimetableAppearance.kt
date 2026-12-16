@@ -39,6 +39,16 @@ data class TimetableAppearance(
     val gridRadiusDp: Int = CourseSecDefaults.GRID_RADIUS_DEFAULT,
     val blockTitleFontSizeSp: Int = CourseSecDefaults.GRID_TEXT_SIZE_DEFAULT,
     val blockOpacityPercent: Int = CourseSecDefaults.GRID_OPACITY_DEFAULT,
+    /**
+     * 拖拽时网格底部是否加 120dp 底垫（设置键 `timetable.<id>.gridBottomSpacer`）。
+     *
+     * 10 §9 第 20 条：「网格底垫（120dp）不得常开……只在有一块课被拿起时才占位」；
+     * 10 §9 §499：「底部底垫开关 `gridBottomSpacer`（`"false"` = 关）→ 拖拽时是否加 120dp」。
+     *
+     * 默认 `true`：规格 03 §368 只写了 `"true"` / `"false"` 两值，缺省按**开**处理
+     * （与 `gridLine` 的缺省开同一口径）。
+     */
+    val bottomSpacerEnabled: Boolean = true,
 ) {
 
     /**
@@ -66,6 +76,9 @@ data class TimetableAppearance(
             CourseSecDefaults.GRID_OPACITY_MIN,
             CourseSecDefaults.GRID_OPACITY_MAX,
         ),
+        // ⚠ 必须显式带上：`normalized()` 是**整份重建**，
+        // 漏掉任何字段都会被它的默认值静默覆盖（这是 copy 与构造的常见坑）。
+        bottomSpacerEnabled = bottomSpacerEnabled,
     )
 
     /**

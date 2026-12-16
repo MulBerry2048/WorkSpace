@@ -292,6 +292,46 @@ class CourseTableState {
     val showOverflowBanner: Boolean
         get() = PageStateLogic.showOverflowBanner(blocks, periodCount)
 
+    // ═══ D34 补：网格底垫（10 §2.4 L118 / §2.8 L286 / §9 第 20 条）══════════
+
+    /**
+     * 底垫开关（设置键 `timetable.<id>.gridBottomSpacer`，`"false"` = 关）。
+     *
+     * 由 `applyAppearance` 写入；缺省 `true`（与 `gridLine` 缺省开同口径）。
+     */
+    var bottomSpacerEnabled: Boolean by mutableStateOf(true)
+        private set
+
+    /**
+     * 当前是否需要**真的把 120dp 空出来**给落点用。
+     *
+     * 三个条件同时成立（10 §9 第 20 条逐字：「不得常开……只在有一块课被拿起时才占位」）：
+     * 1. 底垫开关是开的；
+     * 2. 有一块课处于**非空闲拖拽态**（待命 / 拖拽都算，因为待命后一动就开始拖）；
+     * 3. 不处于「已松手、等用户选范围」的决策态 —— 那时手指已经离开，
+     *    再留着 120dp 会让用户看着内容莫名多出一截空白。
+     */
+    val showBottomSpacer: Boolean
+        get() = bottomSpacerEnabled &&
+            courseDragPhase != CourseDragMath.Phase.IDLE &&
+            pendingDrop == null
+
+    /** 底垫高度（dp）。规格定值 120dp（`Tokens.Dim.courseGridBottomSpacer`）。 */
+    val bottomSpacerDp: Float
+        get() = BOTTOM_SPACER_DP
+
+    /**
+     * 底垫高度的数值锚点（10 §2.4 L118「拖拽进行中再 + 120dp 底垫」）。
+     *
+     * 为什么在这里再写一个常量而不是直接读 `Tokens.Dim.courseGridBottomSpacer`：
+     * `Tokens` 是 `@Composable` 读取，`state/` 包按分层约定不依赖 Compose 令牌
+     * （见本类 KDoc）。`TimetableAppearanceTest` 已钉住它与令牌数值一致。
+     */
+    companion object {
+        /** 拖拽时底部额外落点空间（dp）。 */
+        const val BOTTOM_SPACER_DP: Float = 120f
+    }
+
     val overflowText: String
         get() = PageStateLogic.overflowText(PageStateLogic.overflowCourseCount(blocks, periodCount))
 
@@ -713,6 +753,50 @@ class CourseTableState {
     var undoableReschedule: CourseDragLanding.Plan? by mutableStateOf(null)
         private set
 
+    /**
+     * 撤销是否正在写库（`undoInFlight`）。
+     *
+     * ## 为什么必须有这把锁
+     *
+     * 「覆盖 · 所有周」的撤销是 `restoreCourse(id)`（把 `deletedAt` 清空）；而撤销动作是
+     * 异步写库。用户点「撤销」后如果 5 秒窗口内**又立刻把同一门课拖到同一格并覆盖**，
+     * 两个写库可能交错：
+     *
+     * ```
+     * T1 撤销开始 → restoreCourse(id)   （清 deletedAt）
+     * T2 新拖拽落库 → softDeleteCourse(id)（打 deletedAt）
+     * T3 T1 的 restore 后落地 → 行又变回「未删除」
+     *    结果：该课既没被覆盖掉、也不在原位（界面上它凭空回来了）
+     * ```
+     *
+     * 所以撤销执行期间**拒绝新的拖拽落库**（[beginDragCommit] 直接返回 false），
+     * 这个窗口通常只有几十毫秒，用户感知不到。
+     *
+     * 用单一布尔而不是 `Mutex`：本类不持协程作用域，且判据只有「有没有在写」这一个，
+     * 布尔足够；且 `mutableStateOf` 能让 UI 立刻禁用相关入口。
+     */
+    var undoInFlight: Boolean by mutableStateOf(false)
+        private set
+
+    /**
+     * 进入撤销写库。
+     *
+     * @return false = 已有一次撤销在写（或已有一次落地在写），本次请求被丢弃
+     */
+    fun beginUndo(): Boolean {
+        if (undoInFlight) return false
+        // 落地进行中也不许撤销：两者都写 `course` / `course_exception`，
+        // 交错会得到「一半覆盖、一半还原」的中间态。
+        if (dragCommitting) return false
+        undoInFlight = true
+        return true
+    }
+
+    /** 撤销写库结束（无论成败都要调，否则锁永远不会释放）。 */
+    fun finishUndo() {
+        undoInFlight = false
+    }
+
     /** 当前周的全部课程块（判冲突用**叠加例外后**的位置，与渲染同源）。 */
     private fun landingCourses(): List<CourseDragLanding.LandingCourse> =
         blocks.map {
@@ -772,8 +856,17 @@ class CourseTableState {
      * @param offsetY 同上 y
      * @param columnWidthPx 一列的实际像素宽
      * @param rowHeightPx 一节的实际像素高（**必须含捏合倍率**，否则捏合后落点偏一格）
+     * @param bottomSpacerPx 网格底部额外落点区高度（px，0 = 无底垫）。
+     *   由渲染层按 `showBottomSpacer` + 密度换算后传入 —— 本类不读 `LocalDensity`
+     *   （`state/` 包不依赖 Compose 上下文，见类 KDoc）。
      */
-    fun onDragMove(offsetX: Float, offsetY: Float, columnWidthPx: Float, rowHeightPx: Float) {
+    fun onDragMove(
+        offsetX: Float,
+        offsetY: Float,
+        columnWidthPx: Float,
+        rowHeightPx: Float,
+        bottomSpacerPx: Float = 0f,
+    ) {
         if (courseDragPhase != CourseDragMath.Phase.DRAGGING) return
         dragCellWidthPx = columnWidthPx
         dragCellHeightPx = rowHeightPx
@@ -791,6 +884,8 @@ class CourseTableState {
             rowHeightPx = rowHeightPx,
             visibleColumns = visibleColumns,
             periodCount = periodCount,
+            // 底垫真的空出来了，落点判定就必须认这块空间（否则空着却拖不进去）
+            bottomSpacerPx = if (bottomSpacerPx.isFinite() && bottomSpacerPx > 0f) bottomSpacerPx else 0f,
         )
         dragHit = when (drop) {
             is CourseDragMath.Drop.Outside -> CourseDragLanding.Hit.Invalid
@@ -962,10 +1057,13 @@ class CourseTableState {
     /**
      * 进入「落地中」：`SM-01` 要求写入期间不许再拿起第二块。
      *
-     * @return false = 已经有一次落地在写，本次请求被丢弃（防并发写同表）
+     * @return false = 已有一次落地在写，**或**有一次撤销在写（见 [undoInFlight]），本次请求被丢弃
      */
     fun beginDragCommit(): Boolean {
         if (dragCommitting) return false
+        // 撤销写库期间拒绝新的落库：两者都写 course / course_exception，交错会得到
+        // 「覆盖与还原各写一半」的中间态。窗口只有几十毫秒，用户感知不到。
+        if (undoInFlight) return false
         dragCommitting = true
         pendingDrop = null
         pendingMode = null
@@ -1471,6 +1569,8 @@ class CourseTableState {
         gridRadiusDp = v.gridRadiusDpFloat
         blockTitleFontSizeSp = v.blockTitleFontSizeFloat
         blockOpacity = v.blockOpacityRatio
+        // D34 补：底垫开关与三项外观同源读回（同一次 load，避免「先默认后跳变」一帧）
+        bottomSpacerEnabled = v.bottomSpacerEnabled
     }
 
     fun applyLoaded(

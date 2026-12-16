@@ -184,6 +184,17 @@ class DaoCourseTableDataSource @Inject constructor(
         suspend fun intOf(key: String, def: Int): Int =
             // 键值是十进制字符串；非法内容用默认值，不抛异常
             runCatching { settingsStore.getString(key)?.toIntOrNull() }.getOrNull() ?: def
+        // 布尔键：规格 03 §368 只定义了 "true" / "false" 两值。
+        // **只有显式写成 "false" 才算关**——缺省（键不存在）按开处理，
+        // 与 `gridLine`「"0" = 关，缺省 = 开」同一口径（10 §499）。
+        suspend fun boolOf(key: String, def: Boolean): Boolean {
+            val raw = runCatching { settingsStore.getString(key) }.getOrNull() ?: return def
+            return when (raw.trim().lowercase()) {
+                "false", "0" -> false
+                "true", "1" -> true
+                else -> def
+            }
+        }
         return TimetableAppearance(
             gridRadiusDp = intOf(
                 SettingKeys.timetableGridRadius(timetableId),
@@ -196,6 +207,10 @@ class DaoCourseTableDataSource @Inject constructor(
             blockOpacityPercent = intOf(
                 SettingKeys.timetableGridOpacity(timetableId),
                 CourseSecDefaults.GRID_OPACITY_DEFAULT,
+            ),
+            bottomSpacerEnabled = boolOf(
+                SettingKeys.timetableGridBottomSpacer(timetableId),
+                def = true,
             ),
         )
     }

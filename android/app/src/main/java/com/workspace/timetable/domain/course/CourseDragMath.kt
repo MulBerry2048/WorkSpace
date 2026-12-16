@@ -211,6 +211,10 @@ object CourseDragMath {
      * @param rowHeightPx 一节的实际像素高
      * @param visibleColumns 当前可见列序
      * @param periodCount 每天节数
+     * @param bottomSpacerPx 网格底部额外落点区高度（px，0 = 无底垫）。
+     *   拖拽时页面会把网格下方真的空出 120dp（10 §2.4 L118 / §8 L286 / §9 第 20 条），
+     *   落在**这块空白里**必须仍然算「最后一节」，否则用户拖到那 120dp 上松手会得到
+     *   「目标节次超出范围」——白白空出空间却用不上。
      */
     fun resolveDrop(
         originDay: Int,
@@ -221,6 +225,7 @@ object CourseDragMath {
         rowHeightPx: Float,
         visibleColumns: List<Int>,
         periodCount: Int,
+        bottomSpacerPx: Float = 0f,
     ): Drop {
         val periods = periodCount.coerceAtLeast(1)
         val curCol = visibleColumns.indexOf(originDay)
@@ -236,8 +241,18 @@ object CourseDragMath {
         if (rawCol !in visibleColumns.indices) return Drop.Outside
         // 往上拖出网格顶（含星期表头区）→ 无效
         if (rawRow < 1) return Drop.Outside
-        // 往下拖出最后一节 → 节次超限（文案与「请拖到格子内」不同，见 Hit.OutOfRange）
-        if (rawRow > periods) return Drop.BeyondPeriods
+        if (rawRow > periods) {
+            // 底垫内（最后一节下方那 120dp）→ 仍算落在最后一节
+            if (bottomSpacerPx > 0f && rowHeightPx.isFinite() && rowHeightPx > 0f) {
+                val spacerCells = bottomSpacerPx / rowHeightPx
+                val overCells = (originStart + rowDelta) - periods
+                // overCells 是「落到超出最后一节多少格」；底垫覆盖的格数按高度折算
+                if (overCells <= spacerCells) {
+                    return Drop.Inside(Slot(visibleColumns[rawCol], periods))
+                }
+            }
+            return Drop.BeyondPeriods
+        }
 
         return Drop.Inside(Slot(visibleColumns[rawCol], rawRow))
     }

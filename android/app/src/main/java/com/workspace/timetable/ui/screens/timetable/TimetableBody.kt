@@ -344,7 +344,28 @@ private fun GridBody(
     modifier: Modifier = Modifier,
 ) {
     val contentWidth = columnWidth * columns.size.coerceAtLeast(1)
+    /**
+     * 网格内容高 = R × P（10 §2.4）。
+     *
+     * **本变量不含底垫**，且必须保持如此：它同时供
+     * `WeekBandLayer(height = contentHeight)`（周底色）、今日竖条、内容层三处使用，
+     * 而 D37 刚修好的平移链路与周底色的 `height` 是耦合的（红线：不许改这个耦合）。
+     */
     val contentHeight = rowHeight * state.periodCount
+    // D34 补：拖拽时底部额外落点空间（10 §2.4 L118「拖拽进行中再 + 120dp 底垫」）。
+    //
+    // **只加在「内容层能滚到的高度」上，不加在 `contentHeight` 上**：
+    //   · `contentHeight` 供给 `WeekBandLayer` —— 改它会让周底色多铺一截（视觉错）
+    //   · 内容层与今日竖条改用下面的 `gridContentHeight` —— 它们才是「需要能滚到 120dp 空白」的层
+    // 这样 D37 的「周底色 height = R×P」这条不变量原样成立，只是内容层比它高 120dp。
+    val bottomSpacerDp = if (state.showBottomSpacer) {
+        // 令牌是 @Composable 读取，在本 composable 顶层取一次
+        Tokens.Dim.courseGridBottomSpacer
+    } else {
+        0.dp
+    }
+    val gridContentHeight = contentHeight + bottomSpacerDp
+    val bottomSpacerPx = with(LocalDensity.current) { bottomSpacerDp.toPx() }
     // D34：拖拽落点换算要的是**像素**格宽/行高。
     // 复用本函数下方已有的 `density`（`LocalDensity.current`），不另取一份——
     // 同名重复声明会直接编译失败（Conflicting declarations）。
@@ -496,7 +517,17 @@ private fun GridBody(
             // （列宽、行高都与第几周无关），所以等价做法是：
             // 竖线按 `columnWidth` 为周期平铺满视口、相位取 `translationPx mod columnWidth`。
             // 见 [GridLines] 注释。课程块仍留在内容层里跟着平移（块才属于某一周）。
-            if (state.gridLineVisible) {
+            //
+            // ── D34 补：拖课期间**整层不画** ──
+            //
+            // 10 §2.8 第 3 层末句逐字：「拖课期间整层不画。」不是淡化、不是透明，是整层不画。
+            // 理由（原项目用户原话）：「长按调课的时候，下面没有内容的表格线不要被显示出来」——
+            // 空单元格没有课块覆盖，网格线就是那里唯一的视觉内容，拖课期间它会让
+            // 落点预览（2dp 描边 + 12% 填充）显得杂乱、看不清到底要落到哪一格。
+            //
+            // **只跳过调用，不动 [GridLines] 内部**：它那套视口级平铺是 D37 刚修好的，
+            // 改内部会连带影响正常态的网格相位。
+            if (state.gridLineVisible && state.courseDragPhase == CourseDragMath.Phase.IDLE) {
                 GridLines(
                     axisWidth = axisWidth,
                     columnWidth = columnWidth,
@@ -583,7 +614,8 @@ private fun GridBody(
                 Box(
                     modifier = Modifier
                         .width(contentWidth)
-                        .height(contentHeight)
+                        // D34 补：用含底垫的高度，块才能被拖到最后一节下方那 120dp 里
+                        .height(gridContentHeight)
                         .graphicsLayer { translationX = shiftPx },
                 ) {
                     // 今日竖条（10 §2.8 第 4 层）：整条从表头下沿直通网格底
@@ -595,6 +627,8 @@ private fun GridBody(
                         TodayColumnStrip(
                             columnWidth = columnWidth,
                             offsetX = columnWidth * todayColumn,
+                            // 竖条用不含底垫的 contentHeight：它是「今天的课到第几节」的视觉提示，
+                            // 拖拽态下跟着多出 120dp 会让竖条凭空变长一截
                             height = contentHeight,
                         )
                     }
@@ -680,6 +714,9 @@ private fun GridBody(
                                     block = block,
                                     columnWidthPx = columnWidthPx,
                                     rowHeightPx = rowHeightPx,
+                                    // 底垫真的空出来了，落点判定就要认这 120dp，
+                                    // 否则用户拖到那片空白上松手会被告知「节次超出范围」
+                                    bottomSpacerPx = bottomSpacerPx,
                                 ),
                         ) {
                             CourseBlockCard(
