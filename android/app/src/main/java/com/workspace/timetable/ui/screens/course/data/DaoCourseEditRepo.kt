@@ -171,6 +171,9 @@ class DaoCourseEditRepo(
                 }
             }.getOrDefault(emptyList())
             val days = siblings.map { it.dayOfWeek }.toSet().ifEmpty { setOf(base.dayOfWeek) }
+            // D44：把「本组原始行：行 id → 天」拍成快照交给 state。
+            // 保存时必须靠它定位旧行——用户一旦改名，按名字就再也找不到旧行（见 save() 注释）。
+            val originRowDays = (siblings.ifEmpty { listOf(base) }).associate { it.id to it.dayOfWeek }
             return CourseEditMapper.toState(
                 base = base.toRow(),
                 siblingDays = days,
@@ -180,6 +183,8 @@ class DaoCourseEditRepo(
                 scope = Scope.resolve(scope, true),
                 weekOfContext = contextWeek,
                 isEdit = true,
+                originRowDays = originRowDays,
+                courseId = base.id,
             )
         }
 
@@ -264,18 +269,31 @@ class DaoCourseEditRepo(
 
         val existing = runCatching { timetableRepo.getCourses(schedule.id) }.getOrDefault(emptyList())
 
-        // 本组兄弟行：同名 + 同起止节 + 同周次（编辑态用来排除自身与定位旧行）
-        val groupRows = existing.filter {
-            it.name == name &&
-                it.startPeriod == state.whenState.startPeriod &&
-                it.endPeriod == state.whenState.endPeriod &&
-                it.weekBits == weekBits.toInt()
-        }
-        // 编辑态还要把「同名但节次已被改动」的旧行也认作本组，否则改节次会留下僵尸行
-        val editOldRows = if (state.isEdit) {
-            existing.filter { it.name == name }
+        // D44：编辑态的旧行**只能靠进页时记下的行 id 快照**定位，绝不能用用户刚输入的名字。
+        //
+        // 原实现是 `existing.filter { it.name == name }`，而 `name` 是用户改完的新名字、
+        // `existing` 是库里的旧名字行 → 一改名就一个都匹配不到 → `oldByDay` 为空 →
+        // 每行 `id = 0` 走新增（多出一门课），且下面的软删循环也是空（旧行留成僵尸行）。
+        //
+        // 现在：身份来自 `state.originRowDays`（行 id → 天，进页时由 `CourseEditMapper.toState`
+        // 从本组兄弟行拍下快照，原项目 `groupRows: Map<Long, Int>` 同义）；若快照缺失
+        // （历史状态 / 直接构造的 state），退化为「同课表内 id == state.courseId 的那一行」，
+        // 仍不碰名字。两者都没有 → 确实没有旧行，按新增处理（如编辑目标已被删除）。
+        //
+        // **新建/复制态恒无旧行**（`editOldRows` 空）：原项目保存走 `isNew = !isEdit || idx > 0`，
+        // 新建一律 insert；这里若拿「同名同节次同周次」的兄弟行来复用，新建一门与既存课
+        // 完全同名的课就会**改写那门课**而不是新增。
+        val originRowDays = state.originRowDays
+        val editOldRows = if (!state.isEdit) {
+            emptyList()
         } else {
-            groupRows
+            existing.filter { entity ->
+                if (originRowDays.isNotEmpty()) {
+                    originRowDays.containsKey(entity.id)
+                } else {
+                    entity.id == state.courseId
+                }
+            }
         }
 
         // 冲突检测：命中即返回，**此时不写库**
@@ -357,13 +375,29 @@ class DaoCourseEditRepo(
             // 没有旧行可挂例外（新建时选了仅本周）→ 按全部周次落库，避免丢数据
         }
 
-        // 常规保存：按天各写一行，编辑态复用原行 id
+        // 常规保存：按天各写一行，编辑态复用原行 id（13 §5.9 第 7 步）
+        //
+        // D44：旧行 → 新天 的对应关系**只来自 `editOldRows`（进页时的行 id 快照）**，与课程名无关。
+        // 三条规则与原项目 `CourseEditViewModel.save()` 的 `reuseId` 一致：
+        //  ① 该天在旧行里已有同天行 → 复用它的 id（改备注/教室/老师只更新，**不新增**）；
+        //  ② 该天没有同天旧行（用户把课挪了天，或加了新天）→ 认领一个还没被用掉的旧行 id 来复用，
+        //     避免「挪一天 = 多一行 + 旧行变僵尸」；优先认领被编辑的那一门（原项目 `routeCourseId` 兜底）；
+        //  ③ 旧行已被认领完 → 0，才是真正的新增。
         val oldByDay = editOldRows.associateBy { it.dayOfWeek }
+        val unclaimed = editOldRows.map { it.id }.sorted().toMutableList()
+        val reusedIds = mutableSetOf<Long>()
         val ids = mutableListOf<Long>()
         days.forEach { day ->
-            val original = oldByDay[day]
+            val reuseId = oldByDay[day]?.id
+                ?: unclaimed.firstOrNull { it == state.courseId }
+                ?: unclaimed.firstOrNull()
+                ?: 0L
+            if (reuseId != 0L) {
+                unclaimed.remove(reuseId)
+                reusedIds += reuseId
+            }
             val entity = CourseEntity(
-                id = original?.id ?: 0L,
+                id = reuseId,
                 scheduleId = schedule.id,
                 name = name,
                 location = state.info.location.trim().ifBlank { null },
@@ -380,15 +414,27 @@ class DaoCourseEditRepo(
                 remindRing = state.remind.ring,
                 afterStartPolicy = afterStartOf(state.remind.afterStart),
             )
-            val id = runCatching { timetableRepo.upsertCourse(entity) }.getOrDefault(0L)
-            if (id > 0L) ids += id
+            val upsert = runCatching { timetableRepo.upsertCourse(entity) }
+            if (upsert.isSuccess) {
+                // Room 的 `@Upsert` 只在**真正 INSERT** 时返回新主键；命中已有行改走 UPDATE 时返回 **-1**。
+                // 所以「复用旧 id」的那几行必须认 `reuseId` 为自己写成功的证据，
+                // 否则整次编辑保存会被 `ids.isEmpty()` 误判成「保存失败，请重试」——
+                // 此时库里其实已经改好了，用户却看到失败弹窗（实测踩到）。
+                val savedId = if (reuseId != 0L) reuseId else upsert.getOrDefault(0L)
+                if (savedId > 0L) ids += savedId
+            }
         }
         if (ids.isEmpty()) return CourseSaveResult.Failure("保存失败，请重试")
 
-        // 编辑态：本次取消勾选的天按 id 精确软删（13 §5.9 第 8 步）
+        // 编辑态：没被本次复用的旧行（= 用户取消勾选的天 + 被挪走后多余的兄弟行）按 id 精确软删
+        // （13 §5.9 第 8 步）。
+        //
+        // D44：判据必须是「这个 id 本次有没有被复用」，**不能**写成 `oldByDay.filterKeys { it !in days }`。
+        // 后者在「把课从周一挪到周三」时会把刚改好的同一行再软删一遍（旧键 1 不在新 days 里，
+        // 那行的 id 已被用来写周三了），结果是用户保存成功、课程却消失。
         if (state.isEdit) {
             val now = System.currentTimeMillis()
-            oldByDay.filterKeys { it !in days }.values.forEach {
+            oldByDay.values.filter { it.id !in reusedIds }.forEach {
                 runCatching { timetableRepo.softDeleteCourse(it.id, now) }
             }
         }

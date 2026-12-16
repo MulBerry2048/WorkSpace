@@ -128,6 +128,22 @@ data class CourseEditState(
     /** 编辑态才有「删除课程」行（13 §2.2）。 */
     val isEdit: Boolean = false,
     val isCopy: Boolean = false,
+    /**
+     * 编辑态被编辑的那门课的**主键**（新建/复制恒 0）。
+     *
+     * D44：保存时定位「旧行」用的身份锚点。原项目 `CourseEditViewModel.routeCourseId` 同义。
+     */
+    val courseId: Long = 0L,
+    /**
+     * 编辑态进入页面那一刻的**本组原始行：行 id → 天**（新建/复制恒空）。
+     *
+     * D44：这是保存时定位旧行与「本次取消勾选的天」的**唯一依据**。
+     * 曾经 `save()` 用 `existing.filter { it.name == 用户新输入的名字 }` 去猜旧行，
+     * 用户一改名就一个都匹配不到 → 每行按 `id = 0` 新增，旧行还留在库里成僵尸行。
+     * 旧行的身份与「用户改成了什么名字」无关，只能来自进页时的 id 快照
+     * （原项目 `groupRows: Map<Long, Int>` 同义）。
+     */
+    val originRowDays: Map<Long, Int> = emptyMap(),
     /** 路由带来的作用范围，已按 §1.2 结算（新建/复制恒 allWeeks）。 */
     val scope: String = "allWeeks",
     /** 「本周」是第几周，已按 §9 第 2 条结算。 */
@@ -187,6 +203,10 @@ object CourseEditMapper {
         scope: String,
         weekOfContext: Int,
         isEdit: Boolean,
+        /** 本组原始行（行 id → 天）；编辑保存靠它定位旧行，**与课程名无关**（D44）。 */
+        originRowDays: Map<Long, Int> = emptyMap(),
+        /** 被编辑的那门课的主键（D44）。 */
+        courseId: Long = 0L,
     ): CourseEditState = CourseEditState(
         loading = false,
         info = CourseInfoState(
@@ -212,6 +232,8 @@ object CourseEditMapper {
         ),
         isEdit = isEdit,
         isCopy = false,
+        courseId = courseId,
+        originRowDays = originRowDays,
         scope = scope,
         weekOfContext = weekOfContext,
         dirty = false,
