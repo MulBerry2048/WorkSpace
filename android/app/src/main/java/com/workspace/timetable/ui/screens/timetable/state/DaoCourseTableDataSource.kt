@@ -7,6 +7,7 @@ import com.workspace.timetable.data.db.entity.ScheduleEntity
 import com.workspace.timetable.data.db.entity.SettingKeys
 import com.workspace.timetable.data.db.entity.TimetableEntity
 import com.workspace.timetable.data.settings.SettingsStore
+import com.workspace.timetable.domain.course.CourseDragLanding
 import com.workspace.timetable.domain.repository.SettingsRepository
 import com.workspace.timetable.domain.repository.TimetableConfigRepository
 import com.workspace.timetable.domain.repository.TimetableRepository
@@ -66,6 +67,23 @@ interface CourseTableDataSource {
      * @param weekNumber 当前周（仅本周时定位单周例外）
      */
     suspend fun deleteCourse(courseId: Long, thisWeekOnly: Boolean, weekNumber: Int) {}
+
+    /**
+     * **拖拽调课落地**（`F-04` / 03 §7.1「拖拽改位置」）。D34 新增。
+     *
+     * 页面只把「用户选的 mode + scope」翻译成一次调用，六种组合的写入语义全在仓储层
+     * （`TimetableRepository.applyReschedule`）——页面层不得自己拼 SQL 语义。
+     *
+     * @return true = 已落库
+     */
+    suspend fun applyReschedule(plan: CourseDragLanding.Plan): Boolean = false
+
+    /**
+     * 撤销一次覆盖 / 对调（`F-04 §6`，只对 `needsUndo` 的落地可用）。
+     *
+     * @return true = 已撤销
+     */
+    suspend fun undoReschedule(plan: CourseDragLanding.Plan): Boolean = false
 }
 
 /**
@@ -264,8 +282,24 @@ class DaoCourseTableDataSource @Inject constructor(
     }
 
     /**
-     * 第 1 周第一天的绝对日期（10 §2.6 / 50 §8）。
+     * 拖拽调课落地（D34）。直接委托仓储层，**本层不加任何业务判定**。
      *
+     * 为什么不在这里再拦一次冲突：冲突判定用 `CourseDragLanding.hitTest` 在拖动过程中
+     * 已经逐帧算过（页面状态里持有当帧 `Hit`），这里再算一遍会出现「两套判据」——
+     * 原项目第 72 轮的教训就是手势层与状态机各判一次、阈值语义分叉。
+     *
+     * 失败一律返回 false 由调用方提示（`CourseDragLanding.TEXT_SAVE_FAILED`），
+     * 不抛异常：调课失败不该让课表页进错误态。
+     */
+    override suspend fun applyReschedule(plan: CourseDragLanding.Plan): Boolean =
+        runCatching { timetableRepo.applyReschedule(plan) }.getOrDefault(false)
+
+    /** 撤销一次覆盖 / 对调（D34）。同样只委托，不加业务判定。 */
+    override suspend fun undoReschedule(plan: CourseDragLanding.Plan): Boolean =
+        runCatching { timetableRepo.undoReschedule(plan) }.getOrDefault(false)
+
+    /**
+     * 第 1 周第一天的绝对日期（10 §2.6 / 50 §8）。
      * 依据 `timetableStartDate` 的 `yyyy-MM-dd`；读不到时以「今天所在周」为锚点，
      * 保证「当前周 == 系统本周」，不会因为缺设置而错周。
      */

@@ -35,16 +35,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.workspace.timetable.domain.course.CourseDragLanding
+import com.workspace.timetable.domain.course.CourseDragMath
 import com.workspace.timetable.ui.screens.timetable.geometry.GridGeometry
 import com.workspace.timetable.ui.screens.timetable.geometry.WeekBand
 import com.workspace.timetable.ui.screens.timetable.geometry.WeekBandMath
 import com.workspace.timetable.ui.screens.timetable.gesture.WeekPagerMath
+import com.workspace.timetable.ui.screens.timetable.gesture.courseDragFor
 import com.workspace.timetable.ui.screens.timetable.gesture.rememberTimetableGestures
 import com.workspace.timetable.ui.screens.timetable.gesture.timetableWeekGestures
 import com.workspace.timetable.ui.screens.timetable.logic.PeriodMath
 import com.workspace.timetable.ui.screens.timetable.model.PageStateLogic
 import com.workspace.timetable.ui.screens.timetable.render.CenterEmptyHint
 import com.workspace.timetable.ui.screens.timetable.render.CourseBlockCard
+import com.workspace.timetable.ui.screens.timetable.render.DragTargetMarker
 import com.workspace.timetable.ui.screens.timetable.render.NowTimeLine
 import com.workspace.timetable.ui.screens.timetable.render.PeriodAxisCell
 import com.workspace.timetable.ui.screens.timetable.render.SkeletonGrid
@@ -341,6 +345,11 @@ private fun GridBody(
 ) {
     val contentWidth = columnWidth * columns.size.coerceAtLeast(1)
     val contentHeight = rowHeight * state.periodCount
+    // D34：拖拽落点换算要的是**像素**格宽/行高。
+    // 复用本函数下方已有的 `density`（`LocalDensity.current`），不另取一份——
+    // 同名重复声明会直接编译失败（Conflicting declarations）。
+    val columnWidthPx = with(LocalDensity.current) { columnWidth.toPx() }
+    val rowHeightPx = with(LocalDensity.current) { rowHeight.toPx() }
 
     // ── 周交替底色（10 §2.8 第 2 层，恒在）──
     //
@@ -390,6 +399,24 @@ private fun GridBody(
                 val dtMs = if (lastNanos == 0L) 16f else (now - lastNanos) / 1_000_000f
                 lastNanos = now
                 state.stepFlingFrame(dtMs, tier.decayPerMs, tier.stopPxS)
+            }
+        }
+    }
+
+    // ── A 动画滑到某周（W27，原项目 `WeekAnimA` + `glideSlide`）──
+    //
+    // 满速起步 + 1 秒二次减速，跨 1 周约 1.1 秒；每帧跨过整周就在同帧重锚
+    // （改 syncBaseWeek + 把整周部分从位移里减掉），终点精确对齐。
+    // 只写 `translationPx` 这一条位移通道，因此**不新增**任何绘制消费者
+    // ——D37 修好的平移链路（内容层 graphicsLayer / 网格平铺 / WeekBandLayer）原样生效。
+    LaunchedEffect(state.glideRunning) {
+        if (!state.glideRunning) return@LaunchedEffect
+        var lastNanos = 0L
+        while (state.glideRunning) {
+            withFrameNanos { now ->
+                val dtMs = if (lastNanos == 0L) 16f else (now - lastNanos) / 1_000_000f
+                lastNanos = now
+                state.stepGlide(dtMs)
             }
         }
     }
@@ -573,6 +600,39 @@ private fun GridBody(
                     }
 
                     // 课程块：按绘制顺序覆盖，**不并排、不堆叠、不做「+N」**（00 §8）
+                    // ── D34：落点预览（目标格描边）必须画在所有块**之下** ──
+                    // 画在上面会盖住块自己，而拖拽块恰恰是要压在最上层被看见的那一个。
+                    val dropSlot = state.pendingDrop
+                    if (dropSlot != null) {
+                        val previewDay = when (dropSlot) {
+                            is CourseDragLanding.Hit.Empty -> dropSlot.dayOfWeek
+                            is CourseDragLanding.Hit.Occupied -> dropSlot.target.dayOfWeek
+                            else -> -1
+                        }
+                        val previewStart = when (dropSlot) {
+                            is CourseDragLanding.Hit.Empty -> dropSlot.startPeriod
+                            is CourseDragLanding.Hit.Occupied -> dropSlot.target.startPeriod
+                            else -> -1
+                        }
+                        val previewCol = GridGeometry.columnIndexOfDay(columns, previewDay)
+                        if (previewCol != null && previewStart >= 1) {
+                            DragTargetMarker(
+                                left = columnWidth * previewCol + GridGeometry.BLOCK_GAP.dp,
+                                top = GridGeometry.courseBlockTopDp(
+                                    state.actualRowHeightDp,
+                                    previewStart,
+                                ).dp,
+                                width = (columnWidth - GridGeometry.BLOCK_GAP.dp * 2)
+                                    .coerceAtLeast(GridGeometry.MIN_BLOCK_WIDTH.dp),
+                                height = GridGeometry.courseBlockHeightDp(
+                                    state.actualRowHeightDp,
+                                    state.dragSpan,
+                                ).dp,
+                                radiusDp = state.gridRadiusDp,
+                            )
+                        }
+                    }
+
                     state.blocks.forEach { block ->
                         if (!PageStateLogic.shouldDrawBlock(block, state.periodCount)) return@forEach
                         // 块左缘相对七列区：列宽 × 列号 + 1dp 缝（10 §2.4 去掉轴宽与位移）
@@ -591,27 +651,64 @@ private fun GridBody(
                             state.actualRowHeightDp,
                             span,
                         ).dp
-                        CourseBlockCard(
-                            block = block,
-                            actualRowHeight = rowHeight,
-                            columnWidth = columnWidth,
-                            blockHeight = blockHeight,
-                            titleFontSizeSp = state.blockTitleFontSizeSp,
-                            opacity = if (block.isCurrentWeek) {
-                                state.blockOpacity
-                            } else {
-                                Course.OPACITY_OTHER_WEEK
-                            },
-                            // D25：圆角来自设置 gridRadius（0~16，默认 4）。
-                            // 修复前渲染层写死 `Tokens.Dim.radiusXs`，滑块零效果。
-                            gridRadiusDp = state.gridRadiusDp,
-                            pressed = false,
-                            highlight = state.highlightCourseId == block.courseId,
-                            narrowScreen = state.screenWidthDp <= GridGeometry.BREAKPOINT_NARROW,
-                            fontScale = state.fontScale,
-                            onClick = { state.openDetail(it) },
-                            modifier = Modifier.offset(x = left, y = top),
-                        )
+                        // ── D34：被拖块的三档视觉 ──
+                        // 定位层（offset）与视觉位移层（graphicsLayer）**必须拆成两个节点**：
+                        // 把位移与手势挂在同一个节点上时，手势坐标会随自身位移反向变化 → 稳定振荡
+                        // （10 §9 第 19 条；原项目第 74 轮实测「课程不跟手且大幅运动出错」）。
+                        val isDragged = state.dragCourseId == block.courseId &&
+                            state.courseDragPhase != CourseDragMath.Phase.IDLE
+                        val dragVisualX = when {
+                            !isDragged -> 0f
+                            state.courseDragPhase == CourseDragMath.Phase.DRAGGING -> state.dragOffsetX
+                            // 待命 / 决策态：停在目标格做预览
+                            else -> state.dragPreviewX
+                        }
+                        val dragVisualY = when {
+                            !isDragged -> 0f
+                            state.courseDragPhase == CourseDragMath.Phase.DRAGGING -> state.dragOffsetY
+                            else -> state.dragPreviewY
+                        }
+                        val dragging = isDragged && state.courseDragPhase == CourseDragMath.Phase.DRAGGING
+                        Box(
+                            modifier = Modifier
+                                .offset(x = left, y = top)
+                                // zIndex 必须在外层：它决定「相对兄弟块的绘制顺序」，
+                                // 挂到内层只抬高视觉内容，外层节点仍在原 z 序上 → 拖拽块会被后面的兄弟盖住。
+                                .zIndex(if (isDragged) Tokens.Motion.zDrag.toFloat() else 0f)
+                                .courseDragFor(
+                                    state = state,
+                                    block = block,
+                                    columnWidthPx = columnWidthPx,
+                                    rowHeightPx = rowHeightPx,
+                                ),
+                        ) {
+                            CourseBlockCard(
+                                block = block,
+                                actualRowHeight = rowHeight,
+                                columnWidth = columnWidth,
+                                blockHeight = blockHeight,
+                                titleFontSizeSp = state.blockTitleFontSizeSp,
+                                opacity = if (block.isCurrentWeek) {
+                                    state.blockOpacity
+                                } else {
+                                    Course.OPACITY_OTHER_WEEK
+                                },
+                                // D25：圆角来自设置 gridRadius（0~16，默认 4）。
+                                // 修复前渲染层写死 `Tokens.Dim.radiusXs`，滑块零效果。
+                                gridRadiusDp = state.gridRadiusDp,
+                                pressed = false,
+                                highlight = state.highlightCourseId == block.courseId,
+                                narrowScreen = state.screenWidthDp <= GridGeometry.BREAKPOINT_NARROW,
+                                fontScale = state.fontScale,
+                                onClick = { state.openDetail(it) },
+                                // D34：拖拽块浮起阴影 4dp（10 §3.1「被拿起拖拽时浮起阴影 4dp」）
+                                elevated = isDragged && dragging,
+                                modifier = Modifier.graphicsLayer {
+                                    translationX = dragVisualX
+                                    translationY = dragVisualY
+                                },
+                            )
+                        }
                     }
 
                     // 中央无课提示（10 §2.8 第 7 层）

@@ -111,6 +111,54 @@ interface TimetableRepository {
     suspend fun countCourses(scheduleId: Long): Int
 
     /**
+     * **拖拽调课落地**（`F-04` / `03 §7.1` 表格「拖拽改位置」那一行）。
+     *
+     * 六种组合（mode × scope）全部在**同一个事务**里写完：`03 §7.1` 明令
+     * 「对调时两个块的修改在同一事务内提交，不允许只改了一个」——只写一个的后果是
+     * 同一格两门课、另一格空着，而用户只看到「调课成功」。
+     *
+     * ### 每种组合写什么
+     *
+     * | mode | scope | 写法 |
+     * |---|---|---|
+     * | MOVE | THIS_WEEK | 被拖课写一条位置例外 |
+     * | MOVE | ALL_WEEKS | 被拖课改主表位置 + 清它的全部例外 |
+     * | COVER | THIS_WEEK | 被拖课写位置例外 + 目标课写「本周不上」例外 |
+     * | COVER | ALL_WEEKS | 被拖课改主表位置 + 目标课软删 + 清被拖课全部例外 |
+     * | SWAP | THIS_WEEK | 两门课各写一条位置例外 |
+     * | SWAP | ALL_WEEKS | 两门课各改主表位置 + 清两者的全部例外 |
+     *
+     * ### 为什么「所有周」必须清例外
+     * 不清的话，「改全部」之后某些周还留着旧位置的例外，切过去课块还在原地，
+     * 用户会以为「改全部没生效」。原项目踩过这个坑（`T-02 §7 O5` 的反面）。
+     *
+     * ### 为什么只改 `covers` 那一门要软删而不是物理删
+     * 覆盖是破坏性操作，必须留 5 秒撤销窗口（`F-04 §6`）；软删行仍在库里，
+     * 撤销时 `restoreCourse` 清空 `deletedAt` 即可，主键不变、例外与提醒目标都不失效。
+     *
+     * @param plan 由 `CourseDragLanding.plan(...)` 组装好的完整计划
+     * @return true = 写入成功；false = 计划引用的课程已不存在（被并发删除）
+     */
+    suspend fun applyReschedule(plan: com.workspace.timetable.domain.course.CourseDragLanding.Plan): Boolean
+
+    /**
+     * 撤销一次覆盖 / 对调（`F-04 §6`：只对 `needsUndo` 的落地给入口）。
+     *
+     * 四条「必须按原位置回滚」的规则（每一条都是原项目踩过的真实缺陷）：
+     * 1. 被拖课要回到 `plan.fromDay / fromStart`，**不是**它当前在库里的位置
+     *    （落库后库里存的已是要撤销到的位置，再读一遍等于什么都没做）；
+     * 2. 「仅本周」必须删掉那三条例外，否则界面上看着撤销了、切走再切回来旧例外又生效；
+     * 3. 「仅本周 + 覆盖」被覆盖的那门课写的是 `skipped = true` 例外，
+     *    撤销要删例外，**不是** `restoreCourse`（那是软删恢复，对例外表毫无作用）；
+     * 4. 「所有周 + 对调」另一门课要回到**它自己的原位**（= 被拖课的目标格），
+     *    与被拖课用同一组坐标会导致一格里叠两门课、另一格无故变空。
+     *
+     * @param plan 当初落地用的那一份计划
+     * @return true = 撤销成功
+     */
+    suspend fun undoReschedule(plan: com.workspace.timetable.domain.course.CourseDragLanding.Plan): Boolean
+
+    /**
      * 取**某一天**实际要上的课（待办页「当天课程块」与课表页共用）。
      *
      * 这是「按日期取课」的唯一权威实现，调用方**不必**自己理解换算规则。

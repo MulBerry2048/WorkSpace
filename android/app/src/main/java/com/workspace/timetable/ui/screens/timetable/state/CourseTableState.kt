@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.workspace.timetable.core.result.Failure
+import com.workspace.timetable.domain.course.CourseDragLanding
+import com.workspace.timetable.domain.course.CourseDragMath
 import com.workspace.timetable.ui.nav.CourseEditRoute
 import com.workspace.timetable.ui.nav.CourseListRoute
 import com.workspace.timetable.ui.nav.CourseSettingsRoute
@@ -19,6 +21,7 @@ import com.workspace.timetable.ui.screens.timetable.geometry.GridGeometry
 import com.workspace.timetable.ui.screens.timetable.gesture.WeekPagerMath
 import com.workspace.timetable.ui.screens.timetable.logic.CourseDetailLogic
 import com.workspace.timetable.ui.screens.timetable.logic.PeriodTime
+import com.workspace.timetable.ui.screens.timetable.logic.WeekAnimA
 import com.workspace.timetable.ui.screens.timetable.model.CourseBlock
 import com.workspace.timetable.ui.screens.timetable.model.PageStateLogic
 import com.workspace.timetable.ui.screens.timetable.model.PageUiState
@@ -30,6 +33,13 @@ import kotlin.math.abs
  *
  * 拆成单文件是因为「状态」与「渲染」耦合最紧；数据读取通过 [CourseTableDataSource]
  * 外部注入，本类不 import 任何 data/ 或 domain/ 类型。
+ *
+ * **D34 唯一例外**：`domain/course/CourseDragLanding` 与 `CourseDragMath`。
+ * 两者是**纯值函数包**（零 DAO、零 Android、零 Compose 依赖，可在纯 JVM 上断言），
+ * 与 `domain/time/WeekMath`、`screens/course/logic/SettingsBounds` 同一性质——
+ * 本类允许依赖「纯逻辑包」，禁止的只是 `data/` 与 `domain/` 下的仓储/实体类型。
+ * 拖拽的坐标换算与落点判定必须能被单测钉住（模拟器无法可靠注入连续手势），
+ * 若把它们写在本类里就再也测不了。
  *
  * 字段间关系严格按 10/11/12 三份文档：
  * - 周位移 `translationPx` 是**不归零的连续量**（11 号文档开篇），松手停在哪就是哪；
@@ -272,7 +282,11 @@ class CourseTableState {
 
     /** 顶栏三动作是否可点（10 §2.2）。 */
     val topBarActionsEnabled: Boolean
-        get() = PageStateLogic.topBarActionsEnabled(readFailed = failure != null, dragging = false)
+        get() = PageStateLogic.topBarActionsEnabled(
+            readFailed = failure != null,
+            // D34：拖课中顶栏三动作全部禁用（10 §2.2「任一块课处于非空闲拖拽态 → 灰、不可点」）
+            dragging = courseDragActive,
+        )
 
     /** 节数溢出提示条。 */
     val showOverflowBanner: Boolean
@@ -343,28 +357,170 @@ class CourseTableState {
         syncBaseWeek = clamped
     }
 
+    // ═══ 动作：A 动画滑到某周（W27，原项目 `WeekAnimA`）══════════════════
+
+    /**
+     * A 动画（切周动画）是否在跑；渲染层据此起帧循环。
+     *
+     * 与 [scrubSlideRunning] 的区别：
+     * - 本标志跑的是**完整 A 动画**（满速起步 + 1 秒二次减速，跨 1 周约 1.1 秒）；
+     * - [scrubSlideRunning] 跑的是**同一曲线形状的压缩版**（220ms），用于滑条逐周切换。
+     *
+     * 两者都只写 `translationPx` 这一条位移通道，**不新增绘制消费者**。
+     */
+    var glideRunning: Boolean by mutableStateOf(false)
+        private set
+
+    private var glideFromWeek: Int = 1
+    private var glideToWeek: Int = 1
+    private var glideElapsedMs: Float = 0f
+    private var glideTotalMs: Float = 0f
+    private var glideWeekPx: Float = 0f
+
+    /**
+     * A 动画的**进度**（0..1），供渲染层做「动画期间不响应拖动」这类判断。
+     * 不在动画中时恒为 1。
+     */
+    var glideProgress: Float by mutableStateOf(1f)
+        private set
+
+    /** 该周相对基准周的位移（px）：`(fromWeek - week) * weekPx`，即该周居中时 translationPx = 0。 */
+    private fun translationFor(week: Int, fromWeek: Int, weekPx: Float): Float =
+        (fromWeek - week) * weekPx
+
+    /**
+     * 用 A 动画从当前视觉周滑到 [target]（原项目 `glideSlide`，`CourseTableScreen.kt:1516-1621`）。
+     *
+     * ## 与原项目一致的三件事
+     *
+     * 1. **起点 = 此刻真实看到的那一周**（可能是半屏偏移），不是基准周；
+     * 2. 每帧按 `WeekAnimA.positionPx` 算位置，跨过整周就在**同帧**重锚
+     *    （改 `syncBaseWeek` 并把整周部分从位移里减掉）——这是「内容层只有一周宽、
+     *    绘制侧只画 week ± 2」的前提；
+     * 3. 终点**强制精确对齐**（`translationPx = 0` + `syncBaseWeek = target`），
+     *    满足 A 动画定义里的「恰好到达目标终点」。
+     *
+     * @param target 目标周（会被夹进 `1..semesterWeeks`）
+     * @param weekPx 一周宽（px）= 七列区宽；0 时直接跳
+     * @return 是否真的起了动画（目标就是当前视觉周 → 返回 false，无需动画）
+     */
+    fun startGlideTo(target: Int, weekPx: Float): Boolean {
+        if (!weekPx.isFinite() || weekPx <= 0f) {
+            jumpToWeek(target)
+            return false
+        }
+        val dest = target.coerceIn(1, semesterWeeks)
+        val startWeek = visualWeek
+        glideRunning = false
+        glideProgress = 0f
+        if (dest == startWeek) {
+            // 已经在目标周：只把残留位移归零（可能停在半格）
+            translationPx = 0f
+            syncBaseWeek = dest
+            glideProgress = 1f
+            return false
+        }
+        val totalDistancePx = (dest - startWeek).toFloat() * weekPx
+        val totalSec = WeekAnimA.durationSeconds(totalDistancePx, weekPx)
+        glideFromWeek = startWeek
+        glideToWeek = dest
+        glideWeekPx = weekPx
+        glideElapsedMs = 0f
+        glideTotalMs = (totalSec * 1000f).coerceAtLeast(1f)
+        translationPx = 0f
+        syncBaseWeek = startWeek
+        glideRunning = true
+        return true
+    }
+
+    /**
+     * A 动画一帧；返回是否还在跑。
+     *
+     * @param dtMs 本帧时长（由 `withFrameNanos` 给出）
+     */
+    fun stepGlide(dtMs: Float): Boolean {
+        if (!glideRunning) return false
+        glideElapsedMs += dtMs.coerceIn(
+            WeekPagerMath.FRAME_DT_MIN_MS,
+            WeekPagerMath.FRAME_DT_MAX_MS,
+        )
+        val elapsedSec = glideElapsedMs / 1000f
+        val totalDistancePx = (glideToWeek - glideFromWeek).toFloat() * glideWeekPx
+        val movedPx = WeekAnimA.positionPx(elapsedSec, totalDistancePx, glideWeekPx)
+        val eased = if (totalDistancePx == 0f) 1f else movedPx / totalDistancePx
+        if (!eased.isFinite()) {
+            finishGlide()
+            return false
+        }
+        glideProgress = eased.coerceIn(0f, 1f)
+        val span = glideToWeek - glideFromWeek
+        val posWeekFloat = glideFromWeek + span * glideProgress
+        val posWeek = kotlin.math.round(posWeekFloat).toInt().coerceIn(1, semesterWeeks)
+        // 偏离基准 ≥1 周 → 原地重锚（同帧改位移与基准，原项目 :1594-1604）
+        val diff = posWeek - syncBaseWeek
+        if (diff != 0) {
+            val next = (syncBaseWeek + diff.coerceIn(-1, 1)).coerceIn(1, semesterWeeks)
+            if (next != syncBaseWeek) {
+                syncBaseWeek = next
+                currentWeek = next
+            }
+        }
+        // 位移 = (基准周 − 当前位置) × 一周宽；位置为小数，故能停在半格
+        translationPx = (syncBaseWeek - posWeekFloat) * glideWeekPx
+        // 进度到 1 即收尾（不用 elapsed >= total：progress 的 clamp 已经保证到位）
+        if (glideProgress >= 1f || glideElapsedMs >= glideTotalMs) {
+            finishGlide()
+            return false
+        }
+        return true
+    }
+
+    /** A 动画收尾：**精确**落到目标周（清位移、清小数位置）。 */
+    fun finishGlide() {
+        val dest = glideToWeek.coerceIn(1, semesterWeeks)
+        glideRunning = false
+        glideProgress = 1f
+        translationPx = 0f
+        syncBaseWeek = dest
+        currentWeek = dest
+        glideElapsedMs = 0f
+        glideTotalMs = 0f
+    }
+
     // ═══ 动作：长按滑条（D33）════════════════════════════════════════════
 
     /**
-     * 进入滑条态（长按 400ms 成立时调用）。
+     * 长按成立：先把手指所指的那一周**以 A 动画滑到整周对齐**，再进入滑条态
+     * （原项目 `CourseTableScreen.kt:1858-1884` 的顺序）。
      *
-     * 原项目 `CourseTableScreen.kt:1858-1884` 的顺序：
-     * ① 手指位置 → 目标周；② `jumpToWeek(alignTo)`；③ `weekScrubMode = true`。
+     * ## W27 修复点
      *
-     * 本工程的 `jumpToWeek` 是**瞬时对齐**（`translationPx = 0`），
-     * 原项目那一步是「A 动画滑过去」。这里的差异已在报告里登记：
-     * 新工程没有 A 动画设施（`WeekAnimA` 未复刻），瞬时对齐在长按成立那一刻
-     * 与滑条淡入（240ms）同时发生，观感上是「按下去、标题淡入滑条」，
-     * 不会出现原项目那种「先滑一整屏再出滑条」的两段。**已登记为待裁决点。**
+     * 修复前这里是 `jumpToWeek(alignWeek)` —— **瞬时跳**。原项目是
+     * 「A 动画滑过去（跨 1 周约 1.1 秒）→ 动画期间不响应拖动 → 动画结束才跟手」。
+     * 观感差别是「两段式（按下、滑、出滑条）」vs「一段式（按下、立刻到、滑条淡入）」。
+     *
+     * 现在：`weekScrubMode` **立刻置 true**（滑条淡入 240ms 与 A 动画并行开始，
+     * 原项目也是这样——`:1881` 先置标志，`:1886` 才起震），但 [scrubAlignRunning]
+     * 会在 A 动画期间置 true，渲染层据此**只消费事件、不切周**（原项目 `:1898-1900`）。
      *
      * @param alignWeek 长按位置对应的目标周
+     * @return 是否起了 A 动画（false = 本来就在该周，无需滑动）
      */
-    fun enterScrubMode(alignWeek: Int) {
+    fun enterScrubMode(alignWeek: Int, weekPx: Float): Boolean {
+        val clamped = alignWeek.coerceIn(1, semesterWeeks)
         weekScrubMode = true
+        scrubWeek = clamped
         scrubSlideRunning = false
-        jumpToWeek(alignWeek)
-        scrubWeek = alignWeek.coerceIn(1, semesterWeeks)
+        return startGlideTo(clamped, weekPx)
     }
+
+    /**
+     * 「长按对齐的 A 动画还在播」——渲染层据此吞掉拖动事件（原项目 `:1898` 同一判据）。
+     * A 动画结束（[finishGlide]）后自动变 false。
+     */
+    val scrubAlignRunning: Boolean
+        get() = glideRunning
+
 
     /**
      * 拖动滑条：手指指到的周变了才切（原项目「只在周号真的变化时才切」）。
@@ -410,9 +566,13 @@ class CourseTableState {
             WeekPagerMath.FRAME_DT_MAX_MS,
         )
         val p = (scrubSlideElapsedMs / SCRUB_SLIDE_MS).coerceIn(0f, 1f)
-        // 二次减速：eased = 1 − (1 − p)²（与 A 动画同形状的减速段）
-        val inv = 1f - p
-        val eased = 1f - inv * inv
+        // 曲线形状与 A 动画**严格同源**（`WeekAnimA.progressAtFixedDuration`），
+        // 只把总时长压到 220ms —— 原项目第 87 轮 / 第 91 轮两次踩过「形状与时长不同源」
+        // 的坑（220ms 循环跑 A 动画会残留几十像素，强制归零时跳一下）。
+        val eased = WeekAnimA.progressAtFixedDuration(
+            elapsedSeconds = scrubSlideElapsedMs / 1000f,
+            totalSeconds = SCRUB_SLIDE_MS / 1000f,
+        )
         translationPx = scrubSlideFromPx * (1f - eased)
         if (p >= 1f) {
             translationPx = 0f
@@ -448,6 +608,393 @@ class CourseTableState {
 
     /** 是否有课块处于非空闲拖拽态（网格手势整段让路，11 §2.2 第 3 条）。 */
     var courseDragActive: Boolean by mutableStateOf(false)
+
+    // ═══ 课块长按拖拽调课（D34 / F-04 / 12 §5 L203~L205）══════════════════
+
+    /**
+     * 拖拽三阶段（`CourseDragMath.Phase`）。渲染层与手势层都只读这个值判态。
+     *
+     * 写成显式状态而不是从别的字段推导，是因为三者的**视觉表现各不相同**：
+     * - `IDLE` — 常态；
+     * - `ARMED` — 块浮起（阴影 4dp + 稍微提亮），此时抬手开详情；
+     * - `DRAGGING` — 块跟手位移 + 目标格预览，此时抬手落地。
+     */
+    var courseDragPhase: CourseDragMath.Phase by mutableStateOf(CourseDragMath.Phase.IDLE)
+        private set
+
+    /** 正在被拖的课程 id；`0` = 没有。 */
+    var dragCourseId: Long by mutableStateOf(0L)
+        private set
+
+    /** 被拖块的原星期（跟手位移换算要用它做基准，**拖动过程中不变**）。 */
+    var dragOriginDay: Int by mutableStateOf(0)
+        private set
+
+    /** 被拖块的原起始节（同上）。 */
+    var dragOriginStart: Int by mutableStateOf(0)
+        private set
+
+    /** 被拖块的原时长（跨节数，落地时不变）。 */
+    var dragSpan: Int by mutableStateOf(1)
+        private set
+
+    /**
+     * 跟手位移（px，相对按下点）。**纯跟手，一个像素都不吸附**。
+     *
+     * 为什么不做吸附：原项目第 75 轮用户原话「回拖连续性依旧有问题」——
+     * 吸附时正向拖动还算顺，**反向就是阶梯式跳变**（0.6 格跳到 1 格位、0.4 格又跳回 0 格位）。
+     * 落点由 [dragHit] 的高亮表达，视觉位移保持连续。
+     */
+    var dragOffsetX: Float by mutableStateOf(0f)
+        private set
+
+    var dragOffsetY: Float by mutableStateOf(0f)
+        private set
+
+    /** 当前落点判定结果（拖动中逐帧更新，松手时用它决策）。 */
+    var dragHit: CourseDragLanding.Hit by mutableStateOf(CourseDragLanding.Hit.Invalid)
+        private set
+
+    /**
+     * 松手后的**预览偏移**（px，已吸附到整格）。
+     *
+     * 与 [dragOffsetX] 的区别：拖动中是**纯跟手**（一个像素都不吸附），
+     * 松手后要让用户看到「课会落到哪一格」——那是落点判定的结果，不是手指停下的原始像素。
+     * 两个量分开是原项目第 75 轮的定案：吸附会破坏跟手的连续性（反向拖动变阶梯跳变）。
+     */
+    var dragPreviewX: Float by mutableStateOf(0f)
+        private set
+
+    var dragPreviewY: Float by mutableStateOf(0f)
+        private set
+
+    /** 最近一次拖动用的格宽 / 行高（px），松手时按它算吸附量。 */
+    private var dragCellWidthPx: Float = 0f
+    private var dragCellHeightPx: Float = 0f
+
+    /** 松手后停在决策态时的落点（`null` = 没有决策在等）。 */
+    var pendingDrop: CourseDragLanding.Hit? by mutableStateOf(null)
+        private set
+
+    /** 决策态里用户已选的落地方式；`null` = 还没选（落空位不需要选）。 */
+    var pendingMode: CourseDragLanding.Mode? by mutableStateOf(null)
+        private set
+
+    /**
+     * 决策态期间**必须保留**的被拖块身份与原始位置。
+     *
+     * ## 为什么不能只靠 `dragCourseId` / `dragOrigin*`
+     *
+     * 松手时 [onDragDrop] 会先调 `resetDragTransient()` 清掉「拖动中」的瞬态量
+     * （相位、位移），而 `dragCourseId` 也在那批里。于是用户随后点「只调这一天」时，
+     * `buildDropPlan` 拿 `dragCourseId = 0` 去课程列表里找块 —— **永远找不到**，
+     * 返回 null → 弹层不关、什么也不发生。
+     *
+     * 这个缺陷单测抓不到（纯函数层没有「决策态跨帧持有一份身份」这个概念），
+     * 只有真机上点一下才暴露：实测点「只调这一天」完全无反应。
+     *
+     * 所以身份与原始位置在**松手那一刻转录一份**到这里，与瞬态量分离：
+     * 瞬态量随手指结束而归零，决策态的身份要活到用户选完或取消。
+     */
+    private var pendingCourseId: Long = 0L
+    private var pendingSpan: Int = 1
+    private var pendingFromDay: Int = 0
+    private var pendingFromStart: Int = 0
+
+    /**
+     * 落地中（写库进行中）。
+     *
+     * `SM-01` 要求的闸门：写入那几十毫秒里若能再拿起第二块，两次事务会并发写同一张表。
+     */
+    var dragCommitting: Boolean by mutableStateOf(false)
+        private set
+
+    /** 上一次可撤销的落地计划（覆盖 / 对调才有；5 秒后自动清）。 */
+    var undoableReschedule: CourseDragLanding.Plan? by mutableStateOf(null)
+        private set
+
+    /** 当前周的全部课程块（判冲突用**叠加例外后**的位置，与渲染同源）。 */
+    private fun landingCourses(): List<CourseDragLanding.LandingCourse> =
+        blocks.map {
+            CourseDragLanding.LandingCourse(
+                id = it.courseId,
+                name = it.name,
+                dayOfWeek = it.dayOfWeek,
+                startPeriod = it.startPeriod,
+                endPeriod = it.endPeriod,
+            )
+        }
+
+    /**
+     * 长按判定成立（`CourseDragMath.Machine.onLongPress` 返回 true 时调用）。
+     *
+     * 只接受**基准周内、非幽灵块**的课程：邻周幽灵屏的块没有长按（10 §3 L454 逐字），
+     * 跨周拖拽不在本版范围（原项目同一取舍）。
+     */
+    fun onDragArmed(block: CourseBlock) {
+        if (block.isGhost) return
+        if (!block.isCurrentWeek) return
+        if (courseDragPhase != CourseDragMath.Phase.IDLE) return
+        courseDragPhase = CourseDragMath.Phase.ARMED
+        courseDragActive = true
+        dragCourseId = block.courseId
+        dragOriginDay = block.dayOfWeek
+        dragOriginStart = block.startPeriod
+        dragSpan = (block.endPeriod - block.startPeriod + 1).coerceAtLeast(1)
+        dragOffsetX = 0f
+        dragOffsetY = 0f
+        // 待命态落点就是原位（自查都能命中）
+        dragHit = CourseDragLanding.hitTest(
+            blocks = landingCourses(),
+            selfId = block.courseId,
+            dayOfWeek = block.dayOfWeek,
+            startPeriod = block.startPeriod,
+            endPeriod = block.startPeriod + dragSpan - 1,
+            periodCount = periodCount,
+        )
+    }
+
+    /**
+     * 待命态移动超过 8dp → 转拖拽（`SM-01` P3）。
+     *
+     * @return true = 本次调用真的从 ARMED 转成了 DRAGGING
+     */
+    fun onDragStart(): Boolean {
+        if (courseDragPhase != CourseDragMath.Phase.ARMED) return false
+        courseDragPhase = CourseDragMath.Phase.DRAGGING
+        return true
+    }
+
+    /**
+     * 拖动中：写入跟手位移，并重算落点。
+     *
+     * @param offsetX 相对按下点的累计位移 x（px）
+     * @param offsetY 同上 y
+     * @param columnWidthPx 一列的实际像素宽
+     * @param rowHeightPx 一节的实际像素高（**必须含捏合倍率**，否则捏合后落点偏一格）
+     */
+    fun onDragMove(offsetX: Float, offsetY: Float, columnWidthPx: Float, rowHeightPx: Float) {
+        if (courseDragPhase != CourseDragMath.Phase.DRAGGING) return
+        dragCellWidthPx = columnWidthPx
+        dragCellHeightPx = rowHeightPx
+        dragOffsetX = if (offsetX.isFinite()) offsetX else 0f
+        dragOffsetY = if (offsetY.isFinite()) offsetY else 0f
+        // 越界必须在这一步判掉（CourseDragMath.resolveDrop 的三态）。
+        // 修复前这里用 targetSlot 的 coerceIn 结果去 hitTest，于是**任何落点都合法**：
+        // 把块向上拖到星期表头区松手，落点被夹成「周五第 1 节」，弹层照常弹出（实测缺陷）。
+        val drop = CourseDragMath.resolveDrop(
+            originDay = dragOriginDay,
+            originStart = dragOriginStart,
+            offsetX = dragOffsetX,
+            offsetY = dragOffsetY,
+            columnWidthPx = columnWidthPx,
+            rowHeightPx = rowHeightPx,
+            visibleColumns = visibleColumns,
+            periodCount = periodCount,
+        )
+        dragHit = when (drop) {
+            is CourseDragMath.Drop.Outside -> CourseDragLanding.Hit.Invalid
+            is CourseDragMath.Drop.BeyondPeriods -> CourseDragLanding.Hit.OutOfRange
+            is CourseDragMath.Drop.Inside -> CourseDragLanding.hitTest(
+                blocks = landingCourses(),
+                selfId = dragCourseId,
+                dayOfWeek = drop.slot.dayOfWeek,
+                startPeriod = drop.slot.startPeriod,
+                endPeriod = drop.slot.startPeriod + dragSpan - 1,
+                periodCount = periodCount,
+            )
+        }
+    }
+
+    /**
+     * 松手（`SM-01` P5~P8）。
+     *
+     * 三个分支，**互斥且顺序固定**：
+     * 1. 待命未动抬手 → 打开详情浮层（`12 §5 L204`）；
+     * 2. 落点非法（表头外 / 节次越界）→ 清态回弹 + 专属文案；
+     * 3. 落点合法 → 进入决策态（有课先选「覆盖 / 对调」，空位直接选范围）。
+     *
+     * @param openDetail 待命未动抬手时打开详情的回调（由调用方提供数据源侧动作）
+     * @return 松手后是否有提示文案要显示（`null` = 无）
+     */
+    fun onDragDrop(openDetail: (Long) -> Unit): String? {
+        val phase = courseDragPhase
+        // ⚠ 这几个量必须在 resetDragTransient() **之前**捕获到局部变量。
+        // 它在下方第一件事就是把 dragCourseId/dragSpan/dragOrigin* 全部归零，
+        // 之后再读只会拿到默认值（实测缺陷：跨 2 节的块落地后被算成 1 节，
+        // 「只调这一天」点了没反应也是同一个原因——id 变成 0 查不到课）。
+        val courseId = dragCourseId
+        val span = dragSpan
+        val originDay = dragOriginDay
+        val originStart = dragOriginStart
+        val hit = dragHit
+        // 松手瞬间按最近格算一次预览偏移：让用户看到「课会放到哪一格」。
+        // 同样要读 reset 之前的 dragOffsetX/Y 与格宽。
+        val (snapX, snapY) = CourseDragMath.snapOffset(
+            offsetX = dragOffsetX,
+            offsetY = dragOffsetY,
+            cellWidthPx = dragCellWidthPx,
+            rowHeightPx = dragCellHeightPx,
+        )
+        dragPreviewX = snapX
+        dragPreviewY = snapY
+        // 无论走哪条分支，跟手位移都必须清（手势已结束，没有手指在拖它）
+        resetDragTransient()
+        if (phase == CourseDragMath.Phase.ARMED) {
+            if (courseId > 0L) openDetail(courseId)
+            return null
+        }
+        if (phase != CourseDragMath.Phase.DRAGGING) return null
+        return when (hit) {
+            is CourseDragLanding.Hit.Invalid -> CourseDragLanding.TEXT_INVALID_DROP
+            is CourseDragLanding.Hit.OutOfRange -> CourseDragLanding.TEXT_OUT_OF_RANGE
+            else -> {
+                // 身份与原始位置转录到决策态（用上面捕获的局部值，不是已清零的字段）
+                pendingCourseId = courseId
+                pendingSpan = span
+                pendingFromDay = originDay
+                pendingFromStart = originStart
+                pendingDrop = hit
+                pendingMode = if (CourseDragLanding.needsModeChoice(hit)) null else CourseDragLanding.Mode.MOVE
+                null
+            }
+        }
+    }
+
+    /**
+     * 手势被打断（来电 / 切后台 / 父容器夺事件）：静默取消，**不写库、不弹提示**。
+     *
+     * `F-04 §7` 要求静默；这里额外保证 `courseDragActive` 一定归位——
+     * 不清它会让网格手势从此永久让路，整页横滑失效。
+     */
+    fun cancelDrag() {
+        resetDragTransient()
+        pendingDrop = null
+        pendingMode = null
+    }
+
+    /** 清掉一切「拖动中」的瞬态量（相位、位移、被拖块记录）。 */
+    private fun resetDragTransient() {
+        courseDragPhase = CourseDragMath.Phase.IDLE
+        courseDragActive = false
+        dragCourseId = 0L
+        dragOriginDay = 0
+        dragOriginStart = 0
+        dragSpan = 1
+        dragOffsetX = 0f
+        dragOffsetY = 0f
+        dragHit = CourseDragLanding.Hit.Invalid
+        // dragPreviewX/Y 与格宽**不在这里清**：
+        // · 预览量要留到决策态生效（块停在目标格上做预览），由 cancelDropChoice / markDragCommitted 清；
+        // · 格宽是「上一次拖动的几何」，下一次 onDragStart 会重写，清掉反而少一层兜底。
+    }
+
+    /** 决策态：选「覆盖 / 对调」（只有落点有课时需要）。 */
+    fun chooseDragMode(mode: CourseDragLanding.Mode) {
+        if (pendingDrop !is CourseDragLanding.Hit.Occupied) return
+        pendingMode = mode
+    }
+
+    /** 决策态：取消整个调课（等价于 ESC），回弹不写库。 */
+    fun cancelDropChoice() {
+        pendingDrop = null
+        pendingMode = null
+        // 预览偏移归零 = 块弹回原位（12 §5 的「取消 → 回原位」）
+        dragPreviewX = 0f
+        dragPreviewY = 0f
+        // 转录的身份也必须清：留着会让下一次拖拽的其他块共用上一块的 id
+        pendingCourseId = 0L
+        pendingSpan = 1
+        pendingFromDay = 0
+        pendingFromStart = 0
+    }
+
+    /** 清掉预览偏移（落地成功后块已站在新格上，再叠偏移会多跳一格）。 */
+    private fun clearDragPreview() {
+        dragPreviewX = 0f
+        dragPreviewY = 0f
+    }
+
+    /**
+     * 决策态：选定作用范围，组装落地计划。
+     *
+     * **写库不在这里做**（本类不持有 dataSource）——这里只产出计划，由页面层拿去写库，
+     * 写完回调 [markDragCommitted]。
+     *
+     * @return 计划；不可组装时返回 `null`（并由 [dragChoiceError] 给出原因）
+     */
+    fun buildDropPlan(scope: CourseDragLanding.Scope): Result<CourseDragLanding.Plan>? {
+        val hit = pendingDrop ?: return null
+        val mode = pendingMode ?: return null
+        // 身份缺失说明决策态没被正确转录（不该发生）；提前返回，不要构造假对象。
+        if (pendingCourseId <= 0L) return null
+        // **必须用决策态转录的身份**，不能用 `dragCourseId`：
+        // 后者在松手时已被 resetDragTransient() 清成 0，
+        // 用它查列表永远查不到 → 返回 null → 弹层点了没反应（实测缺陷）。
+        val list = landingCourses()
+        val dragged = list.firstOrNull { it.id == pendingCourseId }
+            ?: CourseDragLanding.LandingCourse(
+                // 兜底：块已不在当前周列表里（并发删除 / 换周）时，用转录的原位置 + 身份造一份，
+                // 让 plan() 能给出准确拒绝理由，而不是静默返回 null 让弹层卡住。
+                id = pendingCourseId,
+                name = "",
+                dayOfWeek = pendingFromDay.coerceIn(1, 7),
+                startPeriod = pendingFromStart.coerceAtLeast(1),
+                endPeriod = pendingFromStart.coerceAtLeast(1) + pendingSpan - 1,
+            )
+        return CourseDragLanding.plan(
+            dragged = dragged,
+            hit = hit,
+            mode = mode,
+            scope = scope,
+            blocks = list,
+            periodCount = periodCount,
+            weekIndex = visualWeek,
+        )
+    }
+
+    /** 决策态里「落点有课但没选覆盖/对调」之类的阻断原因（给按钮禁用或提示用）。 */
+    val dragChoiceBlocked: Boolean
+        get() = pendingDrop.let {
+            it is CourseDragLanding.Hit.Occupied && pendingMode == null
+        }
+
+    /**
+     * 进入「落地中」：`SM-01` 要求写入期间不许再拿起第二块。
+     *
+     * @return false = 已经有一次落地在写，本次请求被丢弃（防并发写同表）
+     */
+    fun beginDragCommit(): Boolean {
+        if (dragCommitting) return false
+        dragCommitting = true
+        pendingDrop = null
+        pendingMode = null
+        // 决策已消费，转录的身份一并清（不留在状态里等下一次拖拽误用）
+        pendingCourseId = 0L
+        pendingSpan = 1
+        pendingFromDay = 0
+        pendingFromStart = 0
+        return true
+    }
+
+    /**
+     * 落地结束：清闸门；成功时按 `needsUndo` 决定给不给撤销入口。
+     *
+     * @param plan 本次落地的计划
+     * @param ok 写库是否成功
+     */
+    fun markDragCommitted(plan: CourseDragLanding.Plan, ok: Boolean) {
+        dragCommitting = false
+        // 落地成功：数据重读后块会站在新格上，此时**必须**清预览偏移，
+        // 否则「已刷新的基础位置 + 一格预览偏移」叠加，块先多跳一格再弹回（用户说的「两节课在闪」）。
+        if (ok) clearDragPreview()
+        undoableReschedule = if (ok && plan.needsUndo) plan else null
+    }
+
+    /** 撤销入口被点掉（5 秒超时也会走这里）。 */
+    fun clearUndoableReschedule() {
+        undoableReschedule = null
+    }
 
     /** 惯性是否在跑（按下当帧必须掐掉，11 §2.4 状态 2）。 */
     var inertiaRunning: Boolean by mutableStateOf(false)
@@ -638,7 +1185,9 @@ class CourseTableState {
     fun canOpenDetail(block: CourseBlock): Boolean = CourseDetailLogic.canOpenSheet(
         isGhostPane = block.isGhost,
         gestureInProgress = gestureInProgress,
-        dragging = false,
+        // D34：拖拽态禁止开详情（12 §5 L206）。
+        // 长按待命后原地抬手那条路能开，是因为 onDragDrop 已先 resetDragTransient() 把相位清回 IDLE。
+        dragging = courseDragActive,
     )
 
     fun openDetail(block: CourseBlock) {
@@ -648,6 +1197,18 @@ class CourseTableState {
         detailScope = CourseDetailLogic.defaultScope()
         detailNoteOriginal = block.note
         detailNoteCurrent = block.note.orEmpty()
+    }
+
+    /**
+     * 按 id 打开详情（D34：长按待命后原地抬手走这条）。
+     *
+     * 与 [openDetail] 的区别只在入口形态：手势层手里只有一个 id，没有块对象。
+     * 判定**完全复用** [canOpenDetail]——不另写一套，否则「拖拽中禁止开详情」
+     * （12 §5 L206）这条会出现两个版本。
+     */
+    fun openDetailById(courseId: Long) {
+        val block = blocks.firstOrNull { it.courseId == courseId } ?: return
+        openDetail(block)
     }
 
     /** 关闭浮层：脏标志未处理时由返回键分支先弹确认，这里只负责真正关闭。 */
@@ -679,23 +1240,36 @@ class CourseTableState {
     /**
      * 返回键是否需要本页拦截（12 §3.3 / 10 §5 最后一行）。
      *
-     * 浮层、删除确认、放弃修改确认**都不进返回栈**，所以只要其中任一存在，
-     * 页面就必须自己吃掉返回键；全部不在时才放行给导航层。
+     * 浮层、删除确认、放弃修改确认、**调课决策弹层**都不进返回栈，
+     * 所以只要其中任一存在，页面就必须自己吃掉返回键；全部不在时才放行给导航层。
      */
     val backKeyConsumable: Boolean
-        get() = pendingDelete != null || showDiscardConfirm || detailCourseId > 0L
+        get() = pendingDrop != null ||
+            pendingDelete != null ||
+            showDiscardConfirm ||
+            detailCourseId > 0L
 
     /**
      * 系统返回键：按优先级分流（12 §3.3 / §9.3）。
      *
-     * 1. 删除确认框在 → 关对话框
-     * 2. 放弃修改确认在 → 关确认框
-     * 3. 浮层在且备注脏 → 弹「放弃修改」确认（★ 00 §8 必须补齐）
-     * 4. 浮层在 → 关浮层
+     * 1. **调课决策弹层在 → 取消调课、回原位**（D34：它是最后打开的那一层，最优先关）
+     * 2. 删除确认框在 → 关对话框
+     * 3. 放弃修改确认在 → 关确认框
+     * 4. 浮层在且备注脏 → 弹「放弃修改」确认（★ 00 §8 必须补齐）
+     * 5. 浮层在 → 关浮层
+     *
+     * 第 1 条是 D34 实测补上的：决策弹层原先既不在 [backKeyConsumable] 里、
+     * 也没有分支，按返回键什么都不会发生——弹层卡住只能靠点遮罩退出，
+     * 与「按返回键关掉最上层浮层」这条通用规则冲突。
      *
      * @return 是否消费了本次返回键（true 表示不向上冒泡，10 §5 最后一行）
      */
     fun handleBack(): Boolean {
+        // 决策弹层最优先：它盖在课表之上，且是用户刚刚打开的那一层
+        if (pendingDrop != null) {
+            cancelDropChoice()
+            return true
+        }
         if (pendingDelete != null) {
             pendingDelete = null
             return true

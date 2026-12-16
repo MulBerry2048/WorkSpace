@@ -277,6 +277,207 @@ class TimetableRepositoryImpl @Inject constructor(
             .sortedWith(compareBy({ it.startPeriod }, { it.name }))
     }
 
+    // ───────────────────────────────────────────── 拖拽调课
+
+    /**
+     * 拖拽调课落地（详见接口 KDoc 的六格表）。
+     *
+     * 三条实现要点：
+     * 1. **整段在一个事务里**：`03 §7.1` 明令「对调时两个块的修改在同一事务内提交」。
+     *    拆成两次事务时，第二次失败会留下「A 已挪走、B 还在原位」的中间态——
+     *    用户看到的是同一格两门课、另一格空着。
+     * 2. **例外写入必须走 `putException`**（先按「课程 + 周次」查旧行拿主键再覆盖），
+     *    不能直接 upsert 一份 `id = 0` 的新行：唯一索引 `(courseId, weekIndex)` 会冲突。
+     * 3. **被覆盖的课一律软删**（`deletedAt` 打时间戳），不物理删：撤销窗口 5 秒，
+     *    物理删会让撤销无从下手（原项目 `F-04 §6`）。
+     */
+    override suspend fun applyReschedule(
+        plan: com.workspace.timetable.domain.course.CourseDragLanding.Plan,
+    ): Boolean {
+        val dragged = timetableDao.getCourse(plan.draggedId) ?: return false
+        val swapped = plan.swappedId?.let { timetableDao.getCourse(it) }
+        val covered = plan.coveredId?.let { timetableDao.getCourse(it) }
+        val scheduleId = dragged.scheduleId
+        val now = clock()
+
+        try {
+            tx.inTransaction {
+                if (plan.scope == com.workspace.timetable.domain.course.CourseDragLanding.Scope.THIS_WEEK) {
+                    // ── 仅本周：只写例外，主表一个字段都不动 ──
+                    // 周次优先用 plan 里带的：撤销要按「落地当时」的周次删例外，
+                    // 用「点撤销那一刻的当前周」会删错行。
+                    val week = plan.weekIndex.takeIf { it > 0 } ?: currentWeekOf(scheduleId)
+                    putException(
+                        courseId = dragged.id,
+                        weekIndex = week,
+                        dayOfWeek = plan.targetDay,
+                        startPeriod = plan.targetStart,
+                        endPeriod = plan.targetEnd,
+                        skipped = false,
+                    )
+                    if (swapped != null) {
+                        putException(
+                            courseId = swapped.id,
+                            weekIndex = week,
+                            dayOfWeek = plan.swappedDay,
+                            startPeriod = plan.swappedStart,
+                            endPeriod = plan.swappedEnd,
+                            skipped = false,
+                        )
+                    }
+                    if (covered != null) {
+                        // 覆盖·本周：目标格原课「这一周不上」，不是删它（别的周还要出现）
+                        putException(
+                            courseId = covered.id,
+                            weekIndex = week,
+                            dayOfWeek = covered.dayOfWeek,
+                            startPeriod = covered.startPeriod,
+                            endPeriod = covered.endPeriod,
+                            skipped = true,
+                        )
+                    }
+                } else {
+                    // ── 所有周：改主表 ──
+                    // 先处理被覆盖的那门课：软删，留 5 秒撤销窗口
+                    if (covered != null) {
+                        timetableDao.softDeleteCourse(covered.id, now)
+                    }
+                    timetableDao.upsertCourse(
+                        dragged.copy(
+                            dayOfWeek = plan.targetDay,
+                            startPeriod = plan.targetStart,
+                            endPeriod = plan.targetEnd,
+                        ),
+                    )
+                    if (swapped != null) {
+                        timetableDao.upsertCourse(
+                            swapped.copy(
+                                dayOfWeek = plan.swappedDay,
+                                startPeriod = plan.swappedStart,
+                                endPeriod = plan.swappedEnd,
+                            ),
+                        )
+                    }
+                    // 「改全部」必须清掉这些课在各周的旧位置例外，
+                    // 否则切到某些周课块还在原处，看起来像没生效。
+                    courseExceptionDao.deleteByCourse(dragged.id)
+                    swapped?.let { courseExceptionDao.deleteByCourse(it.id) }
+                }
+            }
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            return false
+        }
+        return true
+    }
+
+    /**
+     * 撤销一次覆盖 / 对调（详见接口 KDoc 的四条规则）。
+     *
+     * 与 [applyReschedule] 同样整段一个事务：撤销也是「多个块一起回位」，
+     * 只回一半会让课表进入比撤销前更糟的状态。
+     */
+    override suspend fun undoReschedule(
+        plan: com.workspace.timetable.domain.course.CourseDragLanding.Plan,
+    ): Boolean {
+        val dragged = timetableDao.getCourse(plan.draggedId) ?: return false
+        val swapped = plan.swappedId?.let { timetableDao.getCourse(it) }
+        val covered = plan.coveredId?.let { timetableDao.getCourse(it) }
+        val scheduleId = dragged.scheduleId
+        val isThisWeek = plan.scope == com.workspace.timetable.domain.course.CourseDragLanding.Scope.THIS_WEEK
+        val week = plan.weekIndex.takeIf { it > 0 } ?: currentWeekOf(scheduleId)
+        // 显式声明类型：`takeIf { } ?: x` 在三元里会被推成 Serializable，后面 Pair 泛型推断不出来。
+        val backDay: Int = if (plan.fromDay > 0) plan.fromDay else dragged.dayOfWeek
+        val backStart: Int = if (plan.fromStart > 0) plan.fromStart else dragged.startPeriod
+
+        try {
+            tx.inTransaction {
+                if (isThisWeek) {
+                    // 仅本周：把三条例外都撤掉（被拖的、被对调的、被覆盖跳过的）
+                    courseExceptionDao.deleteException(dragged.id, week)
+                    swapped?.let { courseExceptionDao.deleteException(it.id, week) }
+                    plan.coveredId?.let { courseExceptionDao.deleteException(it, week) }
+                } else {
+                    // 所有周：把主表三行都搬回去
+                    timetableDao.upsertCourse(
+                        dragged.copy(
+                            dayOfWeek = backDay,
+                            startPeriod = backStart,
+                            endPeriod = backStart + plan.draggedSpan - 1,
+                        ),
+                    )
+                    if (swapped != null) {
+                        // 对调的另一门课要回**它自己的原位** = 被拖课的目标格。
+                        // 与被拖课用同一组坐标会让一格里叠两门课、另一格无故变空。
+                        val backDayForSwapped: Int =
+                            if (plan.targetDay > 0) plan.targetDay else swapped.dayOfWeek
+                        val backStartForSwapped: Int =
+                            if (plan.targetStart > 0) plan.targetStart else swapped.startPeriod
+                        timetableDao.upsertCourse(
+                            swapped.copy(
+                                dayOfWeek = backDayForSwapped,
+                                startPeriod = backStartForSwapped,
+                                endPeriod = backStartForSwapped + plan.swappedSpan - 1,
+                            ),
+                        )
+                    }
+                    // 覆盖：把被软删的那门课恢复回来
+                    covered?.let { timetableDao.restoreCourse(it.id) }
+                }
+            }
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            return false
+        }
+        return true
+    }
+
+    /**
+     * 写一条单周例外（`upsertException` 的等价实现，语义见 03 §4.2「同一（课程, 周次）只有一条」）。
+     *
+     * 必须「先查旧行拿主键再覆盖」：直接 upsert `id = 0` 的新行会撞唯一索引
+     * `index_course_exception_courseId_weekIndex`，写库直接抛异常、调课失败。
+     */
+    private suspend fun putException(
+        courseId: Long,
+        weekIndex: Int,
+        dayOfWeek: Int,
+        startPeriod: Int,
+        endPeriod: Int,
+        skipped: Boolean,
+    ) {
+        val existing = courseExceptionDao.getException(courseId, weekIndex)
+        courseExceptionDao.upsert(
+            com.workspace.timetable.data.db.entity.CourseExceptionEntity(
+                id = existing?.id ?: 0L,
+                courseId = courseId,
+                weekIndex = weekIndex,
+                dayOfWeek = dayOfWeek,
+                startPeriod = startPeriod,
+                endPeriod = endPeriod,
+                skipped = skipped,
+            ),
+        )
+    }
+
+    /**
+     * 「当前是第几周」：按该课表的开学日与每周起始日现算；读不到开学日时回落第 1 周。
+     *
+     * 拖拽落地必须带一个确定的周次（`course_exception.weekIndex` 是必填列），
+     * 而页面的 `visualWeek` 是**手势同步维护**的量、页面层不 import domain，
+     * 所以这里由仓储层自己算一遍，语义与 `coursesOnDate` 第 2 步完全一致（只此一份规则）。
+     */
+    private suspend fun currentWeekOf(scheduleId: Long): Int {
+        val schedule = timetableDao.getSchedule(scheduleId) ?: return 1
+        val startDateText = settings.getString(SettingKeys.timetableStartDate(schedule.timetableId))
+            ?: return 1
+        val startDate = TimeFormats.parseDate(startDateText) ?: return 1
+        val weekStartDay = WeekMath.normalizeWeekStartDay(schedule.weekStartDay)
+        val anchor = WeekMath.anchorOf(startDate, weekStartDay)
+        val week = WeekMath.weekIndexOf(anchor, LocalDate.now()).coerceAtLeast(1)
+        return week.coerceIn(1, schedule.semesterWeeks.coerceAtLeast(1))
+    }
+
     // ───────────────────────────────────────────── 节次
 
     override fun observePeriods(timetableId: Long): Flow<List<PeriodEntity>> =

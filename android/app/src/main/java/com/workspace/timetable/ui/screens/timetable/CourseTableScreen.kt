@@ -1,5 +1,11 @@
 package com.workspace.timetable.ui.screens.timetable
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -12,14 +18,19 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.workspace.timetable.domain.course.CourseDragLanding
 import com.workspace.timetable.ui.common.EmptyState
 import com.workspace.timetable.ui.common.ErrorState
 import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.SnackBar
 import com.workspace.timetable.ui.common.TopBarAction
 import com.workspace.timetable.ui.common.WorkspaceHomeTopBar
 import com.workspace.timetable.ui.screens.timetable.model.CourseBlock
@@ -28,6 +39,7 @@ import com.workspace.timetable.ui.screens.timetable.render.OverflowBanner
 import com.workspace.timetable.ui.screens.timetable.sheet.CourseDetailSheet
 import com.workspace.timetable.ui.screens.timetable.sheet.DeleteConfirmDialog
 import com.workspace.timetable.ui.screens.timetable.sheet.DiscardNoteDialog
+import com.workspace.timetable.ui.screens.timetable.sheet.DragChoiceSheet
 import com.workspace.timetable.ui.screens.timetable.state.BindCourseTableData
 import com.workspace.timetable.ui.screens.timetable.state.rememberCourseTableState
 import com.workspace.timetable.ui.tokens.Tokens
@@ -88,10 +100,16 @@ fun CourseTableScreen(
             kotlinx.coroutines.delay(60_000L)
         }
     }
-    // 底部提示条 2 秒后自动消失（「已删除」不能一直挂着）
-    LaunchedEffect(state.toastText) {
+    // ── 底部提示条 2 秒后自动消失（「已删除」「已调整本周」都走这条）──
+    // D34：可撤销的调课提示走 [UNDO_WINDOW_MS]（5 秒，05 §9.2 可撤销类）；
+    // 其余（删除、落点非法）仍按 2 秒（10 §5.1 详情操作提示档）。
+    LaunchedEffect(state.toastText, state.undoableReschedule) {
         if (state.toastText != null) {
-            kotlinx.coroutines.delay(TOAST_DURATION_MS)
+            kotlinx.coroutines.delay(
+                if (state.undoableReschedule != null) UNDO_WINDOW_MS else TOAST_DURATION_MS,
+            )
+            // 撤销窗口到点：先撤掉按钮（避免点到已失效的撤销），再清提示条
+            if (state.undoableReschedule != null) state.clearUndoableReschedule()
             state.clearToast()
         }
     }
@@ -161,41 +179,75 @@ fun CourseTableScreen(
         }
 
         // ══ 详情浮层（盖住整屏，不进返回栈）══
+        //
+        // ── D40：补进出场动画（原项目 `WkBottomSheet`，`OverlayComponents.kt:92`）──
+        //
+        // 原项目：面板 240ms 从屏外上移 + 遮罩 `alpha(progress)` 淡入；
+        // **关闭 = 入场严格倒放**（`closing` 阶段，L130-153）；
+        // 位移与遮罩读**同一个** `progress`（L196-201）。
+        //
+        // 修复前是「自绘 `Box` + 贴底面板」，遮罩是一整块 `fillMaxSize().background(bgScrim)`，
+        // 没有任何 alpha 过渡；面板 `align(BottomCenter)` 直接贴底 → 挂上即硬现、关掉即瞬消。
+        //
+        // 关键：`detailBlock` 为 null 的**那一帧**不能直接卸载面板，
+        // 否则退场没有播放窗口。这里用「记住最后一次非空的 block」+ `AnimatedVisibility`
+        // 让 `visible` 先变 false，`AnimatedVisibility` 播完退场才移除内容。
         val detailBlock = state.blocks.firstOrNull { it.courseId == state.detailCourseId }
-        if (detailBlock != null) {
-            // 遮罩：点外部关闭（本页不传「禁止点外部关闭」，12 §2.1）
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Tokens.Color.bgScrim)
-                    .clickable(onClick = { state.closeDetail() }),
-            )
-            CourseDetailSheet(
-                block = detailBlock,
-                scope = state.detailScope,
-                semesterWeeks = state.semesterWeeks,
-                periodSchedule = state.periodSchedule,
-                noteValue = state.detailNoteCurrent,
-                noteDirty = state.detailNoteDirty,
-                maxHeight = dims.sheetMaxHeight,
-                onScopeChange = { state.switchScope(it) },
-                onNoteChange = { state.updateNote(it) },
-                onNoteBlur = {
-                    // 备注只失焦保存（12 §3.1）；未改动时不写库
-                    state.commitNote { courseId, note ->
-                        scope.launch { dataSource.saveNote(courseId, note) }
-                    }
-                },
-                onEdit = {
-                    state.editFromDetail(alreadyOnBackStack = false, onNavigate = onNavigate)
-                },
-                onCopy = {
-                    state.copyFromDetail(alreadyOnBackStack = false, onNavigate = onNavigate)
-                },
-                onDelete = { state.requestDelete(detailBlock) },
-                onClose = { state.closeDetail() },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+        // 记住最后一次展示的块：浮层关闭时 detailBlock 变 null，但退场那 160ms 内
+        // 仍要画同一份内容（否则会先闪一下空白再滑走）。
+        var lastDetailBlock by remember { mutableStateOf<CourseBlock?>(null) }
+        LaunchedEffect(detailBlock) {
+            if (detailBlock != null) lastDetailBlock = detailBlock
+        }
+        val shownBlock = detailBlock ?: lastDetailBlock
+        AnimatedVisibility(
+            visible = detailBlock != null,
+            enter = slideInVertically(
+                animationSpec = tween(Tokens.Motion.durationBaseMs),
+                initialOffsetY = { it },
+            ) + fadeIn(tween(Tokens.Motion.durationBaseMs)),
+            exit = slideOutVertically(
+                animationSpec = tween(Tokens.Motion.durationFastMs),
+                targetOffsetY = { it },
+            ) + fadeOut(tween(Tokens.Motion.durationFastMs)),
+        ) {
+            if (shownBlock != null) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // 遮罩：点外部关闭（本页不传「禁止点外部关闭」，12 §2.1）
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Tokens.Color.bgScrim)
+                            .clickable(onClick = { state.closeDetail() }),
+                    )
+                    CourseDetailSheet(
+                        block = shownBlock,
+                        scope = state.detailScope,
+                        semesterWeeks = state.semesterWeeks,
+                        periodSchedule = state.periodSchedule,
+                        noteValue = state.detailNoteCurrent,
+                        noteDirty = state.detailNoteDirty,
+                        maxHeight = dims.sheetMaxHeight,
+                        onScopeChange = { state.switchScope(it) },
+                        onNoteChange = { state.updateNote(it) },
+                        onNoteBlur = {
+                            // 备注只失焦保存（12 §3.1）；未改动时不写库
+                            state.commitNote { courseId, note ->
+                                scope.launch { dataSource.saveNote(courseId, note) }
+                            }
+                        },
+                        onEdit = {
+                            state.editFromDetail(alreadyOnBackStack = false, onNavigate = onNavigate)
+                        },
+                        onCopy = {
+                            state.copyFromDetail(alreadyOnBackStack = false, onNavigate = onNavigate)
+                        },
+                        onDelete = { state.requestDelete(shownBlock) },
+                        onClose = { state.closeDetail() },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
         }
 
         // 删除确认（浮层之上的第二层，12 §2.4 / §3.3）
@@ -231,8 +283,87 @@ fun CourseTableScreen(
                 onCancel = { state.cancelDiscardNote() },
             )
         }
+
+        // ══ D34：拖拽调课的两级决策弹层（F-04 §5）══
+        val dropHit = state.pendingDrop
+        if (dropHit != null) {
+            DragChoiceSheet(
+                hit = dropHit,
+                mode = state.pendingMode,
+                onChooseMode = { state.chooseDragMode(it) },
+                onChooseScope = chooseScope@{ dropScope ->
+                    // 组装计划 → 写库 → 重读。三步都在同一协程里顺序执行：
+                    // 写库期间 state.dragCommitting 为 true，第二次拖拽会被 beginDragCommit 挡下。
+                    //
+                    // ⚠ lambda 参数**不能叫 `scope`**：那会遮蔽页面顶部的
+                    // `val scope = rememberCoroutineScope()`，于是 `scope.launch` 变成
+                    // 在 `CourseDragLanding.Scope` 枚举上找 launch，编译直接报
+                    // Unresolved reference。这个坑只有真正编译才会暴露，别改回去。
+                    val built = state.buildDropPlan(dropScope)
+                        ?: return@chooseScope
+                    val plan = built.getOrElse { err ->
+                        state.showToast(err.message ?: CourseDragLanding.TEXT_SAVE_FAILED)
+                        state.cancelDropChoice()
+                        return@chooseScope
+                    }
+                    if (!state.beginDragCommit()) return@chooseScope
+                    scope.launch {
+                        val ok = dataSource.applyReschedule(plan)
+                        state.markDragCommitted(plan, ok)
+                        if (ok) {
+                            state.showToast(CourseDragLanding.resultText(plan))
+                            // 写完必须重读：仅本周写的是 course_exception、所有周改的是主表，
+                            // 不重读界面还挂着旧课块（用户会以为没生效）
+                            state.invalidateData()
+                        } else {
+                            state.showToast(CourseDragLanding.TEXT_SAVE_FAILED)
+                        }
+                    }
+                },
+                onCancel = { state.cancelDropChoice() },
+            )
+        }
+
+        // ══ D34：调课结果提示条（10 §5.1：底部居中长条，可带「撤销」）══
+        // 撤销只给覆盖/对调（落空位不给，F-04 §6）；5 秒后自动消失。
+        val undoable = state.undoableReschedule
+        val toast = state.toastText
+        if (toast != null) {
+            SnackBar(
+                message = toast,
+                actionLabel = if (undoable != null) CourseDragLanding.TEXT_UNDO else null,
+                onAction = if (undoable != null) {
+                    {
+                        state.clearUndoableReschedule()
+                        scope.launch {
+                            dataSource.undoReschedule(undoable)
+                            state.invalidateData()
+                        }
+                    }
+                } else {
+                    null
+                },
+                restartKey = toast,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = TOAST_BOTTOM_PADDING),
+            )
+        }
     }
 }
+
+/**
+ * 调课「撤销」入口的存活时长（`F-04 §6` / 05 §9.2：可撤销类 5 秒）。
+ *
+ * 到点后清掉可撤销计划，提示条随之失去「撤销」按钮——
+ * 不让一个已经失效的按钮继续显示，用户点下去会得到「什么也没发生」。
+ * 超时逻辑统一在页面顶部的 `LaunchedEffect(state.toastText, state.undoableReschedule)` 里，
+ * 这里只保留常量，不重复起计时器（两个计时器会互相打架）。
+ */
+private const val UNDO_WINDOW_MS: Long = 5_000L
+
+/** 提示条距屏幕底的留白：32dp（space8）+ 24dp（手势区内边距）= 56dp，10 §5.1 逐字。 */
+private val TOAST_BOTTOM_PADDING: androidx.compose.ui.unit.Dp = 56.dp
 
 /**
  * 顶栏（10 §2.2）：☰ + 标题「课程表」+ ⚙ + 导入 + ＋。

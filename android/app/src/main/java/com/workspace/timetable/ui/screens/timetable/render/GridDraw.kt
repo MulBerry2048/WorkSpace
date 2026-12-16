@@ -1,6 +1,7 @@
 package com.workspace.timetable.ui.screens.timetable.render
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -47,10 +49,58 @@ import com.workspace.timetable.ui.tokens.Tokens
  * → 6 邻周幽灵屏 → 7 中央无课提示 → 8 主课程块 → 9 当前时间红线
  */
 
+/**
+ * 拖拽落点预览：目标格上画一个 **2dp 主色描边 + 主色 12% 半透明填充**（D34）。
+ *
+ * ## 为什么是「描边 + 淡填充」而不是只描边
+ *
+ * 拖拽块本身是**跟手的连续位移**，它可能停在两格之间；只画一条细描边时，
+ * 在深色主题或浅色主题下都不容易一眼看出「要落到这一格」。
+ * 淡填充给出一个面，描边给出精确边界，两者叠加才既准又显眼。
+ *
+ * ## 为什么不是虚线框
+ *
+ * 原项目第 54 轮把虚线框整段删掉了：块已经跟手到这个位置，虚线框再叠一层等于同一件事
+ * 说两遍，而且两层不同步时（块贴格、框还在跳）看起来像重影。这里画的是**落点格**，
+ * 不是块的位置——块可能还在半路，所以两者不会重合，不构成重复表达。
+ *
+ * 画在**所有课程块之下**，因此被拖块覆盖在它上面时不会互相干扰。
+ */
+@Composable
+internal fun DragTargetMarker(
+    left: Dp,
+    top: Dp,
+    width: Dp,
+    height: Dp,
+    radiusDp: Float,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .offset(x = left, y = top)
+            .width(width)
+            .height(height)
+            .background(
+                color = Tokens.Color.primary.copy(alpha = MARKER_FILL_ALPHA),
+                shape = RoundedCornerShape(radiusDp.dp),
+            )
+            .border(
+                width = MARKER_STROKE,
+                color = Tokens.Color.primary,
+                shape = RoundedCornerShape(radiusDp.dp),
+            ),
+    )
+}
+
+/** 落点预览的填充不透明度（12%：能看出「这一格被选中」，又不至于盖掉网格线）。 */
+private const val MARKER_FILL_ALPHA: Float = 0.12f
+
+/** 落点预览的描边宽度（2dp：与「定位高亮 2dp 描边」同档，10 §3.1）。 */
+private val MARKER_STROKE: Dp = 2.dp
+
 /** 单个日期格（10 §2.6）。 */
 @Composable
-internal fun WeekDayCell(
-    dayOfWeek: Int,
+internal fun WeekDayCell(    dayOfWeek: Int,
     dayNumber: Int,
     isToday: Boolean,
     sameWeekdayMarker: Boolean,
@@ -242,6 +292,13 @@ internal fun CourseBlockCard(
     fontScale: Float,
     onClick: (CourseBlock) -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * D34：是否浮起（被拿起拖拽中）。
+     *
+     * 10 §3.1 逐字：「常态**无阴影**；被拿起拖拽时浮起阴影 4dp」。
+     * 常态给阴影会让整屏块看起来都是「浮着的卡片」，与纸面网格的观感相反。
+     */
+    elevated: Boolean = false,
 ) {
     val baseColor = Tokens.Color.ofKey(block.colorKey)
     // 按下态：不透明度提到 100%，不缩放、不加涟漪（10 §3.1）
@@ -259,6 +316,19 @@ internal fun CourseBlockCard(
         modifier = modifier
             .width(blockWidth)
             .height(blockHeight)
+            // D34：拖拽浮起阴影。`clip = false` 让阴影画到块的边界之外
+            // （不传它时 `shadow` 会把阴影裁进自身轮廓，等于没画）。
+            .then(
+                if (elevated) {
+                    Modifier.shadow(
+                        elevation = Tokens.Dim.shadowFloat,
+                        shape = RoundedCornerShape(gridRadiusDp.dp),
+                        clip = false,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .background(
                 color = baseColor.copy(alpha = effectiveOpacity),
                 shape = RoundedCornerShape(gridRadiusDp.dp),
