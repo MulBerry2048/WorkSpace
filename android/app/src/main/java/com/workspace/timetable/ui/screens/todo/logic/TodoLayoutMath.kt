@@ -106,6 +106,25 @@ object TodoLayoutMath {
         if (raw.isNaN()) DEFAULT_LIST_RATIO else raw.coerceIn(MIN_LIST_RATIO, MAX_LIST_RATIO)
 
     /**
+     * 三块布局里「分割条 A 的上区占比」的夹取区间。
+     *
+     * ## 为什么不能直接复用 [clampTimelineRatio] 的 0..1
+     *
+     * A 的上区占比 `= 1 − 时间轴占比`。它的可行范围由两条物理下限反向推出：
+     * - 列表区 ≥ [MIN_PANE_DP]（120dp）→ 上区占比 ≥ `120 / available`
+     * - 时间轴 ≥ [MIN_TIMELINE_DP]（200dp）→ 上区占比 ≤ `1 − 200 / available`
+     *
+     * 修复前用 `clampTimelineRatio`（0..1）去夹**上区占比**，等于允许
+     * 「列表占比 1.0」，那会把时间轴压成 0——`threeBlock` 事后又会把它抬回 200dp，
+     * 表现为「拖过头之后画面弹一下、拖到位却没到」。这里按 0.05 / 0.95 兜底夹，
+     * 精确的 dp 下限仍由 `threeBlock` 的 `coerceIn` 负责（两处不冲突，取更严的那个）。
+     */
+    fun clampSplitterARatio(raw: Double): Double =
+        if (raw.isNaN()) 1.0 - DEFAULT_TIMELINE_RATIO else raw.coerceIn(0.05, 0.95)
+
+    /** 两块布局里「分割条 A = 列表占比」直接用 [clampListRatio] 的 0.25..0.90。 */
+
+    /**
      * §3.3 越界折算：区内按手指 1:1 跟手；越过该区最小可缩高之后，
      * 超出部分按 0.5 倍折算。
      *

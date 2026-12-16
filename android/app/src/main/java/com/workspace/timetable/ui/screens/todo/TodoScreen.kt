@@ -26,9 +26,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
@@ -43,6 +45,15 @@ import com.workspace.timetable.ui.screens.todo.state.TodoLayoutState
 import com.workspace.timetable.ui.screens.todo.state.TodoUiState
 import com.workspace.timetable.ui.tokens.Tokens
 import com.workspace.timetable.ui.tokens.palette
+import kotlin.math.abs
+
+/**
+ * 双击分割条复位时的比例过渡时长（ms）。
+ *
+ * 依据：原项目 `C-12` 的 KDoc 写「双击回默认（P-02 为 55/45，**240ms 回弹**）」，
+ * 30 号文档 §3.3 的交互表只写「比例回默认值」未给时长——以组件 KDoc 的 240ms 为准。
+ */
+private const val SPLITTER_RESET_ANIM_MS = 240f
 
 /**
  * 待办页（TodoRoute，主标签页）的渲染外壳。
@@ -100,6 +111,7 @@ fun TodoScreen(
         onDragSplitterB = viewModel::onDragSplitterB,
         onSplitterRelease = viewModel::onSplitterRelease,
         onDoubleTapSplitter = viewModel::onDoubleTapSplitter,
+        onSplitterDragStart = viewModel::onSplitterDragStart,
         overlays = TodoOverlayCallbacks(
             onOpenCalendar = { viewModel.setCalendarOpen(true) },
             onCloseCalendar = { viewModel.setCalendarOpen(false) },
@@ -187,6 +199,7 @@ private fun TodoScreenContent(
     onDragSplitterB: (Double) -> Unit,
     onSplitterRelease: (TodoLayoutState.SplitterKind) -> Unit,
     onDoubleTapSplitter: (TodoLayoutState.SplitterKind) -> Unit,
+    onSplitterDragStart: (TodoLayoutState.SplitterKind) -> Unit,
     overlays: TodoOverlayCallbacks,
     timelineGestures: TodoTimelineGestures,
 ) {
@@ -239,6 +252,7 @@ private fun TodoScreenContent(
                     onDragSplitterB = onDragSplitterB,
                     onSplitterRelease = onSplitterRelease,
                     onDoubleTapSplitter = onDoubleTapSplitter,
+                    onSplitterDragStart = onSplitterDragStart,
                     onLongPressRow = overlays.onLongPressRow,
                     onOpenCourseSheet = overlays.onOpenCourseSheet,
                     timelineGestures = timelineGestures,
@@ -352,6 +366,7 @@ private fun NarrowBody(
     onDragSplitterB: (Double) -> Unit,
     onSplitterRelease: (TodoLayoutState.SplitterKind) -> Unit,
     onDoubleTapSplitter: (TodoLayoutState.SplitterKind) -> Unit,
+    onSplitterDragStart: (TodoLayoutState.SplitterKind) -> Unit,
     onLongPressRow: (AgendaItem.TodoRow) -> Unit = {},
     onOpenCourseSheet: (AgendaItem.CourseRow) -> Unit = {},
     timelineGestures: TodoTimelineGestures,
@@ -402,11 +417,74 @@ private fun NarrowBody(
             )
         }
 
+        // ── D39：分割条拖动换算的分母 ──
+        //
+        // 必须与 `TodoLayoutMath` **同一份**可用高，否则比例与像素脱钩：
+        // 那是「拖到底也走不满 / 轻微一动就到底」的成因（修复前更糟，写死 1000px）。
+        // `availableDp` 已扣掉状态栏、顶栏区、底栏、分割条、（三块时）当前卡，
+        // 正是比例真正分配的那块空间。
+        val availablePx = with(LocalDensity.current) { heights.availableDp.dp.toPx() }
+
+        // ── D39：双击 / 复位时比例的逐帧过渡 ──
+        //
+        // 修复前双击分割条是**硬切**：`onDoubleTapSplitter` 直接把 `timelineRatio`
+        // 赋成 0.45/0.65，同一帧布局就位，视觉上是「啪一下跳过去」，没有任何过渡。
+        // 原项目 `C-12` 的 KDoc 写的是「双击回默认（240ms 回弹）」，但它的实现
+        // （`TimelineComponents.kt:111-114`）也是直接同步 `current = ratio`
+        // ——**文档有、代码没有**，属同一条缺陷。
+        //
+        // 这里补一层 240ms、ease-out 的逐帧过渡：
+        // - 只在「目标值变了且不是拖动中」时启动，拖动中永远 1:1 跟手（不得插值，
+        //   否则手感变成「拖不动的橡皮筋」）；
+        // - 用 `LaunchedEffect` 驱动 `withFrameNanos`，每帧写一个中间值给渲染；
+        // - 过渡结束后把最终值再对齐一次，避免浮点残差累计。
+        val targetRatio = if (card != null) state.layout.timelineRatio else state.layout.listRatio
+        val dragging = state.layout.draggingSplitter != null
+        val animatedRatio = remember { mutableStateOf(targetRatio) }
+        LaunchedEffect(targetRatio, dragging) {
+            if (dragging) {
+                // 拖动中：直接跟随，不许插值
+                animatedRatio.value = targetRatio
+                return@LaunchedEffect
+            }
+            val from = animatedRatio.value
+            if (abs(from - targetRatio) < 1e-4f) {
+                animatedRatio.value = targetRatio
+                return@LaunchedEffect
+            }
+            val startNanos = withFrameNanos { it }
+            var p = 0f
+            while (p < 1f) {
+                val now = withFrameNanos { it }
+                val elapsedMs = (now - startNanos) / 1_000_000f
+                p = (elapsedMs / SPLITTER_RESET_ANIM_MS).coerceIn(0f, 1f)
+                // ease-out cubic：起步快、收尾稳，与 30 §3.3 的「回弹」观感一致
+                val eased = 1f - (1f - p) * (1f - p) * (1f - p)
+                animatedRatio.value = from + (targetRatio - from) * eased
+            }
+            animatedRatio.value = targetRatio
+        }
+
+        // 渲染用「过渡中的比例」；拖动中它等于目标值（1:1 跟手）
+        val renderRatio = animatedRatio.value
+        val renderHeights: TodoLayoutMath.Heights = if (card != null) {
+            TodoLayoutMath.threeBlock(
+                screenHeightDp = heightDp,
+                currentCardDp = cardHeightDp,
+                timelineRatio = renderRatio,
+            )
+        } else {
+            TodoLayoutMath.twoBlock(
+                screenHeightDp = heightDp,
+                listRatio = renderRatio,
+            )
+        }
+
         Column(modifier = Modifier.fillMaxSize()) {
             TodoListCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(heights.listDp.dp),
+                    .height(renderHeights.listDp.dp),
             ) {
                 ListBody(
                     state = state,
@@ -424,9 +502,11 @@ private fun NarrowBody(
 
             // 分割条 A：列表与（当前卡或时间轴）之间
             TodoSplitter(
+                containerHeightPx = availablePx,
                 onDrag = onDragSplitterA,
                 onRelease = { onSplitterRelease(TodoLayoutState.SplitterKind.A) },
                 onDoubleTap = { onDoubleTapSplitter(TodoLayoutState.SplitterKind.A) },
+                onDragStart = { onSplitterDragStart(TodoLayoutState.SplitterKind.A) },
             )
 
             // 当前事项卡 + 分割条 B（30 §2.2 形态 2：列表 ｜ 当前卡 ｜ 时间轴）
@@ -438,13 +518,15 @@ private fun NarrowBody(
                 )
                 // 分割条 B：当前卡与时间轴之间。A 与 B 拖的是同一个量（时间轴占比）
                 TodoSplitter(
+                    containerHeightPx = availablePx,
                     onDrag = onDragSplitterB,
                     onRelease = { onSplitterRelease(TodoLayoutState.SplitterKind.B) },
                     onDoubleTap = { onDoubleTapSplitter(TodoLayoutState.SplitterKind.B) },
+                    onDragStart = { onSplitterDragStart(TodoLayoutState.SplitterKind.B) },
                 )
             }
 
-            Box(modifier = Modifier.fillMaxWidth().height(heights.timelineDp.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().height(renderHeights.timelineDp.dp)) {
                 TimelineBody(
                     state = state,
                     onOpenSettings = onOpenTimelineSettings,
@@ -822,12 +904,17 @@ private fun AgendaList(
  * 分割条（§3.3）：轨道 16dp 完全透明；胶囊 32×4dp；热区上下各扩 8dp。
  *
  * 有当前事项卡时，分割条 A **不得**做成禁用灰条（第 9 节第 22 条之后的交互表要求）。
+ *
+ * @param containerHeightPx 参与比例分配的可用高（px）。**必须传真实值**，
+ *   它是像素→比例的唯一分母（D39：修复前写死 1000px，拖动速度约快 1.9 倍）。
  */
 @Composable
 fun TodoSplitter(
+    containerHeightPx: Float,
     onDrag: (Double) -> Unit,
     onRelease: () -> Unit,
     onDoubleTap: () -> Unit,
+    onDragStart: () -> Unit = {},
 ) {
     val interaction = remember { SplitterInteractionSource() }
     Box(
@@ -836,7 +923,11 @@ fun TodoSplitter(
             .height(Tokens.Dim.splitterHeight)
             .background(androidx.compose.ui.graphics.Color.Transparent)
             .pointerDrag(
-                onStart = { interaction.pressed = true },
+                containerHeightPx = containerHeightPx,
+                onStart = {
+                    interaction.pressed = true
+                    onDragStart()
+                },
                 onDragDelta = onDrag,
                 onEnd = {
                     interaction.pressed = false
@@ -875,25 +966,50 @@ private class SplitterInteractionSource {
 }
 
 /**
- * 极简拖动手势（不引入额外依赖）：水平/垂直位移按压力方向折算成比例增量。
+ * 分割条垂直拖动手势：把**像素**位移折算成**比例**增量。
  *
- * 说明：真实的「跟手 + 越界 0.5 倍 + 双击复位」组合手势由后续封装；
- * 该函数只暴露 [onDragDelta] 与 [onDoubleTap] 两个语义回调，算法在上面一层（TodoLayoutMath）。
+ * ## D39 修复点：分母必须是容器真实高度
+ *
+ * 修复前这里是 `onDragDelta((dragAmount / 1000f).toDouble())`——`1000f` 是
+ * 「假设容器高 1000px」的硬编码。本机实际容器高 ≈ 1900~2000px（屏 2340px
+ * 减状态栏/顶栏/底栏，见 [TodoSplitter] 的 `containerHeightPx` 传参），
+ * 于是拖同样的 100px：
+ * - 修复前得到 `0.100` 的比例增量；
+ * - 真实应为 `100 / 1900 ≈ 0.053`。
+ *
+ * **即拖动速度约快 1.9 倍**，且换到别的分辨率上倍数还会变——它跟屏幕高度无关，
+ * 所以是一条「在小屏上更疯、在大屏上更迟钝」的缺陷。
+ *
+ * ## 为什么分母用「内容容器」而不是「整屏」
+ *
+ * 比例最终吃进 `TodoLayoutMath.threeBlock / twoBlock` 的 `availableDp`（= 屏高 −
+ * 状态栏 − 顶栏区 − 底栏 − 分割条 − 当前卡），不是整屏高。用整屏高算分母，
+ * 结果会**偏小**（分母大 → 增量小 → 拖到底也走不满），实测偏差约 15~20%。
+ * 所以调用点传的是与 `TodoLayoutMath` 同一份 `heights.availableDp` 换算出的 px。
+ *
+ * @param containerHeightPx 参与比例分配的可用高（px），≤0 时丢弃本次位移
  */
 private fun Modifier.pointerDrag(
+    containerHeightPx: Float,
     onStart: () -> Unit,
     onDragDelta: (Double) -> Unit,
     onEnd: () -> Unit,
     onDoubleTap: () -> Unit,
 ): Modifier = this.then(
-    Modifier.pointerInput(Unit) {
+    // key 必须带上分母：屏幕旋转 / 字体缩放会让可用高变化，
+    // 用 pointerInput(Unit) 会一直用旧分母（原项目也踩过同类问题）。
+    Modifier.pointerInput(containerHeightPx) {
         detectVerticalDragGestures(
             onDragStart = { onStart() },
             onDragEnd = { onEnd() },
             onDragCancel = { onEnd() },
         ) { change, dragAmount ->
             change.consume()
-            onDragDelta((dragAmount / 1000f).toDouble())
+            // 分母非法时**不回调**：宁可这一帧不动，也不要写进 NaN/Infinity
+            // 污染比例（clamp 只能挡住越界，挡不住 NaN 传播）。
+            if (containerHeightPx > 0f) {
+                onDragDelta((dragAmount / containerHeightPx).toDouble())
+            }
         }
     },
 ).then(

@@ -179,7 +179,15 @@ class TodoViewModel(
                     val completed = AgendaBuilder.completedGroup(
                         allTodos, settings.showDone, settings.autoCollapse,
                     )
-                    val layout = resetTimelineIfDefaultChanged(settings)
+                    // **当前卡必须先算**：它决定布局形态（两块 / 三块），
+                    // 而 A 条比例的口径随形态切换（D39，见 seedSplitterRatios）。
+                    // 修复前它排在 layout 之后，等于「先定比例口径、后定形态」。
+                    val card = currentCardOf(rows, courses, plans, viewDate)
+                    _state.value = _state.value.copy(currentCard = card)
+                    val layout = seedSplitterRatios(
+                        resetTimelineIfDefaultChanged(settings),
+                        settings,
+                    )
                     _state.value = _state.value.copy(
                         loading = false,
                         error = false,
@@ -189,7 +197,7 @@ class TodoViewModel(
                         completedExpanded = completedExpandedMemory,
                         settings = settings,
                         layout = layout,
-                        currentCard = currentCardOf(rows, courses, plans, viewDate),
+                        currentCard = card,
                     )
                 } catch (e: Exception) {
                     // 第 9 节第 50 条：读库失败必须置错误标记并可重试，异常不得冒出去闪退
@@ -240,6 +248,52 @@ class TodoViewModel(
             )
         } else {
             layout
+        }
+    }
+
+    /**
+     * 把设置里的分割条比例播种进 [TodoLayoutState]（D39 修复）。
+     *
+     * ## 修复前为什么「拖完退出再进就复位」
+     *
+     * `onSplitterRelease` 确实把比例写进了 `todo.splitterRatio(B)`，读也读得回来
+     * ——`loadSettings()` 把它读到 `settings.splitterRatio`。但**渲染从不读那个字段**：
+     * `NarrowBody` 用的是 `state.layout.timelineRatio / listRatio`，而这两个字段
+     * 只在拖动回调里被写，**进页时没有任何播种点**，永远停在 data class 默认值
+     * （0.65 / 0.55）。于是「拖到 0.4 → 退出 → 重进 → 又是 0.55」。
+     *
+     * 现在进页时按 settings 播种，两个量的口径与 `onSplitterRelease` 的写入口径**必须对称**：
+     *
+     * | settings 字段 | 含义 | 播种到 |
+     * |---|---|---|
+     * | `splitterRatio`（A）| 三块时 = 上区占比 = 1 − 时间轴；两块时 = 列表占比 | 三块 → `timelineRatio = 1 − v`；两块 → `listRatio = v` |
+     * | `splitterRatioB` | 时间轴占可用高比例 | `timelineRatio` |
+     *
+     * ## 为什么每次 reload 都播种，而不是只在进页播一次
+     *
+     * `reload()` 也会被「数据已恢复」事件触发。但那时用户的拖动值已经在内存
+     * （`layout`）里、且与 settings 一致（松手即落库），重播不会改变任何值；
+     * 反过来，若只在进页播一次，那么「在设置页改了比例 → 回待办页」这条路
+     * 就不会反映到布局上（`reload` 是那条路唯一的汇合点）。
+     * 播种是**幂等的纯函数**，代价只有两次浮点赋值。
+     */
+    private fun seedSplitterRatios(
+        layout: TodoLayoutState,
+        settings: TodoPageSettings,
+    ): TodoLayoutState {
+        val hasCard = _state.value.currentCard != null
+        return if (hasCard) {
+            // 三块：时间轴的唯一权威是 `splitterRatioB`；列表是剩余量，不受 A 影响。
+            // （A 条在 `onSplitterRelease` 里写的是「1 − 时间轴占比」，
+            //   这里换回来就能对称复原；但若 B 有值，以 B 为准——它是直接量。）
+            layout.copy(
+                timelineRatio = TodoLayoutMath.clampTimelineRatio(settings.splitterRatioB),
+            )
+        } else {
+            // 两块：A 就是列表占比
+            layout.copy(
+                listRatio = TodoLayoutMath.clampListRatio(settings.splitterRatio),
+            )
         }
     }
 
@@ -576,51 +630,173 @@ class TodoViewModel(
         _state.value = _state.value.copy(completedExpanded = completedExpandedMemory)
     }
 
-    /** 拖动分割条 A（三块布局传 1−时间轴占比，回调再换回）。 */
+    /**
+     * 分割条开始拖动：置 `draggingSplitter`。
+     *
+     * 这个字段修复前**定义了但从未被写入**（全工程只有 `TodoLayoutState` 的声明处），
+     * 所以渲染层无法区分「拖动中」与「已松手」。D39 的两处依赖它：
+     * 1. 拖动中**不得**插值（必须 1:1 跟手）；
+     * 2. 松手后的复位过渡只在非拖动时启动。
+     */
+    fun onSplitterDragStart(kind: TodoLayoutState.SplitterKind) {
+        _state.value = _state.value.copy(layout = _state.value.layout.copy(draggingSplitter = kind))
+    }
+
+    /**
+     * 分割条 A 的拖动：**分两种布局，控制量不同**（D39 修复）。
+     *
+     * ## 修复前错在哪
+     *
+     * 修复前只有一个分支，无条件写 `timelineRatio`：
+     * ```kotlin
+     * val next = timelineRatioFromSplitterA(ratioForSplitterA(layout.timelineRatio) + delta)
+     * layout.copy(timelineRatio = next)      // ← 两块布局时也走这里
+     * ```
+     * 但两块布局的渲染读的是 **`listRatio`**（`TodoScreen.NarrowBody`：
+     * `card == null` → `TodoLayoutMath.twoBlock(listRatio = state.layout.listRatio)`）。
+     * 于是**两块布局下拖 A 完全没反应**：改的是没人读的 `timelineRatio`。
+     * 这正是「分割条 A 在两块布局下无反应」的成因。
+     *
+     * ## 两种布局各自的量（30 §2.1 / §3.3 第 22 条）
+     *
+     * | 布局 | 拖 A 改谁 | 方向 |
+     * |---|---|---|
+     * | 两块（无当前卡）| `listRatio` | 向下拖 = 列表变大 |
+     * | 三块（有当前卡）| `timelineRatio` | 向下拖 = 时间轴变小（= 列表变大）|
+     *
+     * **方向为什么要换号**：`detectVerticalDragGestures` 的 `dragAmount` 向下为正。
+     * 两块的 `listRatio` 就是「列表占比」，向下拖列表变大 → 直接加。
+     * 三块里 A 条位于列表下方，它的「上区」是列表、「下区」是（当前卡 + 时间轴），
+     * 向下拖是把 A 往下推 = 列表变大 = **时间轴占比变小**；而 A 传入的是
+     * `1 − timelineRatio`（上区占比），所以要 `+delta` 到上区、再取 `1 −` 换回。
+     *
+     * @param deltaRatio 手指位移折算出的比例增量（**已按容器真实高度换算**，向下为正）
+     */
     fun onDragSplitterA(deltaRatio: Double) {
         val layout = _state.value.layout
-        val next = TodoLayoutMath.timelineRatioFromSplitterA(
-            TodoLayoutMath.clampTimelineRatio(
-                TodoLayoutMath.ratioForSplitterA(layout.timelineRatio) + deltaRatio,
-            ),
-        )
-        _state.value = _state.value.copy(layout = layout.copy(timelineRatio = next))
+        val hasCard = _state.value.currentCard != null
+        _state.value = if (hasCard) {
+            // 三块：A 的「上区」= 列表 = 1 − 时间轴占比，加完再换回时间轴占比
+            val nextTimeline = TodoLayoutMath.timelineRatioFromSplitterA(
+                TodoLayoutMath.clampSplitterARatio(
+                    TodoLayoutMath.ratioForSplitterA(layout.timelineRatio) + deltaRatio,
+                ),
+            )
+            _state.value.copy(layout = layout.copy(timelineRatio = nextTimeline))
+        } else {
+            // 两块：A 直接就是列表占比
+            _state.value.copy(
+                layout = layout.copy(
+                    listRatio = TodoLayoutMath.clampListRatio(layout.listRatio + deltaRatio),
+                ),
+            )
+        }
     }
 
-    /** 拖动分割条 B（直接改时间轴占比）。 */
+    /**
+     * 分割条 B 的拖动：**只在三块布局存在**，它直接改时间轴占比。
+     *
+     * 两块布局下 B 条根本不渲染（`NarrowBody` 里 `if (card != null)` 才加），
+     * 所以这里不需要分支；若真被调到，写 `timelineRatio` 也不会被两块布局读到，
+     * 属无害但无意义的写入——保留单分支是为了让「B = 时间轴」这条语义不含糊。
+     *
+     * 方向：B 条在（当前卡）与时间轴之间，**向下拖 = 时间轴变小**。
+     * 但 `dragAmount` 向下为正、`timelineRatio` 是时间轴占比，
+     * 所以这里要**取负**。修复前是直接 `+ deltaRatio`，导致
+     * **向下拖时间轴反而变大**（方向反了）。
+     */
     fun onDragSplitterB(deltaRatio: Double) {
         val layout = _state.value.layout
-        val next = TodoLayoutMath.clampTimelineRatio(layout.timelineRatio + deltaRatio)
+        val next = TodoLayoutMath.clampTimelineRatio(layout.timelineRatio - deltaRatio)
         _state.value = _state.value.copy(layout = layout.copy(timelineRatio = next))
     }
 
-    /** 松手才落库（第 9 节第 57 条）。 */
+    /**
+     * 松手才落库（第 9 节第 57 条 / 30 §6.1 的写入时机表）。
+     *
+     * ## 三块布局必须**两个键一起写**（D39 修复的关键点）
+     *
+     * 三块布局里 A 与 B 拖的是**同一个量**（时间轴占比），只是 A 的角度是「上区占比」。
+     * 修复前 A 只写 `TODO_SPLITTER_RATIO = 1 − timeline`、B 只写
+     * `TODO_SPLITTER_RATIO_B = timeline`，而进页播种读的是键 B——
+     * **结论：拖 A 的值永远读不回来**（实测拖 A 后落库 0.3903，重进仍是 0.65 的位置）。
+     *
+     * 现在三块布局下**无论拖 A 还是 B，两个键都写、且写的是同一件事的两种表达**：
+     * - `TODO_SPLITTER_RATIO   = 1 − timeline`（上区占比，A 的口径）
+     * - `TODO_SPLITTER_RATIO_B = timeline`（时间轴占比，B 的口径）
+     *
+     * 这样两键始终自洽，播种时读哪个都对，也就不再依赖「上次拖的是哪条」。
+     *
+     * ## 两块布局
+     *
+     * 只有 A 存在，它拖的是 `listRatio`，写进 `TODO_SPLITTER_RATIO`。
+     * 修复前无条件按「A = 1 − timelineRatio」写，而两块渲染读 `listRatio`
+     * ——写入值与渲染值不是同一个量，重进必然复位。
+     */
     fun onSplitterRelease(kind: TodoLayoutState.SplitterKind) {
         val layout = _state.value.layout
+        val hasCard = _state.value.currentCard != null
+        // 先清「拖动中」标志：渲染层据此启动复位过渡（D39）
+        _state.value = _state.value.copy(
+            layout = _state.value.layout.copy(draggingSplitter = null),
+        )
         viewModelScope.launch {
-            when (kind) {
-                TodoLayoutState.SplitterKind.A ->
-                    port.putSetting(
-                        TodoSettingKeys.TODO_SPLITTER_RATIO,
-                        String.format(java.util.Locale.US, "%.2f", 1.0 - layout.timelineRatio),
-                    )
-                TodoLayoutState.SplitterKind.B ->
-                    port.putSetting(
-                        TodoSettingKeys.TODO_SPLITTER_RATIO_B,
-                        String.format(java.util.Locale.US, "%.2f", layout.timelineRatio),
-                    )
+            if (hasCard) {
+                // 三块：两键同写，保持自洽
+                port.putSetting(
+                    TodoSettingKeys.TODO_SPLITTER_RATIO,
+                    String.format(java.util.Locale.US, "%.4f", 1.0 - layout.timelineRatio),
+                )
+                port.putSetting(
+                    TodoSettingKeys.TODO_SPLITTER_RATIO_B,
+                    String.format(java.util.Locale.US, "%.4f", layout.timelineRatio),
+                )
+            } else {
+                when (kind) {
+                    // 两块：A 就是列表占比
+                    TodoLayoutState.SplitterKind.A ->
+                        port.putSetting(
+                            TodoSettingKeys.TODO_SPLITTER_RATIO,
+                            String.format(java.util.Locale.US, "%.4f", layout.listRatio),
+                        )
+                    // B 在两块布局不渲染；真被调到就记时间轴占比，不污染 A 的键
+                    TodoLayoutState.SplitterKind.B ->
+                        port.putSetting(
+                            TodoSettingKeys.TODO_SPLITTER_RATIO_B,
+                            String.format(java.util.Locale.US, "%.4f", layout.timelineRatio),
+                        )
+                }
             }
         }
     }
 
-    /** 双击分割条：回默认值。 */
+    /** 双击分割条：回默认值（A→0.45 / B→0.65，30 §3.3 第 150 行）。 */
     fun onDoubleTapSplitter(kind: TodoLayoutState.SplitterKind) {
         val layout = _state.value.layout
-        val next = when (kind) {
-            TodoLayoutState.SplitterKind.A -> TodoLayoutMath.DOUBLE_TAP_RATIO_A
-            TodoLayoutState.SplitterKind.B -> TodoLayoutMath.DOUBLE_TAP_RATIO_B
+        val hasCard = _state.value.currentCard != null
+        _state.value = when (kind) {
+            TodoLayoutState.SplitterKind.A ->
+                if (hasCard) {
+                    // 三块：双击 A 复位到「上区 0.45」→ 时间轴占比 0.55
+                    _state.value.copy(
+                        layout = layout.copy(
+                            timelineRatio = TodoLayoutMath.timelineRatioFromSplitterA(
+                                TodoLayoutMath.DOUBLE_TAP_RATIO_A,
+                            ),
+                        ),
+                    )
+                } else {
+                    // 两块：双击 A 复位到列表占比 0.45（不夹，直接就是目标值）
+                    _state.value.copy(
+                        layout = layout.copy(listRatio = TodoLayoutMath.DOUBLE_TAP_RATIO_A),
+                    )
+                }
+
+            TodoLayoutState.SplitterKind.B ->
+                _state.value.copy(
+                    layout = layout.copy(timelineRatio = TodoLayoutMath.DOUBLE_TAP_RATIO_B),
+                )
         }
-        _state.value = _state.value.copy(layout = layout.copy(timelineRatio = next))
         onSplitterRelease(kind)
     }
 
