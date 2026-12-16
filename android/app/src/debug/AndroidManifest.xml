@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ══════════════════════════════════════════════════════════════════════════
+  debug sourceSet 专用 manifest —— **不会合并进 release 包**
+  ══════════════════════════════════════════════════════════════════════════
+
+  位置决定隔离：Gradle 只把 `src/debug/` 的 manifest 合并进 **debug** 变体，
+  `assembleRelease` 时这个文件根本不参与构建。因此 `DebugWriteReceiver`
+  在 release 包里的能力是「不存在」，而不是「存在但被 if 跳过」。
+
+  验证方式（见 `tools/check/debug-hook-check.ps1`）：
+    · `src/main` 下 grep 不到任何 `com.workspace.timetable.debug` 引用
+    · release 的合并 manifest 里 grep 不到 DebugWriteReceiver
+
+  ── 为什么 exported="true" ──────────────────────────────────────────────
+  `adb shell am broadcast` 以 **shell uid=2000** 发送；receiver 若为
+  `exported="false"`，跨 uid 的广播会被直接拒绝，验收脚本就无法触发它。
+  所以必须 exported="true"。
+
+  风险边界（为什么可接受）：
+    ① 该 receiver **只存在于 debug 构建**，发布包内根本没有这个类与这条声明；
+    ② 即便在 debug 包上，能触发它的也只是本机 adb —— 它做的事就是「走正常
+       repository 写一次库」，等价于用户手动点一下，没有提权、没有泄露数据。
+
+  若将来要更严，可加一个 `android:permission` 并只授予 shell（debug 专用），
+  但本工程目前没有自定义权限声明，加一层会引入 manifest 合并复杂度，收益不大。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <receiver
+            android:name="com.workspace.timetable.debug.DebugWriteReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.workspace.timetable.DEBUG_WRITE" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>
