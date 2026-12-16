@@ -183,9 +183,11 @@ internal fun WeekHeaderModule(
         if (!pressed) return@LaunchedEffect
         delay(longPressMs)
         if (pressed && !state.weekScrubMode) {
-            // 手指位置 → 目标周：先对齐到该周，再进滑条态（原项目 :1863-1884 同序）
+            // 手指位置 → 目标周：**先以 A 动画滑过去**，再开始跟手
+            // （原项目 `CourseTableScreen.kt:1863-1884` 同序）。
+            // W27 修复点：修复前是瞬时跳，见 enterScrubMode 的 KDoc。
             val target = WeekScrub.weekAtX(downX - axisPx, trackPx, state.semesterWeeks)
-            state.enterScrubMode(target)
+            state.enterScrubMode(target, weekPx)
             // 进入滑条震一次：原项目 BottomNav 档（45ms/255）
             hapticsGate.fire(HapticTier.Navigation)
         }
@@ -218,6 +220,14 @@ internal fun WeekHeaderModule(
                         } else {
                             // 滑条态：拖到哪周就跟到哪周，逐周切换 + 逐档轻震
                             ch.consume()
+                            // ── W27：长按对齐的 A 动画还没播完 → 只消费事件、不切周 ──
+                            //
+                            // 原项目 `CourseTableScreen.kt:1898-1900` 同一判据：
+                            // 「第 92 轮：长按刚进入时的**对齐 A 动画**还没播完 →
+                            //   只消费事件、不切周。播完立刻跟手。」
+                            // 不这么做的话，动画期间手指微动就会把目标周改掉，
+                            // 动画终点跟着变，观感是「滑一半又被人拽走」。
+                            if (state.scrubAlignRunning) continue
                             val dest = WeekScrub.weekAtX(
                                 ch.position.x - axisPx,
                                 trackPx,
