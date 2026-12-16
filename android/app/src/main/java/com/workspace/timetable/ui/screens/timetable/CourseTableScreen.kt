@@ -335,9 +335,18 @@ fun CourseTableScreen(
                 onAction = if (undoable != null) {
                     {
                         state.clearUndoableReschedule()
-                        scope.launch {
-                            dataSource.undoReschedule(undoable)
-                            state.invalidateData()
+                        // undoInFlight 锁：撤销写库期间拒绝新的拖拽落库（见 CourseTableState 的 KDoc）。
+                        // 拿不到锁说明已有一次撤销/落地在写，本次点击直接丢弃（幂等）。
+                        if (state.beginUndo()) {
+                            scope.launch {
+                                try {
+                                    dataSource.undoReschedule(undoable)
+                                    state.invalidateData()
+                                } finally {
+                                    // 无论成败都必须放锁，否则之后所有落库都被永久挡下
+                                    state.finishUndo()
+                                }
+                            }
                         }
                     }
                 } else {
