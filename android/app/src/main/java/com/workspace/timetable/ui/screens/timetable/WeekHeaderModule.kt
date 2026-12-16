@@ -7,11 +7,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,11 +22,15 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.workspace.timetable.ui.screens.timetable.logic.HeaderSlotMath
@@ -91,12 +97,25 @@ internal fun WeekHeaderModule(
         totalWeeks = state.semesterWeeks,
     )
 
-    // 回到本周圆的显隐：D42 阶段沿用原来的「离散周次相等」判据，
-    // D43 才改成几何可见性（见下一条提交）。
-    val atCurrentWeek = state.visualWeek == state.systemWeek
+    // ── D43：几何可见性（不是 visualWeek == systemWeek）──
+    //
+    // 判据见 [HeaderSlotMath.systemWeekVisible]：本周那一屏与视口有交集（哪怕 1px）就淡出。
+    // 修复前用 `visualWeek == systemWeek`（离散相等），拖动到半格时本周已部分可见、
+    // 但 `visualWeek` 仍是旧值 → 圆还在显示，而原项目那时已淡出。
+    val systemWeekVisible = HeaderSlotMath.systemWeekVisible(
+        systemWeek = state.systemWeek,
+        baseWeek = state.syncBaseWeek,
+        weekPx = weekPx,
+        translationPx = state.translationPx,
+        axisPx = axisPx,
+    )
     val backCircleAlpha by animateFloatAsState(
-        targetValue = if (atCurrentWeek) 0f else 0.22f,
-        animationSpec = tween(durationMillis = 160),
+        targetValue = HeaderSlotMath.backButtonTargetAlpha(systemWeekVisible),
+        // 160ms 渐隐而不是硬切：硬切在拖动跨过本周边界时会「啪」一下（原项目同一理由）
+        animationSpec = tween(
+            durationMillis = Tokens.Motion.durationFastMs,
+            easing = Tokens.Motion.easeStandard,
+        ),
         label = "back-to-current-week-alpha",
     )
 
@@ -173,33 +192,43 @@ internal fun WeekHeaderModule(
         //
         // 必须独立成层：放在槽位容器里会让它跟着「右锚点挤压」一起移动，
         // 而用户要求圆心恒在 40×40 正方形正中。
+        //
+        // 绘制对齐原项目 `:2461-2508`：直径 = 40dp × 0.78 = **31.2dp** 实心
+        // `colorPrimary`，内含两行「回到 / 本周」（8sp / 9sp / Medium / `colorOnAccent`）。
+        // 修复前是一个 16dp、22% alpha 的浅色圆点、无文字——那不是「按钮」，是「装饰点」；
+        // 且不可点区域是 48dp 的 touchMin，比圆本身大一圈，点边缘会跳周。
         Box(
             modifier = Modifier
                 .width(axisWidth)
                 .height(axisWidth),
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(Tokens.Dim.touchMin)
-                    .then(
-                        if (atCurrentWeek) {
-                            Modifier
-                        } else {
-                            Modifier.clickable(onClick = { state.backToSystemWeek() })
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (backCircleAlpha > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .size(Tokens.Dim.space5)
-                            .background(
-                                Tokens.Color.primary.copy(alpha = backCircleAlpha),
-                                RoundedCornerShape(Tokens.Dim.radiusFull),
-                            ),
+            if (backCircleAlpha > 0.01f) {
+                // 直径 = 40dp × 0.78 = 31.2dp（10 §2.5 L151）
+                val circle = axisWidth * 0.78f
+                Box(
+                    modifier = Modifier
+                        .size(circle)
+                        .clip(CircleShape)
+                        .background(Tokens.Color.primary)
+                        .graphicsLayer { alpha = backCircleAlpha }
+                        .clickable(onClick = { state.backToSystemWeek() }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // 两行「回到 / 本周」：8sp / 9sp / Medium / colorOnAccent / 行高居中并上下裁切
+                    val lineStyle = TextStyle(
+                        fontSize = 8.sp,
+                        lineHeight = 9.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeightStyle = LineHeightStyle(
+                            alignment = LineHeightStyle.Alignment.Center,
+                            trim = LineHeightStyle.Trim.Both,
+                        ),
                     )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("回到", style = lineStyle, color = Tokens.Color.onAccent, maxLines = 1)
+                        Text("本周", style = lineStyle, color = Tokens.Color.onAccent, maxLines = 1)
+                    }
                 }
             }
         }
