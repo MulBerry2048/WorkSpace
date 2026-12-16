@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -499,6 +501,32 @@ fun WkSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    // ── 开关的过渡必须走动画，不能硬切（本轮修复）──
+    //
+    // 修复前：轨道色 `if (checked) primary else switchOff`、圆点靠
+    // `contentAlignment = if (checked) CenterEnd else CenterStart` 直接跳位。
+    // 两个属性都是**无过渡的瞬时切换**，点一下就是「啪」地变色 + 圆点瞬移。
+    //
+    // 这是全工程四个开关实现里唯一没有动画的一个（另三个：
+    // `WorkspaceSwitch` / `TodoSwitch` 用 `animateFloatAsState` + `lerp` + `offset`，
+    // `PlanSwitch` 直接用 Material3 `Switch` 自带过渡），
+    // 而它恰好挂在**用户页 → 设置**这条最常走的路径上。
+    //
+    // 现在与 [TodoSwitch] 同款实现：单一 `progress` 驱动
+    //   ①轨道色 `lerp(switchOff, primary, progress)`
+    //   ②圆点位移 `offset(x = 18.dp * progress)`
+    // 可移动区间 = 轨道宽 40 − 圆点 18 − 左右内距各 2 = **18dp**（05 §5.1）。
+    //
+    // 用 `offset` 而不是 `contentAlignment`：后者是布局参数，切换会触发重新测量、
+    // 无法插值；`offset` 是绘制阶段的位移，能逐帧插值。
+    val progress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(
+            durationMillis = Tokens.Motion.durationCheckMs,
+            easing = Tokens.Motion.easeStandard,
+        ),
+        label = "wk-switch-progress",
+    )
     Box(
         modifier = modifier
             .size(Tokens.Dim.touchMin)
@@ -511,14 +539,22 @@ fun WkSwitch(
                 .width(Tokens.Dim.switchTrackWidth)
                 .height(Tokens.Dim.switchTrackHeight)
                 .background(
-                    color = if (checked) Tokens.Color.primary else Tokens.Color.switchOff,
+                    color = androidx.compose.ui.graphics.lerp(
+                        Tokens.Color.switchOff,
+                        Tokens.Color.primary,
+                        progress,
+                    ),
                     shape = RoundedCornerShape(Tokens.Dim.radiusFull),
                 )
                 .padding(switchKnobInset()),
-            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+            // 固定 CenterStart，位移完全交给 offset —— 避免对齐方式参与切换
+            contentAlignment = Alignment.CenterStart,
         ) {
             Box(
                 modifier = Modifier
+                    .offset(x = (Tokens.Dim.switchTrackWidth -
+                        Tokens.Dim.switchKnobSize -
+                        switchKnobInset() * 2) * progress)
                     .size(Tokens.Dim.switchKnobSize)
                     .background(Tokens.Color.bgSurface, RoundedCornerShape(Tokens.Dim.radiusFull)),
             )

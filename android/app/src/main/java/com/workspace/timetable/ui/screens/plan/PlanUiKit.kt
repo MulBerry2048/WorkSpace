@@ -438,7 +438,35 @@ internal fun PlanProgressBar(
     complete: Boolean = false,
 ) {
     val height = if (inline) Tokens.Dim.progressHeightInline else Tokens.Dim.progressHeight
-    val fill = if (complete) Tokens.Color.success else Tokens.Color.primary
+    // ── 进度与颜色都必须过渡，不能硬切（本轮修复）──
+    //
+    // 修复前：`.fillMaxWidth(safe)` + `.background(fill)`，`safe` 与 `fill` 都是
+    // 由入参直接算出的瞬时值。点「−」/「＋」步进一档（5%）时，填充条是**瞬跳**的，
+    // 没有任何过渡；`complete` 由 false 变 true 时颜色也是硬切。
+    //
+    // 这是审计报告点名的「状态切换从渐变退化成硬切」六处之一（进度条）。
+    // 工程详情的 `ManualProgressSlider` 每次点步进都会触发，用户感知很明显。
+    //
+    // 现在：位移用 `animateFloatAsState` 插值（`durationFastMs` + `easeStandard`），
+    // 颜色用 `animateColorAsState` 走同一时长，两者同帧到位、不会一个先一个后。
+    // 用 `durationFastMs` 而不是更长的档：步进是连点操作，过渡太长会「跟不上手」。
+    val safe = (ratio ?: 0f).coerceIn(0f, 1f)
+    val animatedRatio by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = safe,
+        animationSpec = androidx.compose.animation.core.tween(
+            durationMillis = Tokens.Motion.durationFastMs,
+            easing = Tokens.Motion.easeStandard,
+        ),
+        label = "plan-progress-ratio",
+    )
+    val fill by androidx.compose.animation.animateColorAsState(
+        targetValue = if (complete) Tokens.Color.success else Tokens.Color.primary,
+        animationSpec = androidx.compose.animation.core.tween(
+            durationMillis = Tokens.Motion.durationFastMs,
+            easing = Tokens.Motion.easeStandard,
+        ),
+        label = "plan-progress-fill",
+    )
     Box(
         modifier
             .fillMaxWidth()
@@ -446,11 +474,10 @@ internal fun PlanProgressBar(
             .clip(CircleShape)
             .background(Tokens.Color.primary15),
     ) {
-        val safe = (ratio ?: 0f).coerceIn(0f, 1f)
-        if (safe > 0f) {
+        if (animatedRatio > 0f) {
             Box(
                 Modifier
-                    .fillMaxWidth(safe)
+                    .fillMaxWidth(animatedRatio)
                     .height(height)
                     .clip(CircleShape)
                     .background(fill),

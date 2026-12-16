@@ -755,10 +755,27 @@ private fun SliderRow(
                     .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
                     .background(Tokens.Color.bgSubtle),
             ) {
-                val ratio = if (max > min) (value - min).toFloat() / (max - min) else 0f
+                // 填充比例也要过渡，不能硬切（本轮修复）。
+                //
+                // 修复前 `.fillMaxWidth(ratio.coerceIn(0f, 1f))` 直接吃入参，
+                // 点「−」/「＋」步进时填充条**瞬跳**一档（例如格间距 4→5dp），
+                // 没有任何过渡。与 PlanProgressBar、WkSwitch 是同一类缺陷。
+                //
+                // 轨道本身没有拖动手势（拖动由上方 StepButton 完成），
+                // 所以过渡只需要跟手部点击的节奏——用 durationFastMs 即够，
+                // 再长会让连点「追不上」。
+                val targetRatio = if (max > min) (value - min).toFloat() / (max - min) else 0f
+                val ratio by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = targetRatio.coerceIn(0f, 1f),
+                    animationSpec = androidx.compose.animation.core.tween(
+                        durationMillis = Tokens.Motion.durationFastMs,
+                        easing = Tokens.Motion.easeStandard,
+                    ),
+                    label = "course-setting-slider-ratio",
+                )
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(ratio.coerceIn(0f, 1f))
+                        .fillMaxWidth(ratio)
                         .height(Tokens.Dim.sliderTrackHeight)
                         .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
                         .background(Tokens.Color.primary),
