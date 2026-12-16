@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +67,13 @@ import kotlinx.coroutines.launch
 fun ImportScreen(
     defaultSource: String = "FILE",
     returnTo: String = "course",
+    /**
+     * 学校列表页选完学校后回填的学校（D38）。两个都非空时本页**自动展开教务行**
+     * 并把校名显示出来——这是教务导入链路的唯一入口，缺了它用户选了学校回来
+     * 校名仍是「未选择学校」，`eduPreview` 收到空串永远登不进教务。
+     */
+    pickedSchoolKey: String = "",
+    pickedSchoolName: String = "",
     onNavigate: (Any) -> Unit = {},
     onClose: () -> Unit = {},
     data: ImportData = rememberImportData(),
@@ -75,11 +83,30 @@ fun ImportScreen(
     val unusedParams = defaultSource to returnTo
 
     var state by remember { mutableStateOf(ImportState()) }
-    var pickedSchoolKey by remember { mutableStateOf<String?>(null) }
-    var pickedSchoolName by remember { mutableStateOf<String?>(null) }
+    // 已选中的学校：初值来自路由参数（D38）。本页不写这两个值——「换一所」走的是
+    // 「弹掉本页 → 用新参数重建本页」，所以 `remember` 每次重建都会拿到新初值。
+    val pickedKey: String? = pickedSchoolKey.ifEmpty { null }
+    val pickedName: String? = pickedSchoolName.ifEmpty { null }
     var eduUser by remember { mutableStateOf("") }
     var eduPass by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+
+    // D38：选校回来（路由参数非空）→ 展开教务行。只在**选校回写真的给了值**时展开，
+    // 普通「课表页顶栏 → 导入」进来仍是「全部收起」的初始态（01 §3.1）。
+    LaunchedEffect(pickedSchoolKey, pickedSchoolName) {
+        if (pickedSchoolKey.isNotEmpty() && pickedSchoolName.isNotEmpty()) {
+            state = state.copy(expanded = ImportSource.EDU.key, eduSchoolName = pickedSchoolName)
+        }
+    }
+
+    // D38：系统返回键 / 返回手势必须与顶栏 `‹` 走同一条拦截（17 §5.2）。
+    // 修复前本页**完全没有 `BackHandler`**：解析 1200 行或写库途中手滑返回，
+    // 直接离开页面，既不弹确认也不中断——进度遮罩上「请勿关闭页面」成了空话。
+    // `enabled` 用 `state.busy` 而不是恒 `true`：没有进行中的导入时把返回交还给系统，
+    // 与平时完全一致。
+    androidx.activity.compose.BackHandler(enabled = state.busy) {
+        state = state.copy(leaveConfirm = true)
+    }
 
     SecScaffold {
         SecTopBar(
@@ -202,7 +229,7 @@ fun ImportScreen(
 
                             ImportSource.EDU -> EduExpandArea(
                                 state = state,
-                                schoolName = pickedSchoolName ?: state.eduSchoolName,
+                                schoolName = pickedName ?: state.eduSchoolName,
                                 user = eduUser,
                                 pass = eduPass,
                                 onUser = { eduUser = it },
@@ -214,7 +241,7 @@ fun ImportScreen(
                                             eduStep = EduStep.Loading,
                                             progressText = "正在连接教务系统…",
                                         )
-                                        val outcome = data.eduPreview(pickedSchoolKey ?: "", pickedSchoolName ?: "")
+                                        val outcome = data.eduPreview(pickedKey ?: "", pickedName ?: "")
                                         state = when (outcome) {
                                             is EduPreviewOutcome.Ready -> state.copy(
                                                 eduStep = EduStep.Preview,

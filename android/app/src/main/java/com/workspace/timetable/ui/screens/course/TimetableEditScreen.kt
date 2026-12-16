@@ -120,6 +120,12 @@ fun TimetableEditScreen(
         }
     }
 
+    // D38：系统返回键 / 返回手势必须与顶栏 `‹` 走同一条拦截（15 §9 第 8 条）。
+    // 修复前本页**没有 `BackHandler`**，手滑返回直接丢掉改了半屏的时间表。
+    // 口径照原项目 `TimetableEditScreen.kt:116`：`enabled = true`，由 `requestClose()`
+    // 自己判脏——无改动时它直接 `onClose()`，与系统默认出栈等价。
+    androidx.activity.compose.BackHandler(enabled = true) { requestClose() }
+
     SecScaffold {
         SecTopBar(
             title = state.title,

@@ -159,6 +159,16 @@ fun CourseEditScreen(
         if (!state.dirty) onClose()
     }
 
+    // D38：系统返回键 / 返回手势必须与顶栏 `‹` 走同一条拦截（13 §9 第 17 条）。
+    // 修复前本页**没有 `BackHandler`**：填了半屏表单手滑返回，内容直接丢失、
+    // 连确认框都不弹。直接复用 `requestClose()`，保证三条路径（`‹` / 返回键 /
+    // 返回手势）行为逐字一致。
+    // `enabled` 用 `state.dirty` 而不是恒 `true`：没有改动时把返回交还给系统，
+    // 动画与出栈行为都与平时一致；只在真要拦的时候接管。
+    androidx.activity.compose.BackHandler(enabled = state.dirty) {
+        state = state.copy(sheet = CourseEditSheet.DiscardConfirm)
+    }
+
     SecScaffold {
         SecTopBar(
             title = state.title,

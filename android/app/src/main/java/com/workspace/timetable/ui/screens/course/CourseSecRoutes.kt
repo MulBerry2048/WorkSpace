@@ -57,9 +57,21 @@ object CourseSecRoutes {
     /** 节假日列表（16 第二部分）。`year` 声明保留但不消费。 */
     fun holidayList(year: Int = 0): HolidayListRoute = HolidayListRoute(year = year)
 
-    /** 导入（17）。`defaultSource` / `returnTo` 声明保留但不消费。 */
-    fun import(defaultSource: String = "FILE", returnTo: String = "course"): ImportRoute =
-        ImportRoute(defaultSource = defaultSource, returnTo = returnTo)
+    /**
+     * 导入（17）。`defaultSource` / `returnTo` 声明保留但不消费；
+     * `pickedSchoolKey` / `pickedSchoolName` 是选校回填的真实消费参数（D38）。
+     */
+    fun import(
+        defaultSource: String = "FILE",
+        returnTo: String = "course",
+        pickedSchoolKey: String = "",
+        pickedSchoolName: String = "",
+    ): ImportRoute = ImportRoute(
+        defaultSource = defaultSource,
+        returnTo = returnTo,
+        pickedSchoolKey = pickedSchoolKey,
+        pickedSchoolName = pickedSchoolName,
+    )
 
     /** 学校列表（17）。`from` = `import` 选校 / `manage` 管理。 */
     fun eduSchoolList(from: String = "import"): EduSchoolListRoute = EduSchoolListRoute(from = from)

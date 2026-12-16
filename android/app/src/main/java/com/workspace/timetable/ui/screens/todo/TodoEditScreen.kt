@@ -70,6 +70,15 @@ fun TodoEditScreen(
         }
     }
 
+    // D38：系统返回键 / 返回手势必须与顶栏 ✕ 走同一条拦截（31 §9 第 33 条）。
+    // 修复前本页**没有 `BackHandler`**：填了半屏待办手滑返回，内容直接丢失，
+    // 而顶栏 ✕ 是会弹「放弃未保存的修改？」的——两条路径不一致。
+    // 直接复用 `onRequestClose()`：它自己判 `dirty`，脏就弹三选一确认框，不脏才退出。
+    // `enabled` 用 `state.dirty`：无改动时把返回交还给系统，行为与平时一致。
+    androidx.activity.compose.BackHandler(enabled = state.dirty) {
+        viewModel.onRequestClose()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -353,6 +362,8 @@ private fun InnerDivider() {
 
 @Composable
 private fun BasicCard(state: TodoEditUiState, vm: TodoEditViewModel) {
+    // 地点行键盘「完成」要清焦点、收键盘（D38，31 §6）。
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     EditCard {
         BasicTextField(
             value = state.basic.title,
@@ -390,7 +401,12 @@ private fun BasicCard(state: TodoEditUiState, vm: TodoEditViewModel) {
             cursorBrush = SolidColor(Tokens.Color.primary),
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { }),
+            // D38：键盘「完成」必须清焦点、收键盘（31 §6 / 31 号文档 L108、L326）。
+            // 修复前这里是 `{}`——地点输完按「完成」，键盘弹着不动、光标还在闪，
+            // 看上去像没生效。原项目同一行是 `focusManager.clearFocus()`
+            // （`TodoEditScreen.kt:374 + :397`）。用 `LocalFocusManager` 而不是自己存
+            // `onFocusChanged` 的结果：那个对象不是稳定状态，存下来只会越用越乱。
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = Tokens.Dim.fieldHeight)

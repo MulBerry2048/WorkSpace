@@ -8,6 +8,11 @@ import kotlinx.serialization.Serializable
  * 唯一真相：文档 `02_信息架构与导航.md` §3（42 行参数表 = 38 条参数 + 4 个无参路由）。
  * 字段名、类型、默认值逐条照抄该表，一个不多、一个不少、一个不改名。
  *
+ * **唯一的例外（D38）**：[ImportRoute.pickedSchoolKey] / [ImportRoute.pickedSchoolName]。
+ * 文档 02 §3 没有这两个参数，但选校回填在本工程里只能靠路由参数承载（新工程没有
+ * `savedStateHandle` 通道），所以按组长裁决在此新增。两者都有默认值（空串），
+ * 不影响任何既有构造点，且是**有真实消费点**的参数——不属于下面那 13 个。
+ *
  * ## 三条硬约定（02 §3.1）
  *
  * 1. **所有参数都有默认值**，所以构造路由对象时任何一个都可以不传。默认值本身
@@ -139,11 +144,18 @@ data class CourseEditRoute(
  * @param defaultSource 预设展开的来源。**声明保留但不消费**：页面侧无读取点，
  *   每次进页都停在「五个来源全部收起」的初始态（01 §3.1）。
  * @param returnTo 导入完成后返回的目标。**声明保留但不消费**：页面侧无读取点（同上）。
+ * @param pickedSchoolKey 学校列表页选完学校后回填的学校键（D38）：
+ *   空串 = 没有刚选过的学校。**这是有真实消费点的参数**——页面据此展开教务行并
+ *   把校名显示出来（选校链路 `导入页 → 学校列表 → 点某学校 → 回导入页`）。
+ * @param pickedSchoolName 同上的校名。键与名必须**成对出现**，只有名能显示、
+ *   只有键能发起登录，两者缺一链路就是断的。
  */
 @Serializable
 data class ImportRoute(
     val defaultSource: String = "FILE",
     val returnTo: String = "course",
+    val pickedSchoolKey: String = "",
+    val pickedSchoolName: String = "",
 ) : NavRoute
 
 /**
