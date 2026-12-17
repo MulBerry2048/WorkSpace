@@ -607,6 +607,17 @@ fun SecEmptyState(
     onAction: () -> Unit = {},
     modifier: Modifier = Modifier,
     actionTinted: Boolean = false,
+    /**
+     * 空态图标（D67）。
+     *
+     * 修复前这里恒画一个**空 `Box`** —— 只画浅灰圆角底，从不画图标。
+     * 结果是每一处空态顶上都是「一个空白灰方块」，用户看不出这是图标位，
+     * 只像渲染坏了（原工程在假期页画的是一个大号日历图标）。
+     *
+     * 现在：给了图标就画图标（灰底仍在）；不给就**不画图标位**，
+     * 不留空方块 —— 空方块比没有更糟。
+     */
+    glyph: Glyph? = null,
 ) {
     Column(
         modifier = modifier
@@ -614,13 +625,26 @@ fun SecEmptyState(
             .padding(Tokens.Dim.space8),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            modifier = Modifier
-                .size(Tokens.Dim.emptyIconSize)
-                .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
-                .background(Tokens.Color.bgSubtle),
-        )
-        Spacer(Modifier.height(Tokens.Dim.space4))
+        if (glyph != null) {
+            // D67：**不画灰底方块**。
+            //
+            // 像素测量（原工程假期页空态）：图标外框 (474,1111)-(605,1258)，
+            // 即 131×147px ≈ 48×53dp，周围直接是页面白底 —— 没有底色块。
+            // 而本工程原来画的是 175×175px 的 `bgSubtle` 圆角方块，
+            // 里面还是空的。
+            //
+            // 尺寸用 `emptyIconSize`（64dp）而不是 48dp：
+            // `GlyphIcon` 的画布边长是 64dp，但日历的**绘制内容**只占画布约 75%
+            // （24 视口里 16 宽的外框 + 挂环余量），所以 64dp 画布实测出 99px 内容宽。
+            // 目标 131px 需要画布 131 / (99/48) ≈ 63.5dp，即 64dp。
+            GlyphIcon(
+                glyph = glyph,
+                size = Tokens.Dim.emptyIconSize,
+                tint = Tokens.Color.iconSecondary,
+                contentDescription = null,
+            )
+            Spacer(Modifier.height(Tokens.Dim.space4))
+        }
         Text(
             text = title,
             style = Tokens.Type.body,

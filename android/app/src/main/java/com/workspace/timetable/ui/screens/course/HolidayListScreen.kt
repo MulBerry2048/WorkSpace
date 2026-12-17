@@ -118,6 +118,7 @@ fun HolidayListScreen(
             state.loadFailed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 SecEmptyState(
                     title = "节假日读取失败",
+            glyph = Glyph.Info,
                     desc = "请重试，若持续失败可重启应用",
                     actionText = "重试",
                     onAction = { scope.launch { state = data.load() } },
@@ -127,6 +128,7 @@ fun HolidayListScreen(
             state.isAllEmpty -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 SecEmptyState(
                     title = "还没有设置节假日",
+            glyph = Glyph.Calendar,
                     desc = "设置后，课表里这些日子的格子会置灰",
                     actionText = "新建节假日",
                     onAction = {

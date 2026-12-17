@@ -104,6 +104,7 @@ fun TimetableListScreen(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     SecEmptyState(
                         title = "时间表读取失败",
+            glyph = Glyph.Info,
                         desc = "请重试",
                         actionText = "重试",
                         onAction = { state = state.copy(loading = true, loadFailed = false) },
@@ -115,6 +116,7 @@ fun TimetableListScreen(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     SecEmptyState(
                         title = "没有找到时间表数据",
+            glyph = Glyph.Clock,
                         desc = "重建一张默认时间表即可继续使用\n默认 8 节，08:00 开始，每节 45 分钟",
                         actionText = "重建默认时间表",
                         onAction = {

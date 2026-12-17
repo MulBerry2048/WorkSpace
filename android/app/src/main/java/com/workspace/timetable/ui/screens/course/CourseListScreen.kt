@@ -124,6 +124,7 @@ fun CourseListScreen(
             state.loadFailed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 SecEmptyState(
                     title = "课程读取失败",
+            glyph = Glyph.Info,
                     desc = "请重试，若持续失败可重启应用",
                     actionText = "重试",
                     onAction = { scope.launch { state = data.load(weekDay) } },
@@ -133,6 +134,7 @@ fun CourseListScreen(
             state.isAllEmpty -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 SecEmptyState(
                     title = "这张课表还没有课程",
+            glyph = Glyph.List,
                     desc = "点右上角「添加」新建一门课程",
                     actionText = "添加课程",
                     onAction = { onNavigate(CourseSecRoutes.courseEdit(mode = "create")) },
@@ -145,6 +147,7 @@ fun CourseListScreen(
                     SecEmptyState(
                         title = CourseListText.emptyTitle(state.keyword, state.hasFilter),
                         desc = CourseListText.emptyDesc(state.keyword, state.hasFilter),
+                        glyph = Glyph.Search,
                         actionText = CourseListText.emptyAction(state.keyword, state.hasFilter),
                         actionTinted = true,
                         onAction = {

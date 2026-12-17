@@ -133,6 +133,7 @@ fun EduSchoolListScreen(
                 SecEmptyState(
                     title = state.emptyTitle,
                     desc = state.emptyDesc,
+                    glyph = Glyph.Settings,
                 )
             }
         } else {
