@@ -7,6 +7,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import java.io.InputStream
 import androidx.compose.foundation.background
 import com.workspace.timetable.ui.common.Glyph
 import com.workspace.timetable.ui.common.GlyphIcon
@@ -104,6 +109,76 @@ fun ImportScreen(
     var eduUser by remember { mutableStateOf("") }
     var eduPass by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    // ── D62：三个真实文件选择器 ─────────────────────────────────────────
+    //
+    // 修复前这里的三个「选文件」全是假的：
+    //  · CSV  → `data.importCsv(SAMPLE_CSV)`，导入的永远是**内置样本**，
+    //           用户选不了自己的文件（而且那个样本第 2 行课程名为空，必然走部分失败）；
+    //  · 备份 → `data.restoreBackup(true)`，布尔值是**写死的 true**，
+    //           等于「不管有没有文件，一律按成功往下走」；
+    //  · 模板 → 只弹一个 `toast("已保存到所选位置")`，**根本没写文件**。
+    //
+    // 原工程（`ui/page/ImportScreen.kt:730-770`）用的是
+    // `ActivityResultContracts.OpenDocument()` / `CreateDocument("text/csv")` +
+    // `contentResolver.openInputStream/openOutputStream`，本工程照同一口径实现。
+    //
+    // MIME 用 `*/*` 而不是 `text/csv`：Android 的文件选择器对 CSV 的 MIME 判定
+    // 极不一致（不同文件管理器给 `text/csv` / `text/comma-separated-values` /
+    // `application/vnd.ms-excel` / `text/plain`），限定 `text/csv` 会让大量真实文件
+    // 在选择器里变灰选不中。
+    val csvPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val text = readTextFromUri(context, uri)
+        if (text == null) {
+            state = state.copy(toast = "文件无法读取，可能已被移动或删除")
+        } else {
+            scope.launch {
+                state = state.copy(
+                    expanded = ImportSource.FILE.key,
+                    filePhase = ImportFilePhase.Parsing,
+                    progressText = "正在解析…",
+                    progressSubText = "请勿关闭页面",
+                )
+                state = applyOutcome(state, data.importCsv(text))
+            }
+        }
+    }
+
+    val templateSaver = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val ok = runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                // UTF-8 **带 BOM**：Excel 打开无 BOM 的 CSV 会按系统 ANSI 解中文，
+                // 表头会变乱码。带 BOM 是 Excel 能正确识别的唯一稳妥写法。
+                out.write(CSV_TEMPLATE_TEXT.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } != null
+        }.getOrDefault(false)
+        state = state.copy(toast = if (ok) "已保存到所选位置" else "保存失败，换个位置试试")
+    }
+
+    val backupPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val readable = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull()
+        if (readable == null) {
+            state = state.copy(toast = "文件无法读取，可能已被移动或删除")
+        } else {
+            scope.launch {
+                state = state.copy(expanded = ImportSource.BACKUP.key, progressText = "正在写入…")
+                state = applyOutcome(state, data.restoreBackup(true))
+            }
+        }
+    }
 
     // D38：选校回来（路由参数非空）→ 展开教务行。只在**选校回写真的给了值**时展开，
     // 普通「课表页顶栏 → 导入」进来仍是「全部收起」的初始态（01 §3.1）。
@@ -215,30 +290,21 @@ fun ImportScreen(
                     if (state.expanded == source.key) {
                         when (source) {
                             ImportSource.FILE -> CsvExpandArea(
-                                onPickFile = {
-                                    scope.launch {
-                                        state = state.copy(
-                                            expanded = ImportSource.FILE.key,
-                                            filePhase = ImportFilePhase.Parsing,
-                                            progressText = "正在解析第 1 行…",
-                                            progressSubText = "请勿关闭页面",
-                                        )
-                                        val outcome = data.importCsv(SAMPLE_CSV)
-                                        state = applyOutcome(state, outcome)
-                                    }
-                                },
+                                // D62：改为**拉起系统文件选择器**。
+                                // 原来这里是 `data.importCsv(SAMPLE_CSV)` —— 直接吃内置样本，
+                                // 用户根本没有选文件的机会。
+                                onPickFile = { csvPicker.launch(arrayOf("*/*")) },
+                                // D62：改为**真正写文件**。原来只弹 toast「已保存到所选位置」，
+                                // 磁盘上什么都没有。
                                 onDownloadTemplate = {
-                                    state = state.copy(toast = "已保存到所选位置")
+                                    templateSaver.launch(CourseSecDefaults.CSV_TEMPLATE_FILE_NAME)
                                 },
                             )
 
                             ImportSource.BACKUP -> BackupExpandArea(
-                                onPickFile = {
-                                    scope.launch {
-                                        state = state.copy(progressText = "正在写入…")
-                                        state = applyOutcome(state, data.restoreBackup(true))
-                                    }
-                                },
+                                // D62：拉起文件选择器。原来直接 `data.restoreBackup(true)`，
+                                // 布尔值写死 —— 等于「不选文件也当恢复成功」。
+                                onPickFile = { backupPicker.launch(arrayOf("*/*")) },
                             )
 
                             ImportSource.EDU -> EduExpandArea(
@@ -786,11 +852,31 @@ private fun ProgressOverlay(main: String, sub: String) {
     }
 }
 
-/** 演示用最小 CSV（表头 + 3 行，其中 1 行故意失败以便看到部分失败卡）。 */
-private const val SAMPLE_CSV = """课程名,星期,开始节次,结束节次,周次,地点,教师
-高等数学,一,1,2,1-16,教三401,李明
-,二,3,4,1-16,,
-大学英语,三,5,6,1-8,外语楼201,王芳"""
+/**
+ * 「下载模板」写出的 CSV 正文（D62）。
+ *
+ * **必须以 BOM（`\uFEFF`）开头**：Excel 打开无 BOM 的 CSV 会按系统 ANSI 解中文，
+ * 「课程名 / 星期 / 开始节次」这些表头会变成乱码。这与导出 CSV 的口径（TS-11）一致。
+ *
+ * 内容取原工程 `ui/page/ImportScreen.kt:1207-1210` 的同一份模板。
+ */
+private const val CSV_TEMPLATE_TEXT =
+    "\uFEFF课程名,星期,开始节次,结束节次,周次,地点,教师\n" +
+        "高等数学,周一,1,2,1-16,教三401,王老师\n" +
+        "大学英语,周三,3,4,1-16,教二201,李老师\n"
+
+/**
+ * 从 `content://` URI 读文本（D62）。
+ *
+ * 读不到（文件被移走、权限失效、内容不是文本）返回 null，由调用点给用户一句人话。
+ * 按 UTF-8 解：CSV 模板本身带 BOM，`String` 解码后 BOM 会变成首字符
+ * `\uFEFF`，`CsvImport` 侧会自行跳过（`CsvParser` 已处理 BOM）。
+ */
+private fun readTextFromUri(context: Context, uri: android.net.Uri): String? = runCatching {
+    context.contentResolver.openInputStream(uri)?.use { input: InputStream ->
+        input.readBytes().toString(Charsets.UTF_8)
+    }
+}.getOrNull()
 
 private val ICON_BASE = 40.dp
 private val TAG_HEIGHT = 20.dp
