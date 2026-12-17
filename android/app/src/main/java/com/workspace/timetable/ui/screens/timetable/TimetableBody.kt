@@ -3,6 +3,7 @@ package com.workspace.timetable.ui.screens.timetable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -932,44 +934,64 @@ private fun GridLines(
     val columnPx = with(density) { columnWidth.toPx() }
     val axisPx = with(density) { axisWidth.toPx() }
     val viewportPx = with(density) { viewportWidth.toPx() }
-    // 多画一整周：保证 translationPx 在 [-一周宽, 0] 内任意位置都有线补上右端。
-    val canvasPx = viewportPx + columnPx
-    Box(
+    val dividerColor = Tokens.Color.divider
+    val lineW = with(density) { 1.dp.toPx() }
+    val heightPx = with(density) { (rowHeight * rowCount).toPx() }
+
+    // ── D54：改用 Canvas 直接在**视口坐标系**里画线，不再用一个超宽的 Box 去装 ──
+    //
+    // 上一版是「Box(requiredWidth(屏宽 + 一周宽)) + 一堆 1dp Spacer 作竖线」。
+    // `requiredWidth` 让这个 Box 比父容器宽（1219 vs 1080），于是**父容器怎么摆放
+    // 这个超宽子项**就成了隐藏变量：
+    //
+    //   父容器一旦水平居中，子项左缘被推到 (1080 − 1219.43) / 2 = −69.7px，
+    //   整套竖线跟着左移 69.7px。
+    //
+    // 实测证据（1080×2340，y=1600 行扫描）：真线在 318 / 457 / 596 / 734 / 873 / 1012；
+    // 而计算序列是 110 / 248.7 / 387.4 / 526 / 664.7 / 803.4 / 942 —— 差值恒为 −69.7，
+    // 与上式逐位吻合。表现就是「网格线从第二列中间才开始、跟今日列蓝底错位半格」。
+    //
+    // 我试过给子项加 `align(TopStart)` 和给父容器加 `contentAlignment = TopStart`，
+    // **两者都没能消除这个偏移**（实测线位置一个像素没动），说明这次漂移来自别处
+    // （很可能是 `verticalScroll` 内部对超宽内容的处理）。
+    //
+    // 与其继续追那个隐藏变量，不如照原项目 `CourseTableScreen.kt:4423-4437` 的做法：
+    // **画布恒等于视口，线按坐标画在画布里**。这样既没有超宽子项、也就没有对齐问题，
+    // 而「右端不会露白」靠下面 `-columnPx .. viewportPx` 的循环范围保证（多铺一段）。
+    Canvas(
         modifier = Modifier
-            // ⚠ **必须是 `requiredWidth` 而不是 `width`**（本轮修复的关键）。
-            //
-            // 父级是 `Box(Modifier.fillMaxSize().verticalScroll(...))`，它给子项
-            // 的最大宽度约束 = 屏幕宽。`Modifier.width()` **会遵守**这个上限，
-            // 于是「多画的那一周」被夹掉，`graphicsLayer` 平移出去的部分也没有内容补上，
-            // 视觉上就退化成「线走一点就没了」——正是用户报的「网格线不能随之滑动」。
-            //
-            // `requiredWidth` 忽略父约束，画布真的有一周多的富余：
-            // 平移时右端始终有线补进来，平移才是连续的。
-            .requiredWidth(with(density) { canvasPx.toDp() })
-            .height(rowHeight * rowCount)
-            .graphicsLayer { translationX = startOffsetPx },
+            .fillMaxWidth()
+            .height(rowHeight * rowCount),
     ) {
-        // ── 横线：P 条，铺满整张画布（与第几周无关，任何周都同高）──
+        // 横线：P 条，与第几周无关、不随横滑平移（行是固定的）
         for (r in 1..rowCount) {
-            Spacer(
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .offset(y = rowHeight * r - 1.dp)
-                    .background(Tokens.Color.divider),
-            )
-        }
-        // ── 竖线：从节次轴右缘起按列宽静态等距排开（**无相位**，靠整层平移跟手）──
-        if (columnPx > 0f) {
-            var x = axisPx
-            while (x <= canvasPx) {
-                Spacer(
-                    Modifier
-                        .offset(x = with(density) { x.toDp() })
-                        .width(1.dp)
-                        .height(rowHeight * rowCount)
-                        .background(Tokens.Color.divider),
+            val y = with(density) { (rowHeight * r).toPx() } - lineW / 2f
+            if (y.isFinite() && y >= 0f && y <= heightPx) {
+                drawLine(
+                    color = dividerColor,
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = lineW,
                 )
+            }
+        }
+
+        // 竖线：第 k 条线是「第 k 列」的左边界，k 从 0 起。
+        //
+        // 起点要**往前铺**：内容层位移 `startOffsetPx ∈ [-一周宽, 0]`，
+        // 最左那条边界可能被推到负坐标，所以从 `axisPx + startOffsetPx - columnPx` 起算，
+        // 保证视口左缘始终有线。上限到 `size.width` 即可，多的由 Canvas 自己裁。
+        if (columnPx > 0f) {
+            var x = axisPx + startOffsetPx - columnPx
+            while (x <= size.width) {
+                if (x.isFinite()) {
+                    drawLine(
+                        color = dividerColor,
+                        start = Offset(x, 0f),
+                        end = Offset(x, size.height),
+                        strokeWidth = lineW,
+                    )
+                }
                 x += columnPx
             }
         }
