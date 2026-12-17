@@ -3,6 +3,8 @@ package com.workspace.timetable.ui.screens.course
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -184,10 +186,24 @@ fun CourseListScreen(
                     }
 
                     // 页尾统计
+                    //
+                    // D59：改成**灰底圆角胶囊**。原工程 `FooterStat`
+                    // （`CourseListScreen.kt:649-662`）是
+                    // `bgSubtle` 底 + `radiusSm` 圆角 + 44dp 高 + 左右 `pagePadding`
+                    // + 上下 `space4`；本工程此前只是一行纯文字，没有底色块。
+                    // 实测截图对比：原工程是页尾一块灰条，新工程是一行悬空的灰字。
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(FOOTER_HEIGHT),
+                            .padding(
+                                start = Tokens.Dim.pagePadding,
+                                end = Tokens.Dim.pagePadding,
+                                top = Tokens.Dim.space4,
+                                bottom = Tokens.Dim.space4,
+                            )
+                            .height(FOOTER_HEIGHT)
+                            .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                            .background(Tokens.Color.bgSubtle),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -282,7 +298,14 @@ private fun CourseListToolbar(
                 .padding(horizontal = Tokens.Dim.space4),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = "⌕", style = Tokens.Type.caption, color = Tokens.Color.iconSecondary)
+            // D59：放大镜由**字符** `"⌕"` 改成矢量图标 —— 字符字形随系统字体走，
+            // 实测渲染成一个小圆圈，与原工程的放大镜不是一个东西。
+            GlyphIcon(
+                glyph = Glyph.Search,
+                size = Tokens.Dim.iconSm,
+                tint = Tokens.Color.iconSecondary,
+                contentDescription = null,
+            )
             Spacer(Modifier.width(Tokens.Dim.space2))
             Box(modifier = Modifier.weight(1f)) {
                 androidx.compose.foundation.text.BasicTextField(
@@ -304,15 +327,21 @@ private fun CourseListToolbar(
                 )
             }
             if (state.keyword.isNotEmpty()) {
-                Text(
-                    text = "✕",
-                    style = Tokens.Type.caption,
-                    color = Tokens.Color.iconSecondary,
+                // D59：清除按钮由字符 `"✕"` 改成矢量图标（同理由：字形不可控）。
+                Box(
                     modifier = Modifier
                         .size(Tokens.Dim.touchMin)
                         .clickable { onKeyword("") },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlyphIcon(
+                        glyph = Glyph.Close,
+                        size = Tokens.Dim.iconSm,
+                        tint = Tokens.Color.iconSecondary,
+                        contentDescription = null,
+                    )
                     // 注：清除只清搜索，不清两枚筛选（16 §5）
-                )
+                }
             }
         }
 
@@ -451,24 +480,42 @@ private fun CourseGroupView(
                 color = Tokens.Color.textPrimary,
             )
             Spacer(Modifier.weight(1f))
-            Text(
-                text = if (group.collapsed) "›" else "⌄",
-                style = Tokens.Type.caption,
-                color = Tokens.Color.iconSecondary,
+            // D59：箭头由**字符** `"›"` / `"⌄"` 改成矢量图标。
+            //
+            // 原来那两个字形的方向、粗细、基线全都取决于系统字体，实测截图里
+            // 折叠态是一个「›」（斜的），与原工程的 `^` 完全不同。
+            // 原工程 `WkChevronDown(expanded = !collapsed)` 用同一个图标翻转顶点，
+            // 本工程 `GlyphIcon` 现在也有 `expanded` 参数，照同一口径调用。
+            GlyphIcon(
+                glyph = Glyph.ChevronDown,
+                size = Tokens.Dim.iconMd,
+                tint = Tokens.Color.iconSecondary,
+                contentDescription = null,
+                expanded = !group.collapsed,
             )
         }
 
         // 折叠只影响渲染，不影响页尾统计（16 §6.1）
         if (!group.collapsed) {
-            SecCard(padding = Tokens.Dim.space0) {
-                group.rows.forEachIndexed { index, row ->
-                    if (index > 0) SecDivider()
-                    CourseRowView(
-                        row = row,
-                        onClick = { onRowClick(row) },
-                        onLongClick = { onRowLongClick(row) },
-                    )
-                }
+            // ── D59：去掉 `SecCard` 卡片外壳与行间分隔线 ──────────────────────
+            //
+            // 原来这里是 `SecCard(padding = space0) { rows.forEachIndexed { …
+            // if (index > 0) SecDivider() … } }`，于是每组课被包进一张**白底带描边的
+            // 圆角卡片**、行与行之间有横线。
+            //
+            // 原工程 `CourseListScreen.kt:551-592` 的 `CourseRow` **没有卡片外壳**：
+            // 行直接铺在页面底色上，唯一的视觉锚点是「左 3dp 满高色条」
+            // （原工程注释：「左 3dp 满高色条是清单与网格的唯一视觉锚点，P-16 §6」）。
+            // 行与行之间也没有分隔线，靠 72dp 行高本身留白。
+            //
+            // 多一层卡片会让页面变成「一叠卡片」，与原工程「一条条清单」的观感差别明显
+            // （实测截图对比：原工程是白页面上浮着彩色竖条，新工程是灰页面上叠白卡片）。
+            group.rows.forEach { row ->
+                CourseRowView(
+                    row = row,
+                    onClick = { onRowClick(row) },
+                    onLongClick = { onRowLongClick(row) },
+                )
             }
         }
     }

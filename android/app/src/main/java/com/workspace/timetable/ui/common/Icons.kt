@@ -77,6 +77,7 @@ enum class Glyph(val defaultSizeDp: Int) {
     List(20),
     Clock(20),
     Bell(20),
+    Search(16),
 }
 
 /**
@@ -93,6 +94,16 @@ enum class Glyph(val defaultSizeDp: Int) {
  * @param size 图标尺寸，默认取 [Glyph.defaultSizeDp]。
  * @param tint 着色，默认 `--color-icon`。
  * @param contentDescription 无障碍描述；`null` 表示纯装饰，不朗读。
+ * @param expanded 仅对 `Glyph.ChevronDown` 有意义：`true` 画成**向上**的箭头（展开态）。
+ *
+ *   D59 新增。原来课程列表页的分组折叠箭头是**字符** `"›"` / `"⌄"`
+ *   （`CourseListScreen.kt:455`），方向、粗细、字形全都不可控，
+ *   实测截图里折叠态是一个「›」，与原工程的 `^` 完全不同。
+ *
+ *   原工程的做法（`GlyphIcons.kt:129-146` 的 `WkChevronDown`）是把两态**做进同一个
+ *   图标**，注释写得很清楚：「一处实现两态，避免调用方自己算旋转角（算错就是
+ *   『折叠态显示成箭头』那类 bug）」。这里照同一思路，用路径端点翻转实现，
+ *   不引入 `rotate` 修饰符（旋转会让线宽在非 90° 时出现视觉粗细不均）。
  */
 @Composable
 fun GlyphIcon(
@@ -101,6 +112,7 @@ fun GlyphIcon(
     size: Dp = glyph.defaultSizeDp.dp,
     tint: Color = Tokens.Color.icon,
     contentDescription: String? = null,
+    expanded: Boolean = false,
 ) {
     val semanticsModifier = if (contentDescription == null) {
         Modifier.clearAndSetSemantics { }
@@ -110,7 +122,7 @@ fun GlyphIcon(
     Canvas(modifier = modifier.size(size).then(semanticsModifier)) {
         // 线宽 = 尺寸 × 0.09，下限 1.1dp（04 §7.2）
         val strokePx = maxOf(this.size.minDimension * 0.09f, 1.1.dp.toPx())
-        drawGlyph(glyph, tint, strokePx)
+        drawGlyph(glyph, tint, strokePx, expanded)
     }
 }
 
@@ -119,7 +131,7 @@ fun GlyphIcon(
  *
  * 全部在 24×24 的视口里定义，再按实际像素缩放；线描、圆头端点与圆角拐角。
  */
-private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, strokePx: Float) {
+private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, strokePx: Float, expanded: Boolean = false) {
     val s = size.minDimension / 24f
     fun p(x: Float, y: Float) = Offset(x * s, y * s)
     val stroke = Stroke(width = strokePx, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
@@ -145,15 +157,27 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, strokePx: Float) {
             style = stroke,
         )
 
-        Glyph.ChevronDown -> drawPath(
-            Path().apply {
-                moveTo(p(4f, 9f).x, p(4f, 9f).y)
-                lineTo(p(12f, 17f).x, p(12f, 17f).y)
-                lineTo(p(20f, 9f).x, p(20f, 9f).y)
-            },
-            color = tint,
-            style = stroke,
-        )
+        Glyph.ChevronDown -> {
+            // D59：两态做进同一个图标（`expanded = true` → 向上箭头）。
+            //
+            // 原工程 `GlyphIcons.kt:129-146` 的 `WkChevronDown` 注释：
+            // 「一处实现两态，避免调用方自己算旋转角（算错就是『折叠态显示成箭头』那类 bug）」。
+            // 端点 y 翻转而不是加 `rotate` 修饰符：旋转在非 90° 时会让线宽视觉粗细不均。
+            //
+            // 展开态（向上）：两端 y=9，顶点 y=5（在端点上方）
+            // 折叠态（向下）：两端 y=9，顶点 y=17（在端点下方）
+            // 只翻转顶点，两端不动 —— 这样两态的视觉重心一致，切换时不会「跳一下」。
+            val tipY = if (expanded) 5f else 17f
+            drawPath(
+                Path().apply {
+                    moveTo(p(4f, 9f).x, p(4f, 9f).y)
+                    lineTo(p(12f, tipY).x, p(12f, tipY).y)
+                    lineTo(p(20f, 9f).x, p(20f, 9f).y)
+                },
+                color = tint,
+                style = stroke,
+            )
+        }
 
         Glyph.ChevronDownSmall -> drawPath(
             Path().apply {
@@ -351,6 +375,30 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, strokePx: Float) {
             )
             drawCircle(tint, radius = 1.3f * s, center = p(9f, 9f))
             drawCircle(tint, radius = 1.3f * s, center = p(15f, 15f))
+        }
+
+        Glyph.Search -> {
+            // D59：课程列表页搜索框的放大镜。
+            //
+            // 此前那里直接写了个**字符** `"⌕"`（`CourseListScreen.kt:285`）——
+            // 字形取决于系统字体、粗细不可控，实测截图里渲染成一个小圆圈，
+            // 与原工程的放大镜完全不同。
+            //
+            // 标准放大镜：镜片是圆环（半径 0.30S，圆心略偏左上），
+            // 柄是 45° 的短线段（从镜片边缘 0.52S 处到 0.80S 处）。
+            drawCircle(
+                tint,
+                radius = 24f * s * 0.30f,
+                center = p(24f * 0.42f, 24f * 0.42f),
+                style = stroke,
+            )
+            drawLine(
+                tint,
+                p(24f * 0.62f, 24f * 0.62f),
+                p(24f * 0.82f, 24f * 0.82f),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
+            )
         }
 
         Glyph.List -> {
