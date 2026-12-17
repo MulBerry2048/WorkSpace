@@ -73,6 +73,7 @@ enum class Glyph(val defaultSizeDp: Int) {
 
     /** 骰子（颜色「随机」档，14dp）。 */
     Dice(14),
+    Copy(20),
 }
 
 /**
@@ -220,27 +221,44 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, strokePx: Float) {
         }
 
         Glyph.Trash -> {
-            drawLine(tint, p(4f, 7f), p(20f, 7f), strokeWidth = strokePx, cap = StrokeCap.Round)
+            // D57：按原工程 `GlyphIcons.kt:330-350` 的 `WkTrash` 重画。
+            //
+            // 原工程用 `S = 整个边长` 作基准，本文件用 24×24 视口（`p()` 内已乘 s=size/24），
+            // 所以把原比例直接乘 24 换算过来即可：
+            //   桶盖   y = 0.28·24 = 6.72，x 从 0.18·24 = 4.32 到 0.82·24 = 19.68
+            //   提手   x 从 0.38·24 = 9.12 到 0.62·24 = 14.88，y 从 0.18·24 = 4.32 到 6.72
+            //   桶身   上宽下窄：(6.72,8.16) → (8.16,19.68) → (15.84,19.68) → (17.28,8.16)
+            //   竖纹   两道 x≈10.56 / 13.44，y 从 10.56 到 17.28
+            //
+            // **竖纹是关键**：原工程注释写着「避免小尺寸下看着像个空杯子」。
+            // 此前本工程画的是「矩形桶身 + 瓶盖式提手」且无竖纹，20dp 下是个方盒子。
+            // 桶盖
+            drawLine(tint, p(4.32f, 6.72f), p(19.68f, 6.72f), strokeWidth = strokePx, cap = StrokeCap.Round)
+            // 提手（三段折线形成凸起）
             drawPath(
                 Path().apply {
-                    moveTo(p(9f, 7f).x, p(9f, 7f).y)
-                    lineTo(p(9f, 4f).x, p(9f, 4f).y)
-                    lineTo(p(15f, 4f).x, p(15f, 4f).y)
-                    lineTo(p(15f, 7f).x, p(15f, 7f).y)
+                    moveTo(p(9.12f, 6.72f).x, p(9.12f, 6.72f).y)
+                    lineTo(p(9.12f, 4.32f).x, p(9.12f, 4.32f).y)
+                    lineTo(p(14.88f, 4.32f).x, p(14.88f, 4.32f).y)
+                    lineTo(p(14.88f, 6.72f).x, p(14.88f, 6.72f).y)
                 },
                 color = tint,
                 style = stroke,
             )
+            // 桶身（上宽下窄）
             drawPath(
                 Path().apply {
-                    moveTo(p(6f, 7f).x, p(6f, 7f).y)
-                    lineTo(p(7f, 20f).x, p(7f, 20f).y)
-                    lineTo(p(17f, 20f).x, p(17f, 20f).y)
-                    lineTo(p(18f, 7f).x, p(18f, 7f).y)
+                    moveTo(p(6.72f, 8.16f).x, p(6.72f, 8.16f).y)
+                    lineTo(p(8.16f, 19.68f).x, p(8.16f, 19.68f).y)
+                    lineTo(p(15.84f, 19.68f).x, p(15.84f, 19.68f).y)
+                    lineTo(p(17.28f, 8.16f).x, p(17.28f, 8.16f).y)
                 },
                 color = tint,
                 style = stroke,
             )
+            // 两道竖纹
+            drawLine(tint, p(10.56f, 10.56f), p(10.8f, 17.28f), strokeWidth = strokePx, cap = StrokeCap.Round)
+            drawLine(tint, p(13.44f, 10.56f), p(13.2f, 17.28f), strokeWidth = strokePx, cap = StrokeCap.Round)
         }
 
         Glyph.Info -> {
@@ -330,6 +348,37 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, strokePx: Float) {
             )
             drawCircle(tint, radius = 1.3f * s, center = p(9f, 9f))
             drawCircle(tint, radius = 1.3f * s, center = p(15f, 15f))
+        }
+
+        Glyph.Copy -> {
+            // D57：新增「复制」图标。按原工程 `GlyphIcons.kt:359-378` 的 `WkCopy`：
+            // 两张叠放的纸 —— 后面那张只画左上+右边+下边（留出前面的缺口），
+            // 前面那张是完整方框、略偏左下。原比例乘 24 换算到本文件的 24×24 视口：
+            //   后张  (0.30,0.24)→(7.2,5.76)  (0.78,0.24)→(18.72,5.76)  (0.78,0.58)→(18.72,13.92)
+            //   前张  (0.22,0.42)→(5.28,10.08) … (0.56,0.76)→(13.44,18.24)
+            //
+            // 在此之前，课程详情浮层的「复制」按钮借用的是 `Glyph.Dice`（圆角方框+
+            // 两个点，即骰子），截图上看是个带点的方框、与原工程的叠纸图标完全不同。
+            drawPath(
+                Path().apply {
+                    moveTo(p(7.2f, 5.76f).x, p(7.2f, 5.76f).y)
+                    lineTo(p(18.72f, 5.76f).x, p(18.72f, 5.76f).y)
+                    lineTo(p(18.72f, 13.92f).x, p(18.72f, 13.92f).y)
+                },
+                color = tint,
+                style = stroke,
+            )
+            drawPath(
+                Path().apply {
+                    moveTo(p(5.28f, 10.08f).x, p(5.28f, 10.08f).y)
+                    lineTo(p(5.28f, 18.24f).x, p(5.28f, 18.24f).y)
+                    lineTo(p(13.44f, 18.24f).x, p(13.44f, 18.24f).y)
+                    lineTo(p(13.44f, 10.08f).x, p(13.44f, 10.08f).y)
+                    close()
+                },
+                color = tint,
+                style = stroke,
+            )
         }
     }
 }

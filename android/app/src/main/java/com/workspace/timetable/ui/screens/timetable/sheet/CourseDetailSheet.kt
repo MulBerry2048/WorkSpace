@@ -1,6 +1,7 @@
 package com.workspace.timetable.ui.screens.timetable.sheet
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -204,14 +205,14 @@ internal fun CourseDetailSheet(
                 onBlur = onNoteBlur,
             )
 
-            Spacer(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Tokens.Dim.space5)
-                    .height(1.dp)
-                    .background(Tokens.Color.divider),
-            )
-            Spacer(Modifier.height(Tokens.Dim.space6))
+            // ── D57：这里原来还有「一条分隔线 + space6 空白」共两段 ────────────
+            //
+            // 删掉的理由：底栏操作区（下方第 4 段）自己**已经**带一条顶部分隔线，
+            // 于是在这两条线之间凭空多出一块 24dp 的空白 —— 像素实测新工程浮层在
+            // 备注行下方有一整片约 100px 的空白，原工程没有。
+            // 原工程是「备注行 → 一条分隔线 → 按钮区」，只有一条线、没有额外留白。
+            //
+            // 去掉后内容区自然收高，浮层高度也更贴近原工程（实测顶边 975 → 更接近 1042）。
         }
 
         // ── 4 底栏操作区（固定不滚动）：编辑 + 复制 + 删除（12 §2.3 第 10 行）──
@@ -250,8 +251,12 @@ internal fun CourseDetailSheet(
                 }
                 Spacer(Modifier.width(Tokens.Dim.space4))
                 // 复制图标按钮 48dp 圆热区、24dp 图标
+                //
+                // D57：图标由 `Glyph.Dice` 改为 `Glyph.Copy`。原工程这里是「两张叠放的
+                // 纸」（`WkCopy`），而 `Glyph.Dice` 是「圆角方框 + 两个点」的骰子 ——
+                // 截图上看是个带点的方框，与原工程完全不是一个东西。
                 RoundIconButton(
-                    glyph = Glyph.Dice,
+                    glyph = Glyph.Copy,
                     tint = Tokens.Color.icon,
                     description = CourseDetailLogic.TEXT_COPY,
                     onClick = onCopy,
@@ -349,9 +354,27 @@ private fun ScopeSegmentItem(
         modifier = modifier
             .height(SEGMENT_INNER_HEIGHT)
             .padding(horizontal = 2.dp)
+            // ── D57：选中态 = **白底 + 1dp 阴影**，不是浅蓝底 ──────────────────
+            //
+            // 原来这里用 `Tokens.Color.primarySoft`（浅蓝），像素实测与原工程不符：
+            // 原工程分段控件的选中段是「白色浮起块压在 bgSubtle 轨道上」。
+            //
+            // 本工程 `ui/common/Segmented.kt` 的公共分段控件早就写对了，它的注释逐字写着：
+            //   「选中段必须有 1dp 阴影（05 §5.4 必须二）：
+            //     白底压在 bgSubtle 上几乎看不出浮起。」
+            // 而本文件是**页内私有实现**（函数上方注释自己写着「待替换为 ui/common
+            // 的分段控件」），当初照抄时漏了阴影、且把底色写成了 primarySoft。
+            //
+            // 这里与公共控件对齐：底色 `bgSurface` + `shadow(1.dp)` + 圆角 6dp，
+            // 选中文字主文本色（下方 Text 已按 selected 取色，无需再改）。
+            .shadow(
+                elevation = if (selected) 1.dp else 0.dp,
+                shape = RoundedCornerShape(SEGMENT_INNER_RADIUS),
+                clip = false,
+            )
             .background(
-                if (selected) Tokens.Color.primarySoft else Tokens.Color.bgSubtle,
-                RoundedCornerShape(Tokens.Dim.radiusSm),
+                if (selected) Tokens.Color.bgSurface else Tokens.Color.bgSubtle,
+                RoundedCornerShape(SEGMENT_INNER_RADIUS),
             )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -490,6 +513,9 @@ private val SEGMENT_WIDTH: Dp = 152.dp
 private val SEGMENT_HEIGHT: Dp = 32.dp
 /** 分段控件内段高 28dp（04 §4.3「分段控件 32dp（内段 28dp）」）。 */
 private val SEGMENT_INNER_HEIGHT: Dp = 28.dp
+
+/** 分段控件内块圆角 6dp —— 与 `ui/common/Segmented.kt` 的 `innerRadius` 同值。 */
+private val SEGMENT_INNER_RADIUS: Dp = 6.dp
 /** 信息行标签宽 72dp（12 §2.3 第 3 行）。 */
 private val LABEL_WIDTH: Dp = 72.dp
 
