@@ -12,6 +12,17 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 电池优化白名单：设置首页「忽略电池优化」行弹系统授权对话框（41 §6） -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!--
+        网络：**仅**用于「从教务系统添加」这一条用户主动触发的通道（01 §1「不做开发者服务端联网」）。
+
+        这是全工程唯一需要联网的功能，所以权限只给 INTERNET，不给 ACCESS_NETWORK_STATE：
+        后者是「探测网络状态」用的，而本工程判断「有没有网」走的是
+        ConnectivityManager.getActiveNetwork() 的返回值，不需要额外权限。
+
+        注意：本工程连的是学校教务系统（用户所在学校的 https 站点），
+        不接任何统计 / 广告 / 崩溃上报 SDK，这一点写进 README 的隐私说明。
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".App"
