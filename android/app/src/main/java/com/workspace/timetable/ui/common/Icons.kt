@@ -250,8 +250,45 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, strokePx: Float) {
         }
 
         Glyph.Settings -> {
-            drawCircle(tint, radius = 3.4f * s, center = p(12f, 12f), style = stroke)
-            drawCircle(tint, radius = 8.6f * s, center = p(12f, 12f), style = stroke)
+            // D55：改成**齿轮**，不是「两个同心圆」。
+            //
+            // 原工程 `GlyphIcons.kt:201-222` 的 `WkGear` 注释逐字记着一个真实事故：
+            // 「旧画法『细圆环 + 8 根 1 倍粗射线』与 `WkSun` 几乎像素级相同，于是
+            // 『设置』和『日间模式』在页面上长成同一个图标」。
+            // 结论是：**齿轮的辨识特征是「粗短方齿 + 厚轮体 + 小中心孔」，
+            // 太阳是「细长射线 + 细圆环」，两者必须靠粗细和长短区分。**
+            //
+            // 此前这里只画了两个同心圆（半径 3.4 / 8.6，都是细描边），
+            // 既没有齿、也没有内外粗细对比，截图上看就是一个「◎」——
+            // 与用户要求的「齿轮设置按钮」不是一个东西（实测顶栏三枚图标里它最扎眼）。
+            //
+            // 下面按原工程的比例重画（`s` = 画布边长，`strokePx` = 统一线宽）：
+            //   · 8 根齿：沿 45° 分布，从 0.29s 到 0.44s，**线宽 ×2.1、平头**
+            //   · 轮体：半径 0.26s 的圆环，**线宽 ×1.7**（比齿略细，但明显比默认粗）
+            // 中心孔由轮体圆环的内圈自然形成，不再额外画。
+            // 原工程以 `s = 整个边长` 为基准；本文件以 `s = size/24`、坐标经 `p()` 缩放，
+            // 所以原工程的 `0.29·S` 在这里等于 `0.29 · 24 · s = 6.96·s`。下面统一用 `u(比例)`
+            // 换算，避免两套基准混用出错。
+            fun r(frac: Float) = 24f * s * frac
+            val c = p(12f, 12f)
+            repeat(8) { i ->
+                val a = Math.toRadians((i * 45).toDouble())
+                val dx = kotlin.math.cos(a).toFloat()
+                val dy = kotlin.math.sin(a).toFloat()
+                drawLine(
+                    color = tint,
+                    start = androidx.compose.ui.geometry.Offset(c.x + dx * r(0.29f), c.y + dy * r(0.29f)),
+                    end = androidx.compose.ui.geometry.Offset(c.x + dx * r(0.44f), c.y + dy * r(0.44f)),
+                    strokeWidth = strokePx * 2.1f,
+                    cap = StrokeCap.Butt,
+                )
+            }
+            drawCircle(
+                color = tint,
+                radius = r(0.26f),
+                center = c,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx * 1.7f),
+            )
         }
 
         Glyph.Menu -> {

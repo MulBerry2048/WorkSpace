@@ -66,7 +66,22 @@ internal fun CourseDetailSheet(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(maxHeight)
+            // ── D56：`heightIn(max)` + 内容自适应，不是 `height(固定值)` ──────────
+            //
+            // 原来这里是 `.height(maxHeight)`，把浮层**钉死**在 88% 屏高。
+            // 实测（1080×2340）：原工程这个浮层的顶边在 y=1042（占下方 45%），
+            // 新工程的顶边在 y=229（几乎顶到标题栏）——明明是同一个「四行信息 +
+            // 备注 + 三个按钮」的内容，新工程却凭空多出一大片空白。
+            //
+            // 原因不在 `maxHeight` 的取值，而在 `height(...)` 这个动词：
+            // 它给的是**确定高度**，内容再少也撑满；原工程 `WkBottomSheet` 的
+            // `maxHeightRatio` 只是**上限**，实际高度按内容走。
+            //
+            // 本工程内部已有正确写法可参照：`TodoEditOverlays.SheetShell` 用的是
+            // `.heightIn(max = Tokens.Dim.sheetMaxHeight)` + `verticalScroll`。
+            // 这里改成同一口径，并把内容区的 `weight(1f)`（会吃掉剩余高度，
+            // 同样会把浮层顶到最大）换成 `heightIn(max)` 内的自然高度。
+            .heightIn(max = maxHeight)
             .background(
                 Tokens.Color.bgSurface,
                 RoundedCornerShape(
@@ -122,10 +137,16 @@ internal fun CourseDetailSheet(
             }
         }
 
-        // ── 3 内容区（滚动）──
+        // ── 3 内容区（可滚动）──
+        //
+        // D56：原为 `.weight(1f)`。`weight` 在 Column 里的语义是「把剩余空间全给我」，
+        // 于是哪怕只有四行信息也会被拉满，浮层跟着顶到最大高度 —— 这正是
+        // 「新工程浮层几乎全屏、原工程只占下半屏」的第二个成因（第一个是外层
+        // `.height(maxHeight)` 固定高度）。
+        // 换成 `heightIn(max = …)` 内的自然高度：内容少就贴内容，内容多才滚动。
         Column(
             modifier = Modifier
-                .weight(1f)
+                .heightIn(max = maxHeight)
                 .verticalScroll(rememberScrollState())
                 // 外壳左右 16dp + 内容再套 16dp = 正文距屏边 32dp（12 §2.2）
                 .padding(horizontal = Tokens.Dim.space5),
