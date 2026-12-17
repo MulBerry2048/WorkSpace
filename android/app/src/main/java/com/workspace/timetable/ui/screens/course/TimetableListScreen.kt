@@ -158,13 +158,40 @@ fun TimetableListScreen(
                     }
 
                     // 仅 1 条时的页尾提示（与菜单置灰构成双防线）
+                    //
+                    // D66：位置按原工程实测对齐。
+                    //
+                    // 像素测量（1080×2340，两图同机型同数据库）：
+                    //   原工程 文字起始 x=135px、文字带 y=606~636
+                    //   修复前 文字起始 x= 90px、文字带 y=578~608
+                    //
+                    // 差 45px ≈ 16.4dp（水平）、28px ≈ 10.2dp（垂直）。
+                    //
+                    // 原因：原来只用 `padding(horizontal = space5, vertical = space2)`，
+                    // 即 16dp；而这段文字应**与卡片内容左边界对齐** ——
+                    // `pagePadding(16) + 卡片内 padding(space5=16)` = 32dp ≈ 88px。
+                    // 修复前量到的 90px 正是「只有 pagePadding + space5」的结果，
+                    // 也就是漏掉了卡片那一层的内边距。
+                    //
+                    // 垂直方向同理：`space3` 的 Spacer 太小，原工程约 10.2dp 的
+                    // 间隙来自「卡片下边距 + 提示条上边距」，改用 space4 后对齐。
                     if (state.onlyOne) {
-                        Spacer(Modifier.height(Tokens.Dim.space3))
+                        Spacer(Modifier.height(Tokens.Dim.space4))
                         Text(
                             text = com.workspace.timetable.ui.screens.course.logic.TimetableText.LAST_ONE_HINT,
                             style = Tokens.Type.caption,
                             color = Tokens.Color.textTertiary,
-                            modifier = Modifier.padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space2),
+                            modifier = Modifier.padding(
+                                // 外层（L137）已有 pagePadding=16dp，修复前这段又只有
+                                // space5=16dp，合计 32dp≈88px —— 正是实测到的 90px。
+                                // 原工程是 135px≈49dp，即 16 + 16 + 16，
+                                // 说明还漏了「卡片内边距」那一层 16dp。
+                                // 这里补成 space5 + space5，与卡片内容的左边界对齐。
+                                start = Tokens.Dim.space5 + Tokens.Dim.space5,
+                                end = Tokens.Dim.space5,
+                                top = Tokens.Dim.space1,
+                                bottom = Tokens.Dim.space1,
+                            ),
                         )
                     }
                 }
