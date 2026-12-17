@@ -296,6 +296,8 @@ fun SecSettingRow(
     showDot: Boolean = false,
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    /** D65：行尾画 `▾`（就地弹层）而不是 `›`（跳页）。 */
+    dropdown: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -331,7 +333,17 @@ fun SecSettingRow(
             )
             Spacer(Modifier.width(Tokens.Dim.space2))
         }
-        GlyphIcon(glyph = Glyph.ChevronRight, size = 16.dp, tint = Tokens.Color.iconSecondary, contentDescription = null)
+        // D65：行尾箭头区分语义 —— `›` 表示跳页，`▾` 表示就地弹层（22 §9-18）。
+        //
+        // 修复前这里恒画 `›`。而课表设置页的「当前周 / 一天课程节数 / 学期周数」
+        // 三行其实是**就地展开的选项列表**，画 `›` 会让用户以为点了会跳页，
+        // 与原工程的 `DropdownSettingRow`（画 `▾`）语义相反。
+        GlyphIcon(
+            glyph = if (dropdown) Glyph.ChevronDown else Glyph.ChevronRight,
+            size = 16.dp,
+            tint = Tokens.Color.iconSecondary,
+            contentDescription = null,
+        )
     }
 }
 

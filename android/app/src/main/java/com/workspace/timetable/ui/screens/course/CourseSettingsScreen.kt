@@ -31,6 +31,8 @@ import androidx.compose.ui.Modifier
 import com.workspace.timetable.ui.common.Glyph
 import com.workspace.timetable.ui.common.GlyphIcon
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.style.TextAlign
@@ -183,28 +185,54 @@ fun CourseSettingsScreen(
                         },
                     )
                     SecDivider(inset = Tokens.Dim.space0)
-                    // 5 当前周 → 下拉（1…学期周数）
-                    SecSettingRow(
+                    // 5 当前周 → 就地展开列表（D65）
+                    //
+                    // 修复前是 `nextInCycle`：点一次跳一格。学期 19 周时，
+                    // 想从第 1 周调到第 19 周需要点 18 次，且没有预览。
+                    // 原工程（`CourseSettingsScreen.kt:849`）用的是 `DropdownSettingRow`：
+                    // 点开列全部选项、当前项高亮、选完收起。
+                    SecDropdownSettingRow(
                         title = "当前周",
                         value = state.data.currentWeekValue,
-                        onClick = {
-                            val next = if (state.data.currentWeek >= state.data.semesterWeeks) 1 else state.data.currentWeek + 1
-                            state = state.copy(data = state.data.copy(currentWeek = next))
+                        expanded = state.openDropdown == DROPDOWN_WEEK,
+                        options = (1..state.data.semesterWeeks).map { "第 $it 周" },
+                        selectedIndex = (state.data.currentWeek - 1).coerceIn(0, state.data.semesterWeeks - 1),
+                        onToggle = {
+                            state = state.copy(
+                                openDropdown = if (state.openDropdown == DROPDOWN_WEEK) null else DROPDOWN_WEEK,
+                            )
+                        },
+                        onPick = { index ->
+                            val next = index + 1
+                            state = state.copy(
+                                data = state.data.copy(currentWeek = next),
+                                openDropdown = null,
+                            )
                             scope.launch { data.writeCurrentWeek(next) }
                         },
                     )
                     SecDivider(inset = Tokens.Dim.space0)
-                    // 6 一天课程节数 → 下拉 1…20；**改小时走减节数保护**
-                    SecSettingRow(
+                    // 6 一天课程节数 → 就地展开列表（D65）；**改小时走减节数保护**
+                    SecDropdownSettingRow(
                         title = "一天课程节数",
                         value = state.data.periodCountValue,
-                        onClick = {
-                            val next = nextInCycle(state.data.periodCount, PERIOD_COUNT_OPTIONS)
+                        expanded = state.openDropdown == DROPDOWN_PERIOD,
+                        options = PERIOD_COUNT_OPTIONS.map { "$it 节" },
+                        selectedIndex = PERIOD_COUNT_OPTIONS.indexOf(state.data.periodCount)
+                            .coerceIn(0, PERIOD_COUNT_OPTIONS.lastIndex),
+                        onToggle = {
+                            state = state.copy(
+                                openDropdown = if (state.openDropdown == DROPDOWN_PERIOD) null else DROPDOWN_PERIOD,
+                            )
+                        },
+                        onPick = { index ->
+                            val next = PERIOD_COUNT_OPTIONS[index]
+                            state = state.copy(openDropdown = null)
                             // 改大直接落库；改小先查是否有课程结束节超出，有则弹确认（14 §5.1）
                             if (next > state.data.periodCount) {
                                 state = state.copy(data = state.data.copy(periodCount = next))
                                 scope.launch { data.writePeriodCount(next) }
-                            } else {
+                            } else if (next < state.data.periodCount) {
                                 scope.launch {
                                     data.writePeriodCountIfNoImpact(
                                         newCount = next,
@@ -216,16 +244,26 @@ fun CourseSettingsScreen(
                         },
                     )
                     SecDivider(inset = Tokens.Dim.space0)
-                    // 7 学期周数 → 下拉 1…30；改小且当前周超出时钳制并提示
-                    SecSettingRow(
+                    // 7 学期周数 → 就地展开列表（D65）；改小且当前周超出时钳制并提示
+                    SecDropdownSettingRow(
                         title = "学期周数",
                         value = state.data.semesterWeeksValue,
-                        onClick = {
-                            val next = nextInCycle(state.data.semesterWeeks, SEMESTER_WEEK_OPTIONS)
+                        expanded = state.openDropdown == DROPDOWN_SEMESTER,
+                        options = SEMESTER_WEEK_OPTIONS.map { "$it 周" },
+                        selectedIndex = SEMESTER_WEEK_OPTIONS.indexOf(state.data.semesterWeeks)
+                            .coerceIn(0, SEMESTER_WEEK_OPTIONS.lastIndex),
+                        onToggle = {
+                            state = state.copy(
+                                openDropdown = if (state.openDropdown == DROPDOWN_SEMESTER) null else DROPDOWN_SEMESTER,
+                            )
+                        },
+                        onPick = { index ->
+                            val next = SEMESTER_WEEK_OPTIONS[index]
                             val clampedWeek = SettingsBounds.currentWeek(state.data.currentWeek, next)
                             val clamped = clampedWeek != state.data.currentWeek
                             state = state.copy(
                                 data = state.data.copy(semesterWeeks = next, currentWeek = clampedWeek),
+                                openDropdown = null,
                                 toast = if (clamped) "当前周已调整为第 $clampedWeek 周" else state.toast,
                             )
                             scope.launch { data.writeSemesterWeeks(next, clampedWeek) }
@@ -625,6 +663,109 @@ fun CourseSettingsScreen(
 
 // ── 行级组件 ────────────────────────────────────────────────────────────────
 
+/** D65：三处就地展开列表的 key（同时只允许展开一行）。 */
+private const val DROPDOWN_WEEK = "week"
+private const val DROPDOWN_PERIOD = "period"
+private const val DROPDOWN_SEMESTER = "semester"
+
+/**
+ * 就地展开的选项行（D65）。
+ *
+ * 结构照搬计划设置页的 `SettingDropdownRow`（`PlanSettingsScreen.kt:389`），
+ * 那是本工程里同一交互的既有正确实现：
+ * - 行尾画 **`▾` 而不是 `›`** —— `›` 表示跳页、`▾` 表示就地弹层（22 §9-18）
+ * - 选项列表**就地展开在行下方**，不用整窗坐标（22 §9-19）
+ * - 当前项用 `primarySoft` 底 + 主色字 + 对勾，其余常规
+ *
+ * 为什么不直接用 `ui/common/Dropdown.kt` 的 `DropdownMenuCard`：
+ * 那是**锚定浮层**（带自身动画与最大高度计算、需自己定位）。
+ * 设置页的这几行是**把列表塞进同一张卡片里往下撑**，
+ * 与计划页一致。两种形态各自成立，不该为「统一」把其中一种改坏。
+ */
+@Composable
+private fun SecDropdownSettingRow(
+    title: String,
+    value: String,
+    expanded: Boolean,
+    options: List<String>,
+    selectedIndex: Int,
+    onToggle: () -> Unit,
+    onPick: (Int) -> Unit,
+) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = Tokens.Dim.listrowMin)
+                .clickable(onClick = onToggle)
+                .padding(vertical = Tokens.Dim.space3),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = Tokens.Type.bodyMedium,
+                color = Tokens.Color.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = value,
+                style = Tokens.Type.body,
+                color = Tokens.Color.textSecondary,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(Tokens.Dim.space2))
+            GlyphIcon(
+                glyph = Glyph.ChevronDown,
+                size = 16.dp,
+                tint = Tokens.Color.iconSecondary,
+                contentDescription = null,
+                // 展开时箭头翻上去（`ChevronDown` 的 `expanded` 只翻笔尖、端点不动，
+                // 与原工程 `WkChevronDown` 同构，避免调用方自己算旋转角）
+                expanded = expanded,
+            )
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = Tokens.Dim.menuMaxHeight)
+                    .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                    .background(Tokens.Color.bgSubtle)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                options.forEachIndexed { index, label ->
+                    val selected = index == selectedIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = Tokens.Dim.touchMin)
+                            .background(if (selected) Tokens.Color.primarySoft else Tokens.Color.bgSubtle)
+                            .clickable { onPick(index) }
+                            .padding(horizontal = Tokens.Dim.space3),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = label,
+                            style = if (selected) Tokens.Type.bodyMedium else Tokens.Type.body,
+                            color = if (selected) Tokens.Color.primary else Tokens.Color.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (selected) {
+                            // D65：`✓` 字符改成矢量对勾
+                            GlyphIcon(
+                                glyph = Glyph.Check,
+                                size = 16.dp,
+                                tint = Tokens.Color.primary,
+                                contentDescription = null,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun WeekStartRow(isMonday: Boolean, enabled: Boolean, onPick: (Boolean) -> Unit) {
     Row(
@@ -639,21 +780,43 @@ private fun WeekStartRow(isMonday: Boolean, enabled: Boolean, onPick: (Boolean) 
             color = if (enabled) Tokens.Color.textPrimary else Tokens.Color.textDisabled,
             modifier = Modifier.weight(1f),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space1)) {
+        // D65：选中态从「蓝底」改成「白底浮起」。
+        //
+        // 原来写的是 `.background(if (selected) primary else bgSubtle)` + 文字反白，
+        // 而原工程（`CourseSettingsScreen` 的每周起始日分段）是**白底胶囊 + 1dp 阴影**、
+        // 文字保持主色 —— 与课程详情浮层的分段控件是同一套样式。
+        //
+        // 蓝底在浅灰底上像「按钮按下」，白底浮起才像「选中的那一段」。
+        // 这与已修的 `CourseDetailSheet.ScopeSegmentItem`（提交 `20a684d`）同源同解。
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                .background(Tokens.Color.bgSubtle)
+                .padding(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space1),
+        ) {
             listOf("星期一" to true, "星期日" to false).forEach { (label, monday) ->
                 val selected = if (monday) isMonday else !isMonday
                 Box(
                     modifier = Modifier
                         .heightIn(min = Tokens.Dim.capsuleHeight)
                         .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
-                        .background(if (selected) Tokens.Color.primary else Tokens.Color.bgSubtle)
+                        .then(
+                            if (selected) {
+                                Modifier
+                                    .shadow(1.dp, RoundedCornerShape(Tokens.Dim.radiusSm), clip = false)
+                                    .background(Tokens.Color.bgSurface)
+                            } else {
+                                Modifier.background(Color.Transparent)
+                            },
+                        )
                         .clickable(enabled = enabled) { onPick(monday) }
                         .padding(horizontal = Tokens.Dim.space4, vertical = Tokens.Dim.space2),
                 ) {
                     Text(
                         text = label,
                         style = Tokens.Type.caption,
-                        color = if (selected) Tokens.Color.bgPage else Tokens.Color.textSecondary,
+                        color = if (selected) Tokens.Color.textPrimary else Tokens.Color.textSecondary,
                     )
                 }
             }
@@ -977,10 +1140,11 @@ private fun RenameLikeDateDialog(
 
 // ── 小工具 ──────────────────────────────────────────────────────────────────
 
-private fun nextInCycle(current: Int, options: List<Int>): Int {
-    val idx = options.indexOf(current)
-    return if (idx < 0) options.first() else options[(idx + 1) % options.size]
-}
+// D65：原 `nextInCycle(current, options)` 已删。
+//
+// 它只服务于「当前周 / 一天课程节数 / 学期周数」三行的「点一次跳一格」行为，
+// 三行改成就地展开列表（`SecDropdownSettingRow`）后**没有调用者**了。
+// 留着是死代码，且会诱导后来者再用回循环切换那种交互。
 
 /** 用 onGloballyPositioned 上报「课表外观」组相对父容器的纵向偏移，供 anchor=appearance 定位。 */
 @Composable

@@ -101,6 +101,18 @@ data class CourseSettingsState(
     val startDateDraft: String? = null,
     /** 写库失败提示（14 §9 第 20 条：必须接到可见位置）。 */
     val writeError: String? = null,
+    /**
+     * 就地展开的下拉行（D65）。
+     *
+     * 取值 `"week"` / `"period"` / `"semester"`；null = 全部收起。
+     * **同时只允许展开一行**：展开第二行时前一行必须收起，
+     * 否则两列选项会叠在一起，用户不知道自己在选哪个。
+     *
+     * 为什么需要这个字段：修复前三行是「点一次跳一格」（`nextInCycle`），
+     * 从第 1 周调到第 20 周要点 19 次；而原工程是就地弹出选项列表。
+     * 展开态必须进状态，否则重组后就丢了。
+     */
+    val openDropdown: String? = null,
 ) {
     val canWrite: Boolean get() = !loading && !loadError
 }
