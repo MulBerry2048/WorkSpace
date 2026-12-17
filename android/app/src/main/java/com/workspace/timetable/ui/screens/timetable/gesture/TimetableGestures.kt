@@ -55,6 +55,23 @@ class TimetableGestureHandler(
     private var segmentStartNanos = 0L
 
     /**
+     * 捏合（D68）：上一帧两指间距（px）。0 = 尚未开始，下一帧只记基准不缩放。
+     *
+     * 必须逐帧**重算**而不是累乘：累乘会累积浮点误差，捏合几百帧后倍率漂移。
+     * 正确做法是记「起始倍率 + 当前间距 / 起始间距」。
+     */
+    private var pinchLastSpanPx = 0f
+
+    /** 捏合起始时的行高倍率（本段手势内不变）。 */
+    private var pinchStartScale = 1f
+
+    /** 本段手势内是否出现过捏合（`05 §5` 第 3 条：出现过就不给惯性）。 */
+    private var pinchHappened = false
+
+    /** 最近一次捏合结束时刻（ms），用于 [GestureArbitration.PINCH_LOCK_MS] 锁定。 */
+    private var pinchEndedAtMs = 0L
+
+    /**
      * 按下：掐断在跑的惯性 / 收尾动画（11 §2.4 状态 2）。
      *
      * 判据是「上一帧没按、这一帧按了」——第二根手指落下不算重新按下（11 §2.5），
@@ -62,6 +79,10 @@ class TimetableGestureHandler(
      */
     fun onDown() {
         state.stopInertia()
+        // D68：新一段手势开始，捏合基准必须清掉。
+        // 不清会让「上一段手指的间距」被当成这一段的基准，第一帧倍数就乱。
+        pinchLastSpanPx = 0f
+        pinchHappened = false
     }
 
     /** 指针数变化：只有全部抬起才释放独占权（11 §2.5）。 */
@@ -74,10 +95,86 @@ class TimetableGestureHandler(
         }
     }
 
-    /** 拖动（单帧增量）。 */
+    /**
+     * 捏合（D68）：两指间距变化 → 行高倍率。
+     *
+     * ## 三条硬约束（逐条对应文档）
+     *
+     * 1. **死区**：单帧缩放倍数偏离 1 小于 0.008 视为噪声，不生效（`04 §6.3`）。
+     * 2. **捏合期间锁定横移**：一旦捏合取得独占权，横向位移整段让路
+     *    （`05 §5` 第 3 条「缩放期间锁定横移（只缩放）」）。
+     *    否则两指捏合时手指的轻微平移会让整周横飞。
+     * 3. **捏合只在无人持锁时才能开始**（[GestureArbitration.canStartPinch]）：
+     *    横滑已独占时第二根手指落下，捏合不生效（`11 §2.5`）。
+     *
+     * @param spanPx 本帧两指间距（px）
+     * @param nowMs 本帧时刻（ms）
+     */
+    fun onPinch(spanPx: Float, nowMs: Long) {
+        if (GestureArbitration.gridGestureYields(state.courseDragActive)) return
+        if (spanPx <= 0f || !spanPx.isFinite()) return
+
+        // 第一帧只记基准：没有上一帧间距就算不出倍数
+        if (pinchLastSpanPx <= 0f) {
+            if (!GestureArbitration.canStartPinch(heldAxis)) return
+            pinchLastSpanPx = spanPx
+            pinchStartScale = state.pinchedRowScale
+            pinchHappened = true
+            heldAxis = GestureArbitration.Axis.PINCH
+            // 捏合一成立就掐掉在跑的惯性/收尾动画，否则画面会一边滑一边缩
+            state.stopInertia()
+            return
+        }
+
+        val frameScale = spanPx / pinchLastSpanPx
+        pinchLastSpanPx = spanPx
+
+        // 已持捏合锁才继续；被横滑/竖向持有则整段让路
+        if (heldAxis != GestureArbitration.Axis.PINCH) {
+            if (!GestureArbitration.canStartPinch(heldAxis)) return
+            if (!GestureArbitration.isPinchEffective(frameScale)) return
+            heldAxis = GestureArbitration.Axis.PINCH
+            pinchStartScale = state.pinchedRowScale
+            pinchHappened = true
+            state.stopInertia()
+            return
+        }
+
+        if (!GestureArbitration.isPinchEffective(frameScale)) return
+        // 逐帧重算（见 pinchLastSpanPx 的注释），不是累乘
+        val target = pinchStartScale * frameScale
+        state.applyPinch(target)
+        // 夹取后再校准基准：到顶/到底时继续捏合不该攒着，松手回弹会显得「欠帐」
+        pinchStartScale = state.pinchedRowScale
+    }
+
+    /** 捏合结束：记锁定时刻，`05 §5` 第 3 条要求此后 100ms 内不响应单指横移。 */
+    private fun endPinchIfAny(nowMs: Long) {
+        if (heldAxis == GestureArbitration.Axis.PINCH) {
+            pinchEndedAtMs = nowMs
+            heldAxis = GestureArbitration.Axis.NONE
+        }
+        pinchLastSpanPx = 0f
+    }
+
+    /**
+     * 是否处于「捏合刚结束的锁定窗口」内（[GestureArbitration.PINCH_LOCK_MS]）。
+     *
+     * 目的：捏完松手时两指抬起有先后，会算出一个荒谬的横移速度把画面甩出去
+     * （`30 §9` 第 31 条同源问题）。这里直接不给横移。
+     */
+    private fun pinchLocked(nowMs: Long): Boolean =
+        pinchEndedAtMs > 0L && nowMs - pinchEndedAtMs < GestureArbitration.PINCH_LOCK_MS
+
     fun onDrag(dx: Float, dy: Float, nowNanos: Long) {
         // 课块处于非空闲态时网格手势整段让路（11 §2.2 第 3 条）
         if (GestureArbitration.gridGestureYields(state.courseDragActive)) return
+
+        // D68：捏合持锁期间整段只缩放、不横移（05 §5 第 3 条「缩放期间锁定横移」）。
+        // 捏合刚结束的 100ms 内也不横移 —— 两指抬起有先后会算出荒谬速度，
+        // 表现为「捏完松手画面横向飞出去一段」（同 30 §9 第 31 条的坑）。
+        if (heldAxis == GestureArbitration.Axis.PINCH) return
+        if (pinchLocked(nowNanos / 1_000_000L)) return
 
         accumulatedX += dx
         accumulatedY += dy
@@ -105,6 +202,25 @@ class TimetableGestureHandler(
      * 抬手：算速度 → 真出界判定 → 惯性 / 回弹 / 界内保留（11 §4 / §5）。
      */
     fun onUp(nowNanos: Long) {
+        // D68：本段手势出现过捏合 → 结束捏合、**不给惯性**（05 §5 第 3 条
+        // 「本次手势出现过捏合则不给惯性」）。
+        //
+        // 理由同 30 §9 第 31 条：两指先后抬起会算出一个荒谬的横移速度，
+        // 真给惯性的话画面会被甩到很远的周。缩放本身已经落地，不需要收尾动画。
+        val wasPinch = pinchHappened || heldAxis == GestureArbitration.Axis.PINCH
+        endPinchIfAny(nowNanos / 1_000_000L)
+        if (wasPinch) {
+            pinchHappened = false
+            accumulatedX = 0f
+            accumulatedY = 0f
+            segmentStartNanos = 0L
+            lastFrameNanos = 0L
+            lastFrameAmount = 0f
+            heldAxis = GestureArbitration.Axis.NONE
+            passedSlop = false
+            return
+        }
+
         if (heldAxis != GestureArbitration.Axis.HORIZONTAL) {
             onPointerCountChanged(0)
             return
@@ -196,6 +312,33 @@ fun Modifier.timetableWeekGestures(handler: TimetableGestureHandler): Modifier =
                     pointerCount = pressed.size
                     current.value.onPointerCountChanged(pointerCount)
                 }
+
+                // ── D68：两根及以上手指 → 走捏合，不算横移 ──────────────
+                //
+                // 修复前这里**无条件**取 `pressed.first()` 算 `dx/dy` 并喂给
+                // `onDrag`。两指捏合时：
+                // 1. 第一根手指的位移被当成横移，画面跟着手指滑；
+                // 2. 两指间距变化（真正的缩放意图）**完全没人读**；
+                // 3. 松手时按单指末帧位移算速度 → 横飞。
+                //
+                // 后果就是「双指捏合课表毫无反应，只会乱横移一下」。
+                // 捏合的行高倍率因此从来没变过（`pinchedRowScale` 零写入）。
+                if (pressed.size >= 2) {
+                    val a = pressed[0].position
+                    val b = pressed[1].position
+                    val span = kotlin.math.hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()).toFloat()
+                    current.value.onPinch(span, pressed[0].uptimeMillis)
+                    // 捏合已持锁时消费事件，避免父容器滚动容器抢走
+                    if (current.value.heldAxis == GestureArbitration.Axis.PINCH) {
+                        pressed.forEach { it.consume() }
+                    }
+                    // 重置单指的上一帧位置：否则捏合结束后第一帧的 dx 是
+                    // 「捏合期间的累计位移」，会突然横移一大段
+                    lastX = pressed.first().position.x
+                    lastY = pressed.first().position.y
+                    continue
+                }
+
                 val change = pressed.first()
                 val dx = change.position.x - lastX
                 val dy = change.position.y - lastY

@@ -1607,6 +1607,36 @@ class CourseTableState {
     }
 
     /**
+     * 写入捏合缩放的行高倍率（D68）。
+     *
+     * ## 为什么必须补这个方法
+     *
+     * [pinchedRowScale] 原来是 `private set`，而**全工程没有任何写入者** ——
+     * `GestureArbitration` 里的 `canStartPinch` / `isPinchEffective` / `clampZoom`
+     * / `pinchScrollCompensation` 四个函数也都是零调用。
+     *
+     * 即：捏合缩放的**仲裁规则与上下限都写好了，但手势从来没接上**。
+     * 用户双指捏合课表不会发生任何事，而 `10 §4.1` 明确要求
+     * 「行高倍率：双指捏合区间 0.4 ~ 1.6」「本次会话有效，切周/切课表不重置」。
+     *
+     * ## 为什么夹取放在这里，而不是只依赖调用方
+     *
+     * `clampZoom` 是仲裁层的纯函数，但状态类不该假设每个调用点都记得夹。
+     * 这里再夹一次，保证 `pinchedRowScale` **无论如何都落在 0.4~1.6**
+     * （越界会让 `GridGeometry.rowHeightDp` 算出 0 或负数行高，网格整片消失）。
+     *
+     * **函数名必须避开 `set` 前缀**（同 [applyWeekStartDay] 的理由：
+     * `var xxx by mutableStateOf` 已生成 `setXxx`，再定义同名方法会 declaration clash）。
+     *
+     * @param scale 目标倍率，会被夹到 0.4~1.6
+     */
+    fun applyPinch(scale: Float) {
+        if (!scale.isFinite()) return
+        pinchedRowScale = com.workspace.timetable.ui.screens.timetable.gesture
+            .GestureArbitration.clampZoom(scale)
+    }
+
+    /**
      * 写入从设置读回来的三项外观（D25）。
      *
      * ## 为什么单独一个方法，而不是塞进 [applyLoaded]
