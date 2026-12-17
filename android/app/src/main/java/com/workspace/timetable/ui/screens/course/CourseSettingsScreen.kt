@@ -28,6 +28,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -846,7 +848,7 @@ private fun BgColorRow(current: String, onPick: (String) -> Unit) {
                     contentAlignment = Alignment.Center,
                 ) {
                     if (selected) {
-                        Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.onAccent)
+                        GlyphIcon(glyph = Glyph.Check, size = 12.dp, tint = Tokens.Color.onAccent, contentDescription = null)
                     }
                 }
             }
@@ -905,7 +907,7 @@ private fun TextColorRow(current: Int, onPick: (Int) -> Unit) {
                         contentAlignment = Alignment.Center,
                     ) {
                         if (selected) {
-                            Text(text = "✓", style = Tokens.Type.captionXs, color = Tokens.Color.primary)
+                            GlyphIcon(glyph = Glyph.Check, size = 12.dp, tint = Tokens.Color.primary, contentDescription = null)
                         }
                     }
                     Spacer(Modifier.height(Tokens.Dim.space1))

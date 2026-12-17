@@ -33,6 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -329,7 +331,7 @@ fun SecSettingRow(
             )
             Spacer(Modifier.width(Tokens.Dim.space2))
         }
-        Text(text = "›", style = Tokens.Type.body, color = Tokens.Color.iconSecondary)
+        GlyphIcon(glyph = Glyph.ChevronRight, size = 16.dp, tint = Tokens.Color.iconSecondary, contentDescription = null)
     }
 }
 

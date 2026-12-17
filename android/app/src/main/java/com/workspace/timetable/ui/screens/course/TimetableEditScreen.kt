@@ -31,6 +31,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -280,7 +282,7 @@ fun TimetableEditScreen(
                             color = if (state.fixedDuration) Tokens.Color.textSecondary else Tokens.Color.textDisabled,
                         )
                         Spacer(Modifier.width(Tokens.Dim.space2))
-                        Text(text = "›", style = Tokens.Type.body, color = Tokens.Color.iconSecondary)
+                        GlyphIcon(glyph = Glyph.ChevronRight, size = 16.dp, tint = Tokens.Color.iconSecondary, contentDescription = null)
                     }
                 }
 

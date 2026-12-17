@@ -80,6 +80,7 @@ enum class Glyph(val defaultSizeDp: Int) {
     Search(16),
     Pencil(24),
     Calendar(24),
+    Palette(20),
 }
 
 /**
@@ -401,6 +402,31 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, strokePx: Float, expa
                 strokeWidth = strokePx,
                 cap = StrokeCap.Round,
             )
+        }
+
+        Glyph.Palette -> {
+            // D64：课程编辑页「颜色标签」第 1 位（随机色档）。
+            //
+            // 修复前那里画的是字符 `"?"` —— 单个问号表达不出「多彩/随机」的意思。
+            // 原工程用的是彩色四宫格图标（代表调色板）。这里按同一语义画：
+            // 2×2 四个圆角小方块，中间留一条缝。
+            //
+            // 尺寸按 24 视口：每格 9×9，缝 2；整体 20×20 居中（左右各留 2）。
+            val cell = 9f
+            val gap = 2f
+            val radius = 2f
+            for (col in 0..1) {
+                for (row in 0..1) {
+                    val x = 2f + col * (cell + gap)
+                    val y = 2f + row * (cell + gap)
+                    drawRoundRect(
+                        color = tint,
+                        topLeft = p(x, y),
+                        size = androidx.compose.ui.geometry.Size(cell * s, cell * s),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius * s, radius * s),
+                    )
+                }
+            }
         }
 
         Glyph.Pencil -> {

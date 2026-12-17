@@ -451,7 +451,7 @@ private fun DropdownItem(text: String, selected: Boolean, onClick: () -> Unit) {
         )
         Spacer(Modifier.weight(1f))
         if (selected) {
-            Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.primary)
+            GlyphIcon(glyph = Glyph.Check, size = 12.dp, tint = Tokens.Color.primary, contentDescription = null)
         }
     }
 }
@@ -587,7 +587,7 @@ private fun CourseRowView(
                 )
             }
         }
-        Text(text = "›", style = Tokens.Type.body, color = Tokens.Color.iconSecondary)
+        GlyphIcon(glyph = Glyph.ChevronRight, size = 16.dp, tint = Tokens.Color.iconSecondary, contentDescription = null)
         Spacer(Modifier.width(Tokens.Dim.space3))
     }
 }

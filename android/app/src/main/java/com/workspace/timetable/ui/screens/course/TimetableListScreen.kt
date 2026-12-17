@@ -29,6 +29,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -393,11 +395,11 @@ private fun TimetableListRow(
             contentAlignment = Alignment.Center,
         ) {
             if (row.isUsing) {
-                Text(text = "✓", style = Tokens.Type.captionXs, color = Tokens.Color.onAccent)
+                GlyphIcon(glyph = Glyph.Check, size = 12.dp, tint = Tokens.Color.onAccent, contentDescription = null)
             }
         }
         Spacer(Modifier.width(Tokens.Dim.space2))
-        Text(text = "›", style = Tokens.Type.body, color = Tokens.Color.iconSecondary)
+        GlyphIcon(glyph = Glyph.ChevronRight, size = 16.dp, tint = Tokens.Color.iconSecondary, contentDescription = null)
     }
 }
 

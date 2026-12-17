@@ -30,6 +30,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -397,7 +399,7 @@ private fun MonthCalendarDialog(
                         .clickable(onClick = onNextMonth),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "›", style = Tokens.Type.body, color = Tokens.Color.icon)
+                    GlyphIcon(glyph = Glyph.ChevronRight, size = 16.dp, tint = Tokens.Color.icon, contentDescription = null)
                 }
             }
 

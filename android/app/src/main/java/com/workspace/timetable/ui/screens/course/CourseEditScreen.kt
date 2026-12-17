@@ -54,6 +54,12 @@ import com.workspace.timetable.ui.screens.course.uikit.SecDialog
 import com.workspace.timetable.ui.screens.course.uikit.SecFieldError
 import com.workspace.timetable.ui.screens.course.uikit.SecPrimaryButton
 import com.workspace.timetable.ui.screens.course.uikit.SecScaffold
+import com.workspace.timetable.ui.screens.course.uikit.SecSwitchRow
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
+import androidx.compose.ui.platform.LocalContext
+import com.workspace.timetable.system.reminder.ReminderNotificationChannels
+import com.workspace.timetable.ui.screens.todo.data.TodoSystemHintProbe
 import com.workspace.timetable.ui.screens.course.uikit.SecTextField
 import com.workspace.timetable.ui.screens.course.uikit.SecToast
 import com.workspace.timetable.ui.screens.course.uikit.SecTopBar
@@ -688,7 +694,18 @@ private fun CourseColorCard(
                     .clickable { onPick(null) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(text = "?", style = Tokens.Type.captionXs, color = Tokens.Color.textTertiary)
+                // D64：随机色档的图标。
+                //
+                // 原来这里是 `Text("?")` —— 一个问号既表达不出「随机」，也看不出是
+                // 「多色/调色板」档；而且它是唯一一个字符占位，与其余七色的实心圆
+                // 在视觉重量上完全不成比例。
+                // 换成 `Glyph.Palette`（2×2 四格），语义与原工程的调色板图标一致。
+                GlyphIcon(
+                    glyph = Glyph.Palette,
+                    size = Tokens.Dim.iconSm,
+                    tint = Tokens.Color.textTertiary,
+                    contentDescription = null,
+                )
             }
 
             // 第 2~8 位：七色（选中时 2dp 白描边 + 白色对勾）
@@ -710,7 +727,8 @@ private fun CourseColorCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (selected) {
-                        Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.onAccent)
+                        // D64：`✓` 字符改成矢量对勾
+                        GlyphIcon(glyph = Glyph.Check, size = 12.dp, tint = Tokens.Color.onAccent, contentDescription = null)
                     }
                 }
             }
@@ -720,6 +738,33 @@ private fun CourseColorCard(
 
 // ── 卡 5 提醒 ───────────────────────────────────────────────────────────────
 
+/**
+ * 权限提示条（D64）。按原工程 `ReminderCard.kt:296-324` 的口径：
+ * `warningSoft` 底色 + `warning` 文字 + 40dp 最小行高。
+ *
+ * 这里**不做点击跳转**：原工程右侧那个「去开启」会拉起系统设置页，
+ * 而本工程还没有统一的「申请权限」入口（待办侧走的是设置页引导）。
+ * 先只把**事实**告诉用户，不做一个点了没反应或跳错地方的按钮。
+ */
+@Composable
+private fun CoursePermissionBanner(text: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 40.dp)
+            .background(Tokens.Color.warningSoft)
+            .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = Tokens.Type.caption,
+            color = Tokens.Color.warning,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
 @Composable
 private fun CourseRemindCard(
     remind: CourseRemindState,
@@ -727,7 +772,29 @@ private fun CourseRemindCard(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
 
+    // D64：权限警告条（原工程 `ReminderCard.kt:141-154` 有，本工程此前整块缺失）。
+    //
+    // 原工程的两条规则：
+    // - 「提醒为『不提醒』时不显示权限条（不打扰）」（`M-26:80`）
+    // - 通知权限未开 / 精确闹钟未开，各显示一条 40dp 黄底提示
+    //
+    // 为什么必须显示：权限没开时提醒**不会响**，用户却看到开关是开的，
+    // 只会以为「提醒坏了」。这是静默失效，比报错更糟。
+    val context = LocalContext.current
+    val notifDenied = remember(remind.notRemind) {
+        if (remind.notRemind) false else !ReminderNotificationChannels.canPostNotifications(context)
+    }
+    val exactDenied = remember(remind.notRemind) {
+        if (remind.notRemind) false else TodoSystemHintProbe(context).isExactAlarmMissing()
+    }
+
     Column {
+        if (notifDenied) {
+            CoursePermissionBanner(text = "通知权限未开启，提醒不会响")
+        }
+        if (exactDenied) {
+            CoursePermissionBanner(text = "精确闹钟权限未开启，提醒可能不准时")
+        }
         // 提前行：「不提醒」时仍可点，否则用户无法改回（13 §5）
         Row(
             modifier = Modifier
@@ -740,7 +807,8 @@ private fun CourseRemindCard(
             Spacer(Modifier.weight(1f))
             Text(text = remind.aheadLabel, style = Tokens.Type.body, color = Tokens.Color.textSecondary)
             Spacer(Modifier.width(Tokens.Dim.space2))
-            Text(text = "›", style = Tokens.Type.body, color = Tokens.Color.iconSecondary)
+            // D64：`›` 字符改成矢量箭头（字符箭头在不同字号/字体下基线会偏）
+            GlyphIcon(glyph = Glyph.ChevronRight, size = Tokens.Dim.iconSm, tint = Tokens.Color.iconSecondary, contentDescription = null)
         }
 
         if (menuOpen) {
@@ -834,44 +902,26 @@ private fun RemindSwitchRow(
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = Tokens.Dim.listrowHeight2line),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = Tokens.Type.bodyMedium,
-                color = if (enabled) Tokens.Color.textPrimary else Tokens.Color.textDisabled,
-            )
-            Text(
-                text = desc,
-                style = Tokens.Type.captionXs,
-                color = Tokens.Color.textTertiary,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(Tokens.Dim.touchMin)
-                .clickable(enabled = enabled) { onCheckedChange(!checked) },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(Tokens.Dim.sliderKnobSize + Tokens.Dim.space4)
-                    .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
-                    .background(
-                        when {
-                            !enabled -> Tokens.Color.bgSubtle
-                            checked -> Tokens.Color.primary
-                            else -> Tokens.Color.switchOff
-                        },
-                    ),
-            )
-        }
-    }
+    // D64：改用 `SecSwitchRow`（Material3 `Switch`）。
+    //
+    // 修复前这里是**自己画的一个纯色圆**：
+    //
+    //     Box(Modifier.size(sliderKnobSize + space4).clip(圆).background(
+    //         when { !enabled -> bgSubtle; checked -> primary; else -> switchOff }))
+    //
+    // 那个圆**没有 thumb**，开着是纯蓝圆、关着是纯灰圆，大小形状完全一样 ——
+    // 用户只能靠颜色区分，且颜色在灰色背景上对比不明显（实测截图里两个开关
+    // 都是实心蓝圆，看不出是开还是关）。
+    //
+    // 原工程用的是标准开关：有轨道 + 白色圆点，圆点位置本身就表达开关状态。
+    // 本工程已有 `SecSwitchRow` 封装（`CourseUiKit.kt:338`），直接复用。
+    SecSwitchRow(
+        title = title,
+        desc = desc,
+        checked = checked,
+        enabled = enabled,
+        onCheckedChange = onCheckedChange,
+    )
 }
 
 /** 8 档下拉（13 §3 提醒档位下拉：最小宽 168、行高 48、当前值高亮）。 */
