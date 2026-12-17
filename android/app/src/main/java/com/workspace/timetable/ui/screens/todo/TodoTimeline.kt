@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,7 +152,7 @@ fun TodoTimeline(
      * null = 不接管（纯展示，标签不吃触摸）。跳转目标由调用方决定
      * ——本函数只负责「点到哪一天」，不关心跳到哪。
      */
-    onLabelTap: ((java.time.LocalDate) -> Unit)? = null,
+    onLabelTap: ((java.time.LocalDate, Double) -> Unit)? = null,
     /** 事件块（待办/课程/日程合并），由调用方按绝对日期装好。空表 = 只画底色与刻度。 */
     blocks: List<TimelineBlock> = emptyList(),
 ) {
@@ -388,7 +389,7 @@ private fun TimelineRuler(
     tickSettingMinutes: Int?,
     viewDate: java.time.LocalDate,
     originDayOffset: Double,
-    onLabelTap: ((java.time.LocalDate) -> Unit)? = null,
+    onLabelTap: ((java.time.LocalDate, Double) -> Unit)? = null,
 ) {
     val measurer = rememberTextMeasurer()
     val tickLabelStyle = TextStyle(
@@ -408,6 +409,39 @@ private fun TimelineRuler(
 
     val density = LocalDensity.current
     val rulerHeight = Tokens.Dim.timelineRulerHeight
+
+    // ── D53：刻度密度跳档时的淡入（原项目 `TodoScreen.kt:2148-2206`）──────────
+    //
+    // 原项目原文：「刻度密度跳档时，旧刻度 160ms 淡出、新刻度 160ms 淡入，
+    // 不做整条尺重绘（会闪）」。做法是：步长在 Canvas 外按 `span` 记住，
+    // 跳档时把 `densityFade` 从 0 拉到 1，绘制时乘在刻度线与刻度文字的 alpha 上。
+    //
+    // **不做「旧的一套留着淡出」**（原项目明确否掉）：两套刻度同时画的那 160ms 里，
+    // 同一位置会出现两根长度不同的短横，比直接淡入更难读。
+    //
+    // 为什么 key 取 `spec.minorMinutes` 而不是 `spanHours`：
+    // `spanHours` 是连续值，双指缩放每帧都在变，用它做 key 会让动画每帧重启、
+    // 永远停在 0。真正要淡入的是「刻度密度换了一套」，而密度只由 `TickSpec` 的两个步长决定。
+    //
+    // 为什么必须在 Canvas **外**取 `densityFade.value`：draw lambda 里不能起动画
+    // （原项目 `TodoScreen.kt:2330-2332` 同一条理由）。
+    //
+    // ⚠ 首帧不能闪：`Animatable(1f)` 初值给 1，只有真正跳档才 snapTo(0) 再淡入。
+    // 若初值给 0，进页面第一眼刻度会是透明的。
+    val densityFade = remember { androidx.compose.animation.core.Animatable(1f) }
+    // 步长要在组合期就能算出来（做 key 用），与下面 draw lambda 里用的是同一个函数。
+    val tickSpecForFade = TimelineTicks.resolve(
+        spanHours = TimelineZoom.clampSpan(spanHours),
+        settingMinutes = tickSettingMinutes,
+    )
+    val fadeMs = Tokens.Motion.durationFastMs
+    val fadeEase = Tokens.Motion.easeStandard
+    LaunchedEffect(tickSpecForFade.minorMinutes) {
+        densityFade.snapTo(0f)
+        densityFade.animateTo(1f, androidx.compose.animation.core.tween(fadeMs, easing = fadeEase))
+    }
+    val tickFade = densityFade.value
+
     // ── 命中所需的三个像素量：全部在组合作用域换算好 ──────────────────────
     // dp→px 换算不放进 draw lambda：draw 里没有 Density 接收者，
     // 且 pointerInput 也需要同两个值（原项目 `TodoScreen.kt:2282-2283` 同样在外层算）。
@@ -438,8 +472,14 @@ private fun TimelineRuler(
                             ) ?: return@detectTapGestures
                             // 命中表里存的是 epochDay（纯函数无时区依赖），
                             // 这里才还原成日期
-                            currentOnLabelTap.value
-                                ?.invoke(java.time.LocalDate.ofEpochDay(epochDay))
+                            //
+                            // D53：连同**视口宽**一起回传。点日期除了切视图日期，还要
+                            // 弹簧滚到该天并居中（原项目 `TodoScreen.kt:1941-2001`），
+                            // 而落点换算必须要视口宽；视口宽只有这里（PointerInputScope）拿得到。
+                            currentOnLabelTap.value?.invoke(
+                                java.time.LocalDate.ofEpochDay(epochDay),
+                                size.width.toDouble(),
+                            )
                         }
                     }
                 } else {
@@ -460,6 +500,8 @@ private fun TimelineRuler(
         drawTicks(
             spec, span, scrollPx, perHour, rulerBottom, measurer, tickLabelStyle,
             majorColor = majorTickColor, minorColor = minorTickColor,
+            // D53：密度跳档淡入。`tickFade` 在 Canvas 外取好（draw lambda 内不能起动画）。
+            fade = tickFade,
         )
 
         // ── 日期标签行（上半 20dp）：画的同时回填命中表 ────────────────────
@@ -811,10 +853,20 @@ private fun DrawScope.drawTicks(
     labelStyle: TextStyle,
     majorColor: Color,
     minorColor: Color,
+    /** D53：密度跳档淡入进度 0→1，乘在刻度线与刻度文字的 alpha 上。 */
+    fade: Float = 1f,
 ) {
     val pxPerMinute = perHour / 60.0
     val totalMinutes = (size.width / pxPerMinute) + 60.0
     val startMinute = ((scrollPx / pxPerMinute) / spec.minorMinutes).toInt() * spec.minorMinutes
+
+    // D53：当前刻度用的是哪一档步长。步长变了才需要重算「主刻度标签」的样式色。
+    //
+    // ⚠ 颜色必须在这里就乘好 fade，不能等 `measurer.measure` 之后再改 ——
+    // `TextMeasurer` 会把颜色烘进 layout result，画完再改是无效的。
+    val majorWithFade = majorColor.copy(alpha = majorColor.alpha * fade)
+    val minorWithFade = minorColor.copy(alpha = minorColor.alpha * fade)
+    val styleWithFade = labelStyle.copy(color = labelStyle.color.copy(alpha = labelStyle.color.alpha * fade))
 
     var minute = startMinute
     while (minute <= startMinute + totalMinutes) {
@@ -823,13 +875,13 @@ private fun DrawScope.drawTicks(
         if (x >= -8f && x <= size.width + 8f) {
             if (isMajor) {
                 drawLine(
-                    color = majorColor,
+                    color = majorWithFade,
                     start = Offset(x, rulerBottom - 1.dp.toPx()),
                     end = Offset(x, rulerBottom),
                     strokeWidth = 1.dp.toPx(),
                 )
                 val label = formatClock(minute)
-                val measured = measurer.measure(label, labelStyle)
+                val measured = measurer.measure(label, styleWithFade)
                 drawText(
                     textLayoutResult = measured,
                     topLeft = Offset(
@@ -840,7 +892,7 @@ private fun DrawScope.drawTicks(
             } else {
                 val width = 4.dp.toPx()
                 drawLine(
-                    color = minorColor,
+                    color = minorWithFade,
                     start = Offset(x - width / 2f, rulerBottom - 1.dp.toPx()),
                     end = Offset(x + width / 2f, rulerBottom - 1.dp.toPx()),
                     strokeWidth = 1.dp.toPx(),

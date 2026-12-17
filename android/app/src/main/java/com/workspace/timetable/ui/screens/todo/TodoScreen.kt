@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -56,6 +57,7 @@ import com.workspace.timetable.ui.tokens.Tokens
 import com.workspace.timetable.ui.tokens.palette
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /**
  * 双击分割条复位时的比例过渡时长（ms）。
@@ -112,6 +114,9 @@ fun TodoScreen(
     fontScaleLarge: Boolean = false,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // D53：弹簧跳转是 suspend 动画（要在动画回调里逐帧写 scrollPx），需要组合期作用域。
+    // 写在页面层而不是 ViewModel 内：动画一结束就该随页面销毁，不应该留下后台动画继续改状态。
+    val scope = rememberCoroutineScope()
 
     // 页签重击：只在计数变化时执行一次（不在首次组合时执行）
     var consumedReset by remember { mutableIntStateOf(resetSignal) }
@@ -134,6 +139,22 @@ fun TodoScreen(
         onUndo = viewModel::onUndoDelete,
         onToggleCompletedGroup = viewModel::onToggleCompletedGroup,
         onSelectDate = viewModel::onSelectDate,
+        // D53：点日期标签时，除切视图日期外还要弹簧滚到该天并居中
+        // （原项目 `TodoScreen.kt:1941-2001`，口径见 `jumpToDateWithSpring` 的 KDoc）。
+        //
+        // `dayOffsetFromOrigin` 由「目标日 − 视图日 + 画布原点偏移」反推：
+        // 正向定义在 `TodoTimeline.dayDateOf`：`date = viewDate.plusDays(dayIndex - originDayOffset)`，
+        // 反解即下面的式子。不能直接用 `originDayOffset` —— 那只在「目标日就是视图日」时成立。
+        onJumpToDate = { viewportWidth, date ->
+            val viewDate = TodoViewDate.parse(state.viewDate) ?: java.time.LocalDate.now()
+            val days = java.time.temporal.ChronoUnit.DAYS.between(viewDate, date).toDouble()
+            scope.launch {
+                viewModel.jumpToDateWithSpring(
+                    viewportWidth = viewportWidth,
+                    dayOffsetFromOrigin = days + state.layout.originDayOffset,
+                )
+            }
+        },
         onBackToToday = viewModel::onBackToToday,
         onOpenTimelineSettings = { viewModel.setTimelineSheetOpen(true) },
         onRetry = viewModel::reload,
@@ -222,6 +243,8 @@ private fun TodoScreenContent(
     onUndo: () -> Unit,
     onToggleCompletedGroup: () -> Unit,
     onSelectDate: (String) -> Unit,
+    /** 点日期标签的时间轴弹簧跳转（D53）。透传给 [TimelineBody]。 */
+    onJumpToDate: (Double, java.time.LocalDate) -> Unit,
     onBackToToday: () -> Unit,
     onOpenTimelineSettings: () -> Unit,
     onRetry: () -> Unit,
@@ -287,6 +310,7 @@ private fun TodoScreenContent(
                     onOpenCourseSheet = overlays.onOpenCourseSheet,
                     timelineGestures = timelineGestures,
                     onSelectDate = onSelectDate,
+                    onJumpToDate = onJumpToDate,
                 )
             } else {
                 WideBody(
@@ -302,6 +326,7 @@ private fun TodoScreenContent(
                     onOpenCourseSheet = overlays.onOpenCourseSheet,
                     timelineGestures = timelineGestures,
                     onSelectDate = onSelectDate,
+                    onJumpToDate = onJumpToDate,
                 )
             }
         }
@@ -404,6 +429,8 @@ private fun NarrowBody(
     timelineGestures: TodoTimelineGestures,
     /** 点时间轴日期标签切到那一天（D35）。透传给 [TimelineBody]。 */
     onSelectDate: (String) -> Unit,
+    /** 点日期标签的时间轴弹簧跳转（D53）。透传给 [TimelineBody]。 */
+    onJumpToDate: (Double, java.time.LocalDate) -> Unit,
 ) {
     val card = state.currentCard
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -568,6 +595,7 @@ private fun NarrowBody(
                     onZoom = timelineGestures.onZoom,
                     onDoubleTap = timelineGestures.onDoubleTap,
                     onSelectDate = onSelectDate,
+        onJumpToDate = onJumpToDate,
                 )
             }
         }
@@ -590,6 +618,8 @@ private fun WideBody(
     timelineGestures: TodoTimelineGestures,
     /** 点时间轴日期标签切到那一天（D35）。透传给 [TimelineBody]。 */
     onSelectDate: (String) -> Unit,
+    /** 点日期标签的时间轴弹簧跳转（D53）。透传给 [TimelineBody]。 */
+    onJumpToDate: (Double, java.time.LocalDate) -> Unit,
 ) {
     Row(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -647,6 +677,7 @@ private fun WideBody(
                     onZoom = timelineGestures.onZoom,
                     onDoubleTap = timelineGestures.onDoubleTap,
                     onSelectDate = onSelectDate,
+        onJumpToDate = onJumpToDate,
                 )
         }
     }
@@ -725,6 +756,13 @@ private fun TimelineBody(
     onDoubleTap: (Double, Double) -> Unit,
     /** 点时间轴日期标签切到那一天（D35）。 */
     onSelectDate: (String) -> Unit,
+    /**
+     * 点日期标签时的**时间轴跳转**（D53）：切到 24h/屏并把该天居中，用弹簧动画。
+     *
+     * @param viewportWidth 时间轴视口宽（px）
+     * @param date 目标日期
+     */
+    onJumpToDate: (Double, java.time.LocalDate) -> Unit,
 ) {
     val viewDate = remember(state.viewDate) {
         TodoViewDate.parse(state.viewDate) ?: java.time.LocalDate.now()
@@ -767,7 +805,14 @@ private fun TimelineBody(
         // 走 `onSelectDate` 而不是新增入口：日历对话框（本文件 L298）用的就是它，
         // 两条路径必须落到同一个「视图日期只由用户操作改变」的出口
         // （30 号文档第 9 节第 59 条），否则会出现两种改视图日期的手段、状态却不一致。
-        onLabelTap = { date -> onSelectDate(TodoViewDate.format(date)) },
+        //
+        // D53：除了切视图日期，还要**弹簧滚到该天并居中**（原项目 `TodoScreen.kt:1941-2001`）。
+        // 修复前这里只切日期，时间轴纹丝不动 —— 用户点了「20日」，上方列表换成 20 日，
+        // 刻度尺却还停在原来那几天，看着像没反应。
+        onLabelTap = { date, viewportWidth ->
+            onSelectDate(TodoViewDate.format(date))
+            onJumpToDate(viewportWidth, date)
+        },
         blocks = blocks,
     )
 }

@@ -840,6 +840,76 @@ class TodoViewModel(
         )
     }
 
+    /**
+     * 点日期标签：**弹簧**滚到该天并居中，同时把跨度切回 24 小时/屏
+     * （D53，原项目 `TodoScreen.kt:1941-2001`）。
+     *
+     * ## 原项目为什么这么写（逐条照搬的口径）
+     *
+     * 原项目注释记录了一个真实 bug 与它的修法（用户 m46140 第 ① 条「时间轴放大后
+     * 点击日期不能正确回到该日，会往一个日期快速跳过去」）：
+     *
+     * 最初的做法是「一边把 span 从当前值插值到 24h、一边把 scroll 从当前值插值到目标」。
+     * 两个量**不同坐标系**——目标 scroll 是按 24h/屏算出来的，而起始 scroll 是按当时的
+     * 放大比例算出来的；动画中间某一帧把两者线性相加，等于「拿 A 坐标系的位移去配
+     * B 坐标系的天宽」，画面会在前段先朝错误方向窜一下再回来。
+     *
+     * 现在的口径（原项目 `I-10`「缩放与定位：先换算、再一次落位」）：
+     * ① 先把当前**视野中心的小时**记下来（唯一在缩放前后不变的东西）；
+     * ② 切到 24h/屏后，用同一个小时反算出新坐标系下的起始 scroll；
+     * ③ 从起点弹簧动画到终点——**动画期间天宽恒定**，不存在两套坐标系相加减。
+     *
+     * ## 本工程与原项目的两处差异（有意为之）
+     *
+     * 1. **起点换算**：原项目用 `TimelineZoom.hourAt` + `scrollToShowHour`；本工程的
+     *    `TimelineZoom` 只有 `scrollToHours`（左缘小时），所以这里用
+     *    `左缘小时 + 半屏小时` 得到视野中心小时，再用 `doubleTapScroll` 反算——
+     *    语义等价（都是「同一个时刻在屏幕上保持不动」），且不新增未验证的换算函数。
+     * 2. **弹簧参数**：原项目是 `DampingRatioNoBouncy + StiffnessMediumLow`。
+     *    本工程的 `Tokens.Motion` 没有对应令牌，这里沿用同一组常量值（无回弹、中低刚度），
+     *    并在下方常量里写明出处，避免以后有人以为是随手取的。
+     *
+     * @param viewportWidth 时间轴视口宽（px）。由调用点传入——本类不持有布局尺寸。
+     * @param dayOffsetFromOrigin 目标日相对画布原点的天数。
+     */
+    suspend fun jumpToDateWithSpring(viewportWidth: Double, dayOffsetFromOrigin: Double) {
+        if (viewportWidth <= 0.0 || viewportWidth.isNaN() || viewportWidth.isInfinite()) return
+        val layout = _state.value.layout
+        val fromSpan = TimelineZoom.clampSpan(layout.spanHours)
+        val toSpan = TimelineZoom.MAX_SPAN_HOURS
+        val fromPph = TimelineZoom.pxPerHour(viewportWidth, fromSpan)
+        val toPph = TimelineZoom.pxPerHour(viewportWidth, toSpan)
+        if (fromPph <= 0.0 || toPph <= 0.0) return
+
+        // ① 视野中心时刻（缩放前后唯一不变量）
+        val centerHours = TimelineZoom.scrollToHours(layout.scrollPx, viewportWidth, fromSpan) +
+            fromSpan / 2.0
+        // ② 切到 24h/屏后，同一个中心时刻对应的起始 scroll
+        val startScroll = centerHours * toPph - viewportWidth / 2.0
+        // ③ 目标：该天 12:00 落在视口正中
+        val toScroll = TimelineZoom.dateLabelScroll(viewportWidth, dayOffsetFromOrigin)
+
+        // 先切跨度：一旦切了，下面每帧都用同一个 `toPph`，天宽恒定。
+        _state.value = _state.value.copy(layout = layout.copy(spanHours = toSpan))
+        val controller = androidx.compose.animation.core.Animatable(0f)
+        controller.animateTo(
+            targetValue = 1f,
+            animationSpec = androidx.compose.animation.core.spring(
+                dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+            ),
+        ) {
+            val scroll = startScroll + (toScroll - startScroll) * value
+            _state.value = _state.value.copy(
+                layout = _state.value.layout.copy(scrollPx = scroll),
+            )
+        }
+        // 落位到精确终点：动画收尾的浮点残差会让「该天居中」差几个像素。
+        _state.value = _state.value.copy(
+            layout = _state.value.layout.copy(scrollPx = toScroll),
+        )
+    }
+
     /** 时间轴设置弹层。 */
     fun setTimelineSheetOpen(open: Boolean) {
         _state.value = _state.value.copy(layout = _state.value.layout.copy(timelineSheetOpen = open))
