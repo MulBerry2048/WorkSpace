@@ -49,11 +49,9 @@ interface ImportData {
         backupBeforeRestore: Boolean = true,
     ): ImportOutcome
 
-    /** 教务：登录并预览。返回预览候选数，或错误文案。 */
-    suspend fun eduPreview(schoolKey: String, schoolName: String): EduPreviewOutcome
-
-    /** 教务：确认导入。 */
-    suspend fun eduCommit(): ImportOutcome
+    // 教务四步流程已拆到独立的 EduImportData（D70）：
+    // 旧签名 eduPreview(schoolKey, schoolName) 收不到学号/密码/验证码，
+    // 即使接上真实现也永远登不进教务系统，属于「签名本身写错」。
 }
 
 /** 导入结果三态：部分失败待决策 / 已完成 / 失败。 */
@@ -62,13 +60,6 @@ sealed interface ImportOutcome {
     data class Done(val result: ImportResult) : ImportOutcome
     data class Failed(val reason: String) : ImportOutcome
 }
-
-/** 教务预览结果。 */
-sealed interface EduPreviewOutcome {
-    data class Ready(val importable: Int, val existing: Int, val conflicts: Int) : EduPreviewOutcome
-    data class Failed(val reason: String) : EduPreviewOutcome
-}
-
 /**
  * 17 学校列表页契约。`from` 是**真实消费**的参数。
  */
@@ -131,12 +122,6 @@ class FakeImportRepo : ImportData {
         } else {
             ImportOutcome.Failed("恢复失败")
         }
-
-    override suspend fun eduPreview(schoolKey: String, schoolName: String): EduPreviewOutcome =
-        EduPreviewOutcome.Ready(importable = 0, existing = 0, conflicts = 0)
-
-    override suspend fun eduCommit(): ImportOutcome =
-        ImportOutcome.Done(ImportResult(successCount = 0, failures = emptyList()))
 }
 
 /**
@@ -191,6 +176,22 @@ fun rememberImportData(data: ImportData? = null): ImportData {
     val context = androidx.compose.ui.platform.LocalContext.current
     return data ?: remember(context) {
         com.workspace.timetable.ui.screens.course.data.CourseSecRepos.of(context).import
+    }
+}
+
+/**
+ * 教务四步流程的数据面（D70）。
+ *
+ * 与 [rememberImportData] 分开：教务有自己的会话、网络与判重，
+ * 不属于「文件导入」那一套。单独取能避免导入页为了教务而多依赖一个 Dao。
+ */
+@Composable
+fun rememberEduImportData(
+    data: com.workspace.timetable.ui.screens.course.EduImportData? = null,
+): com.workspace.timetable.ui.screens.course.EduImportData {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return data ?: remember(context) {
+        com.workspace.timetable.ui.screens.course.data.CourseSecRepos.of(context).eduImport
     }
 }
 

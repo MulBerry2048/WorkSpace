@@ -3,7 +3,6 @@ package com.workspace.timetable.ui.screens.course.data
 import com.workspace.timetable.data.db.entity.CourseEntity
 import com.workspace.timetable.data.db.entity.RemindMode
 import com.workspace.timetable.system.exporter.CsvImport
-import com.workspace.timetable.ui.screens.course.EduPreviewOutcome
 import com.workspace.timetable.ui.screens.course.ImportData
 import com.workspace.timetable.ui.screens.course.ImportOutcome
 import com.workspace.timetable.ui.screens.course.logic.CourseSecDefaults
@@ -196,19 +195,6 @@ class DaoImportRepo(
         }
         return ImportOutcome.Failed(text)
     }
-
-    /**
-     * 教务登录并预览。
-     *
-     * 需要网络 + 登录态 + 各校适配，属独立模块。
-     * 明确返回失败而不是「0 门」：后者会让用户误以为「本学期没课」。
-     */
-    override suspend fun eduPreview(schoolKey: String, schoolName: String): EduPreviewOutcome =
-        EduPreviewOutcome.Failed("教务模块暂未接入抓取通道")
-
-    /** 教务确认导入。同 [eduPreview]，通道未接入。 */
-    override suspend fun eduCommit(): ImportOutcome =
-        ImportOutcome.Failed("教务模块暂未接入抓取通道")
 
     /**
      * 把候选批量写库。

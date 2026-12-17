@@ -53,6 +53,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.workspace.timetable.ui.screens.course.logic.CourseSecDefaults
 import com.workspace.timetable.ui.screens.course.state.EduStep
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import com.workspace.timetable.system.edu.EduCandidate
+import com.workspace.timetable.system.edu.EduCandidateStatus
+import com.workspace.timetable.system.edu.EduSemesterOption
+import com.workspace.timetable.ui.screens.course.EduLoginOutcome
+import com.workspace.timetable.ui.screens.course.rememberEduImportData
+import com.workspace.timetable.ui.screens.course.EduPreviewOutcome
+import com.workspace.timetable.ui.screens.course.uikit.SecCheckRow
 import com.workspace.timetable.ui.screens.profile.RestoreMode
 import com.workspace.timetable.ui.screens.course.state.ImportFailure
 import com.workspace.timetable.ui.screens.course.state.ImportFilePhase
@@ -87,6 +98,8 @@ import kotlinx.coroutines.launch
 fun ImportScreen(
     defaultSource: String = "FILE",
     returnTo: String = "course",
+    /** 教务四步流程数据面（D70）。与 [data] 分开：教务有自己的会话与网络，不属于文件导入。 */
+    eduData: com.workspace.timetable.ui.screens.course.EduImportData = rememberEduImportData(),
     /**
      * 学校列表页选完学校后回填的学校（D38）。两个都非空时本页**自动展开教务行**
      * 并把校名显示出来——这是教务导入链路的唯一入口，缺了它用户选了学校回来
@@ -326,40 +339,119 @@ fun ImportScreen(
                             ImportSource.EDU -> EduExpandArea(
                                 state = state,
                                 schoolName = pickedName ?: state.eduSchoolName,
-                                user = eduUser,
-                                pass = eduPass,
-                                onUser = { eduUser = it },
-                                onPass = { eduPass = it },
+                                needCaptcha = eduData.needCaptcha(pickedKey ?: ""),
+                                onAccount = { state = state.copy(eduAccount = it) },
+                                onCaptcha = { state = state.copy(eduCaptcha = it.take(4)) },
+                                onRefreshCaptcha = {
+                                    scope.launch {
+                                        val img = eduData.fetchCaptcha(pickedKey ?: "")
+                                        state = state.copy(
+                                            eduCaptchaImage = img,
+                                            eduCaptcha = "",
+                                            eduError = if (img == null) {
+                                                "取验证码失败，检查网络后重试"
+                                            } else {
+                                                null
+                                            },
+                                        )
+                                    }
+                                },
                                 onSwitchSchool = { onNavigate(CourseSecRoutes.eduSchoolList("import")) },
                                 onLogin = {
                                     scope.launch {
                                         state = state.copy(
                                             eduStep = EduStep.Loading,
+                                            eduError = null,
                                             progressText = "正在连接教务系统…",
                                         )
-                                        val outcome = data.eduPreview(pickedKey ?: "", pickedName ?: "")
+                                        val outcome = eduData.login(
+                                            schoolKey = pickedKey ?: "",
+                                            account = state.eduAccount,
+                                            // ★ 密码只在这一次调用里传出去，登录后立刻清空。
+                                            //   不放进 ImportState、不写日志、不落盘（03 §1061）
+                                            password = eduPass,
+                                            captcha = state.eduCaptcha,
+                                        )
+                                        eduPass = ""
                                         state = when (outcome) {
-                                            is EduPreviewOutcome.Ready -> state.copy(
-                                                eduStep = EduStep.Preview,
-                                                progressText = null,
-                                            )
-                                            is EduPreviewOutcome.Failed -> state.copy(
+                                            is EduLoginOutcome.Ok -> {
+                                                val current = outcome.semesters
+                                                    .firstOrNull { it.isCurrent }
+                                                    ?: outcome.semesters.first()
+                                                val pre = eduData.preview(
+                                                    outcome.sessionId,
+                                                    current.value,
+                                                )
+                                                applyEduPreviewTo(
+                                                    state.copy(
+                                                        eduStep = EduStep.Preview,
+                                                        progressText = null,
+                                                        eduSessionId = outcome.sessionId,
+                                                        eduSemesters = outcome.semesters,
+                                                        eduSemester = current.value,
+                                                        eduCaptcha = "",
+                                                    ),
+                                                    pre,
+                                                )
+                                            }
+                                            is EduLoginOutcome.Failed -> state.copy(
                                                 eduStep = EduStep.Credentials,
                                                 progressText = null,
-                                                toast = outcome.reason,
+                                                eduError = outcome.failure.reason,
+                                                eduCooldownSec = outcome.cooldownSec,
+                                                eduCaptcha = "",
                                             )
                                         }
                                     }
                                 },
-                                onCommit = {
+                                onPickSemester = pick@{ sem ->
+                                    val sid = state.eduSessionId ?: return@pick
                                     scope.launch {
-                                        state = state.copy(progressText = "正在写入…")
-                                        state = applyOutcome(
-                                            state.copy(eduStep = EduStep.Done),
-                                            data.eduCommit(),
+                                        state = state.copy(
+                                            progressText = "正在拉取课表…",
+                                            eduSemester = sem,
+                                        )
+                                        // 换学期只重拉课表，不重新登录（52 §2.3）
+                                        val pre = eduData.preview(sid, sem)
+                                        state = applyEduPreviewTo(
+                                            state.copy(progressText = null),
+                                            pre,
                                         )
                                     }
                                 },
+                                onToggleOverwrite = {
+                                    state = state.copy(
+                                        eduOverwriteConflicts = !state.eduOverwriteConflicts,
+                                    )
+                                },
+                                onCommit = commit@{ ->
+                                    val sid = state.eduSessionId ?: return@commit
+                                    scope.launch {
+                                        state = state.copy(progressText = "正在写入…")
+                                        val outcome = eduData.commit(sid, state.eduOverwriteConflicts)
+                                        state = when (outcome) {
+                                            is ImportOutcome.Done -> {
+                                                val written = outcome.result.successCount
+                                                val total = state.eduPreview?.candidates?.size ?: written
+                                                state.copy(
+                                                    eduStep = EduStep.Done,
+                                                    progressText = null,
+                                                    eduWritten = written,
+                                                    eduSkipped = (total - written).coerceAtLeast(0),
+                                                    eduError = null,
+                                                )
+                                            }
+                                            is ImportOutcome.Failed -> state.copy(
+                                                progressText = null,
+                                                eduError = outcome.reason,
+                                            )
+                                            is ImportOutcome.PartialReady ->
+                                                state.copy(progressText = null)
+                                        }
+                                    }
+                                },
+                                pass = eduPass,
+                                onPass = { eduPass = it },
                             )
 
                             ImportSource.MANUAL -> Unit
@@ -513,6 +605,23 @@ private fun applyOutcome(state: ImportState, outcome: ImportOutcome): ImportStat
         filePhase = ImportFilePhase.Idle,
         progressText = null,
         toast = outcome.reason,
+    )
+}
+
+/** 把教务预览结果写进状态（成功填计数与列表，失败写错误行）。 */
+private fun applyEduPreviewTo(
+    state: ImportState,
+    outcome: EduPreviewOutcome,
+): ImportState = when (outcome) {
+    is EduPreviewOutcome.Ready -> state.copy(
+        eduPreview = outcome,
+        eduError = if (outcome.candidates.isEmpty()) "这个学期没有课，换个学期看看" else null,
+        eduSemester = outcome.semester,
+    )
+    is EduPreviewOutcome.Failed -> state.copy(
+        eduStep = EduStep.Credentials,
+        eduPreview = null,
+        eduError = outcome.failure.reason,
     )
 }
 
@@ -671,17 +780,51 @@ private fun BackupExpandArea(onPickFile: () -> Unit) {
 
 // ── 教务展开区（四步共用）──────────────────────────────────────────────────
 
+/**
+ * 教务展开区（四个步骤共用一区，`17 §2.6`）。
+ *
+ * ## 元素清单（与规范逐条对应）
+ *
+ * | 序 | 规范元素 | 本实现 |
+ * |---|---|---|
+ * | 1 | 已选学校行 + 「换一所」 | ✔ 左侧校名限单行，右侧主色文字 |
+ * | 2 | 状态说明条（四句文案随步骤变） | ✔ [khiEduStatusText] |
+ * | 3 | 无网络提示行 | 与错误行同位置（取码/登录失败都往这里写） |
+ * | 4 | 学号输入框（高 56dp） | ✔ |
+ * | 5 | 密码输入框（圆点遮蔽） | ✔ `SecTextField(masked = true)` |
+ * | 6 | 验证码行（图 120x60 可点换码 + 输入 + 「换一张」） | ✔ 仅 `needCaptcha` 时 |
+ * | 7 | 错误行（12sp 危险色，仅失败时） | ✔ |
+ * | 8 | 主按钮（登录中/冷却中改文案并置灰） | ✔ |
+ * | 9 | 学期切换行（仅预览/完成态） | ✔ |
+ * | 10 | 学期胶囊（横向可滚，选中主色底 + 反色字） | ✔ 仅预览态可点 |
+ * | 11 | 预览计数行「N 门课程 · 共 M 周」 | ✔ |
+ * | 12 | 分类摘要行（为 0 的段不显示；有冲突警示色） | ✔ |
+ * | 13 | 预览列表（最多 6 行，左 72dp 时段） | ✔ |
+ * | 14 | 溢出提示「还有 N 门…」 | ✔ |
+ * | 15 | 空学期 / 全部已存在提示 + 置灰按钮 | ✔ |
+ * | 16 | 确认按钮「确认导入 N 门」 | ✔ N 为真正会写入的条数 |
+ *
+ * ## 密码为什么从外部传入
+ *
+ * 本函数收 [pass] / [onPass]，而不是从 [state] 读密码 ——
+ * `03 §1061` 要求「只存 Cookie 不存密码」，所以密码不进 `ImportState`。
+ * 调用方在登录请求发出后立刻把它置空。
+ */
 @Composable
 private fun EduExpandArea(
     state: ImportState,
     schoolName: String?,
-    user: String,
-    pass: String,
-    onUser: (String) -> Unit,
-    onPass: (String) -> Unit,
+    needCaptcha: Boolean,
+    onAccount: (String) -> Unit,
+    onCaptcha: (String) -> Unit,
+    onRefreshCaptcha: () -> Unit,
     onSwitchSchool: () -> Unit,
     onLogin: () -> Unit,
+    onPickSemester: (String) -> Unit,
+    onToggleOverwrite: () -> Unit,
     onCommit: () -> Unit,
+    pass: String,
+    onPass: (String) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -690,7 +833,7 @@ private fun EduExpandArea(
             .padding(Tokens.Dim.space5),
         verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space3),
     ) {
-        // 已选学校行
+        // ── 1) 已选学校行 ────────────────────────────────────────────
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = schoolName ?: "未选择学校",
@@ -710,7 +853,7 @@ private fun EduExpandArea(
             )
         }
 
-        // 状态说明条
+        // ── 2) 状态说明条 ────────────────────────────────────────────
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -719,24 +862,33 @@ private fun EduExpandArea(
                 .padding(Tokens.Dim.space4),
         ) {
             Text(
-                text = when (state.eduStep) {
-                    EduStep.Credentials -> "用教务系统的学号和密码登录，登录后先预览、确认无误再写入课表。"
-                    EduStep.Loading -> "正在连接教务系统…"
-                    EduStep.Preview -> "以下是从教务拉到的课程，确认后才会写进课表。"
-                    EduStep.Done -> "已导入 0 门课程。"
-                    EduStep.None -> "用教务系统的学号和密码登录，登录后先预览、确认无误再写入课表。"
-                },
+                text = khiEduStatusText(state),
                 style = Tokens.Type.caption,
                 color = Tokens.Color.textSecondary,
             )
         }
 
-        // 凭据态输入框
+        // ── 7) 错误行（放在输入框上方：先看到原因，再改输入） ────────
+        val err = state.eduError
+        if (err != null) {
+            Text(
+                text = err,
+                style = Tokens.Type.caption,
+                color = Tokens.Color.danger,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                    .background(Tokens.Color.dangerSoft)
+                    .padding(horizontal = Tokens.Dim.space3, vertical = Tokens.Dim.space2),
+            )
+        }
+
+        // ── 4~8) 凭据态 ──────────────────────────────────────────────
         if (state.eduStep == EduStep.Credentials || state.eduStep == EduStep.None) {
             SecTextField(
                 label = "学号",
-                value = user,
-                onValueChange = onUser,
+                value = state.eduAccount,
+                onValueChange = onAccount,
                 placeholder = "教务系统的学号",
             )
             SecTextField(
@@ -744,27 +896,290 @@ private fun EduExpandArea(
                 value = pass,
                 onValueChange = onPass,
                 placeholder = "登录密码",
+                masked = true,
             )
+            if (needCaptcha) {
+                EduCaptchaRow(
+                    image = state.eduCaptchaImage,
+                    value = state.eduCaptcha,
+                    onValue = onCaptcha,
+                    onRefresh = onRefreshCaptcha,
+                )
+            }
+            val cooling = state.eduCooldownSec > 0
             SecPrimaryButton(
-                text = if (state.eduStep == EduStep.Loading) "正在登录…" else "登录并预览",
+                text = when {
+                    state.eduStep == EduStep.Loading -> "正在登录…"
+                    cooling -> "冷却中 ${state.eduCooldownSec} 秒"
+                    else -> "登录并预览"
+                },
                 onClick = onLogin,
-                enabled = state.eduStep != EduStep.Loading,
+                enabled = state.eduStep != EduStep.Loading && !cooling,
             )
         }
 
-        if (state.eduStep == EduStep.Preview) {
-            Text(
-                text = "0 门课程 · 共 0 周",
-                style = Tokens.Type.body,
-                color = Tokens.Color.textPrimary,
-            )
-            Text(
-                text = "这个学期没有课，换个学期看看",
-                style = Tokens.Type.caption,
-                color = Tokens.Color.textTertiary,
-            )
-            SecPrimaryButton(text = "确认导入 0 门", onClick = onCommit, enabled = false)
+        // ── 9~16) 预览态与完成态 ─────────────────────────────────────
+        if (state.eduStep == EduStep.Preview || state.eduStep == EduStep.Done) {
+            val p = state.eduPreview
+            if (p != null) {
+                if (state.eduSemesters.isNotEmpty()) {
+                    EduSemesterRow(
+                        semesters = state.eduSemesters,
+                        selected = state.eduSemester,
+                        // 仅预览态可点（`17 §2.6` 第 10 项）
+                        onPick = if (state.eduStep == EduStep.Preview) onPickSemester else null,
+                    )
+                }
+                // 11) 预览计数行
+                Text(
+                    text = "${p.candidates.size} 门课程 · 共 ${p.semesterWeeks} 周",
+                    style = Tokens.Type.body,
+                    color = Tokens.Color.textPrimary,
+                )
+                // 12) 分类摘要行
+                EduSummaryLine(p)
+                // 13) 预览列表：最多 6 行
+                if (p.candidates.isNotEmpty()) {
+                    p.candidates.take(6).forEach { EduPreviewRow(it) }
+                    // 14) 溢出提示
+                    if (p.candidates.size > 6) {
+                        Text(
+                            text = "还有 ${p.candidates.size - 6} 门…",
+                            style = Tokens.Type.caption,
+                            color = Tokens.Color.textTertiary,
+                        )
+                    }
+                }
+
+                if (state.eduStep == EduStep.Preview) {
+                    if (p.conflicts > 0) {
+                        SecCheckRow(
+                            title = "覆盖这 ${p.conflicts} 处冲突",
+                            desc = "勾选后先删掉占格的旧课再写入；不勾则跳过冲突",
+                            checked = state.eduOverwriteConflicts,
+                            onCheckedChange = { onToggleOverwrite() },
+                        )
+                    }
+                    val willWrite = p.importable +
+                        if (state.eduOverwriteConflicts) p.conflicts else 0
+                    if (willWrite == 0) {
+                        // 15) 空学期 / 全部已存在
+                        Text(
+                            text = khiEduEmptyHint(p),
+                            style = Tokens.Type.caption,
+                            color = Tokens.Color.textTertiary,
+                        )
+                    }
+                    // 16) 确认按钮
+                    SecPrimaryButton(
+                        text = "确认导入 $willWrite 门",
+                        onClick = onCommit,
+                        enabled = willWrite > 0,
+                    )
+                } else {
+                    // 完成态：展示实际写入与跳过数
+                    Text(
+                        text = if (state.eduSkipped > 0) {
+                            "已导入 ${state.eduWritten} 门，${state.eduSkipped} 门已存在已跳过"
+                        } else {
+                            "已导入 ${state.eduWritten} 门"
+                        },
+                        style = Tokens.Type.bodyMedium,
+                        color = Tokens.Color.textPrimary,
+                    )
+                }
+            }
         }
+    }
+}
+
+/** 状态说明条文案（`17 §2.6` 四句 + 完成态两句）。 */
+private fun khiEduStatusText(state: ImportState): String = when (state.eduStep) {
+    EduStep.Loading -> "正在连接教务系统…"
+    EduStep.Preview -> "以下是从教务拉到的课程，确认后才会写进课表。"
+    EduStep.Done -> if (state.eduSkipped > 0) {
+        "已导入 ${state.eduWritten} 门课程，${state.eduSkipped} 门已存在已跳过。"
+    } else {
+        "已导入 ${state.eduWritten} 门课程。"
+    }
+    else -> "用教务系统的学号和密码登录，登录后先预览、确认无误再写入课表。"
+}
+
+/** 空学期 / 全部已存在时的提示。 */
+private fun khiEduEmptyHint(p: EduPreviewOutcome.Ready): String = when {
+    p.candidates.isEmpty() -> "这个学期没有课，换个学期看看"
+    p.importable == 0 && p.conflicts == 0 -> "这些课都已在课表里，无需重复导入"
+    else -> "没有可导入的课程"
+}
+
+/**
+ * 验证码行：图（120×60，可点换码）+ 输入框 + 「换一张」。
+ *
+ * 图片是 JPEG 字节（正方返回 `image/jpeg`，实测 80×40，约 2 KB），
+ * 用 `BitmapFactory.decodeByteArray` 解码后交给 Compose 的 `Image`。
+ * `remember(image)` 的键是字节数组引用 —— 每次换码都是新的 ByteArray 实例，
+ * 所以会重新解码。
+ */
+@Composable
+private fun EduCaptchaRow(
+    image: ByteArray?,
+    value: String,
+    onValue: (String) -> Unit,
+    onRefresh: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space3),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(120.dp)
+                .height(60.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Tokens.Color.bgSurface)
+                .clickable(onClick = onRefresh),
+            contentAlignment = Alignment.Center,
+        ) {
+            val bmp = remember(image) {
+                image?.let {
+                    runCatching {
+                        android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)
+                    }.getOrNull()
+                }
+            }
+            if (bmp != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "验证码，点击换一张",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(
+                    text = "点击取码",
+                    style = Tokens.Type.caption,
+                    color = Tokens.Color.textTertiary,
+                )
+            }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            SecTextField(
+                label = "验证码",
+                value = value,
+                onValueChange = onValue,
+                placeholder = "图片里的 4 位",
+                maxLength = 4,
+            )
+        }
+        Text(
+            text = "换一张",
+            style = Tokens.Type.caption.copy(fontWeight = FontWeight.Medium),
+            color = Tokens.Color.primary,
+            modifier = Modifier
+                .clickable(onClick = onRefresh)
+                .padding(horizontal = Tokens.Dim.space2, vertical = Tokens.Dim.space1),
+        )
+    }
+}
+
+/** 学期切换行：标题 + 横向可滚的胶囊序列。 */
+@Composable
+private fun EduSemesterRow(
+    semesters: List<EduSemesterOption>,
+    selected: String,
+    onPick: ((String) -> Unit)?,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space2),
+    ) {
+        Text(
+            text = "学期",
+            style = Tokens.Type.body,
+            color = Tokens.Color.textSecondary,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space2),
+        ) {
+            for (s in semesters) {
+                val isSelected = s.value == selected
+                Text(
+                    text = s.label,
+                    style = Tokens.Type.caption,
+                    color = if (isSelected) Tokens.Color.onAccent else Tokens.Color.textTertiary,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (isSelected) Tokens.Color.primary else Tokens.Color.bgSurface)
+                        .then(if (onPick != null) Modifier.clickable { onPick(s.value) } else Modifier)
+                        .padding(horizontal = Tokens.Dim.space2, vertical = Tokens.Dim.space1),
+                )
+            }
+        }
+    }
+}
+
+/** 分类摘要行：为 0 的段不显示；有冲突时警示色。 */
+@Composable
+private fun EduSummaryLine(p: EduPreviewOutcome.Ready) {
+    val parts = buildList {
+        if (p.importable > 0) add("可导入 ${p.importable} 门")
+        if (p.existing > 0) add("${p.existing} 门已存在")
+        if (p.conflicts > 0) add("${p.conflicts} 处冲突")
+    }
+    if (parts.isEmpty()) return
+    Text(
+        text = parts.joinToString(" · "),
+        style = Tokens.Type.caption,
+        color = if (p.conflicts > 0) Tokens.Color.warning else Tokens.Color.textTertiary,
+    )
+}
+
+/** 预览列表的一行：左侧时段（72dp）· 课名 · 右侧状态或地点。 */
+@Composable
+private fun EduPreviewRow(c: EduCandidate) {
+    val dayName = when (c.dayOfWeek) {
+        1 -> "周一"; 2 -> "周二"; 3 -> "周三"; 4 -> "周四"
+        5 -> "周五"; 6 -> "周六"; 7 -> "周日"; else -> "周?"
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "$dayName ${c.startPeriod}-${c.endPeriod}",
+            style = Tokens.Type.caption,
+            color = Tokens.Color.textTertiary,
+            maxLines = 1,
+            modifier = Modifier.width(72.dp),
+        )
+        Text(
+            text = c.name,
+            style = Tokens.Type.caption,
+            color = if (c.status == EduCandidateStatus.Existing) {
+                Tokens.Color.textTertiary
+            } else {
+                Tokens.Color.textPrimary
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = when (c.status) {
+                EduCandidateStatus.Existing -> "已存在"
+                EduCandidateStatus.Conflict -> "冲突"
+                EduCandidateStatus.New -> c.location
+            },
+            style = Tokens.Type.caption,
+            color = Tokens.Color.textTertiary,
+            maxLines = 1,
+            modifier = Modifier.width(88.dp),
+        )
     }
 }
 

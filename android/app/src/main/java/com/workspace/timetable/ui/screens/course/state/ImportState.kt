@@ -18,6 +18,39 @@ data class ImportState(
     /** 已选学校（选校模式回写）。 */
     val eduSchoolKey: String? = null,
     val eduSchoolName: String? = null,
+
+    // ── 教务四步流程的输入与结果（D70）──────────────────────────────
+    //
+    // 注意：**这里没有密码字段**。
+    //
+    // `03 §1061` 要求「只存 Cookie 不存密码，会话只存内存」。
+    // 密码由页面侧用 `rememberSaveable` 之外的普通 `remember` 持有，
+    // 且登录成功后立刻置空；它不进 ImportState，因此也不会被
+    // 「状态存档 / 日志 / 崩溃报告」带出去。
+    /** 学号（非敏感，可以放状态里）。 */
+    val eduAccount: String = "",
+    /** 验证码输入（4 位）。 */
+    val eduCaptcha: String = "",
+    /** 验证码图片字节（每次取码刷新）。 */
+    val eduCaptchaImage: ByteArray? = null,
+    /** 会话句柄；null = 未登录。 */
+    val eduSessionId: Int? = null,
+    /** 可选学期（登录成功后拿到）。 */
+    val eduSemesters: List<com.workspace.timetable.system.edu.EduSemesterOption> = emptyList(),
+    /** 当前选中的学期。 */
+    val eduSemester: String = "",
+    /** 预览结果（预览态与完成态都留着，完成态要显示跳过数）。 */
+    val eduPreview: com.workspace.timetable.ui.screens.course.EduPreviewOutcome.Ready? = null,
+    /** 教务失败文案；null = 无错误。 */
+    val eduError: String? = null,
+    /** 冷却剩余秒数（>0 时按钮置灰）。 */
+    val eduCooldownSec: Int = 0,
+    /** 冲突处置：false = 跳过（默认），true = 覆盖。 */
+    val eduOverwriteConflicts: Boolean = false,
+    /** 实际写入条数（完成态）。 */
+    val eduWritten: Int = 0,
+    /** 跳过条数（完成态）。 */
+    val eduSkipped: Int = 0,
     /** 进度遮罩文案；null = 无遮罩。 */
     val progressText: String? = null,
     val progressSubText: String? = null,

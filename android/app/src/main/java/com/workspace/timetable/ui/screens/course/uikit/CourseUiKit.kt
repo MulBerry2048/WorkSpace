@@ -242,6 +242,11 @@ fun SecTextField(
     singleLine: Boolean = true,
     maxLength: Int = Int.MAX_VALUE,
     error: String? = null,
+    /**
+     * 是否遮蔽（密码框）。用 `PasswordVisualTransformation` 而不是把真值换成 "•"：
+     * 后者会让 `value` 与显示不一致，光标位置、删除行为全乱。
+     */
+    masked: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -267,6 +272,11 @@ fun SecTextField(
                 },
                 singleLine = singleLine,
                 textStyle = Tokens.Type.input.copy(color = Tokens.Color.textPrimary),
+                visualTransformation = if (masked) {
+                    androidx.compose.ui.text.input.PasswordVisualTransformation()
+                } else {
+                    androidx.compose.ui.text.input.VisualTransformation.None
+                },
                 modifier = Modifier.fillMaxWidth(),
                 decorationBox = { inner ->
                     if (value.isEmpty()) {
@@ -348,6 +358,67 @@ fun SecSettingRow(
 }
 
 /** 开关行：标题 + 可选副说明 + 右侧开关。 */
+/**
+ * 复选框行（D70）。教务展开区「覆盖冲突」用它而不是开关：
+ *
+ * 开关表达的是「这个功能开/关」，复选框表达的是「这次操作要不要带上这个选项」。
+ * 覆盖冲突是一次性选择，用开关会让人以为它是个持久设置。
+ */
+@Composable
+fun SecCheckRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    desc: String? = null,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (enabled) Modifier.clickable { onCheckedChange(!checked) } else Modifier)
+            .padding(vertical = Tokens.Dim.space2),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space3),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(Tokens.Dim.iconSm)
+                .clip(RoundedCornerShape(Tokens.Dim.radiusXs))
+                .background(if (checked) Tokens.Color.primary else Tokens.Color.bgSubtle)
+                .border(
+                    width = 1.dp,
+                    color = if (checked) Tokens.Color.primary else Tokens.Color.border,
+                    shape = RoundedCornerShape(Tokens.Dim.radiusXs),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                GlyphIcon(
+                    glyph = Glyph.Check,
+                    size = Tokens.Dim.iconSm,
+                    tint = Tokens.Color.onAccent,
+                    contentDescription = null,
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = Tokens.Type.caption,
+                color = if (enabled) Tokens.Color.textSecondary else Tokens.Color.textDisabled,
+            )
+            if (desc != null) {
+                Text(
+                    text = desc,
+                    style = Tokens.Type.caption,
+                    color = Tokens.Color.textTertiary,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun SecSwitchRow(
     title: String,

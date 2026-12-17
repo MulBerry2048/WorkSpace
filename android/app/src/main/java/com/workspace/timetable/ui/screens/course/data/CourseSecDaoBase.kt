@@ -79,6 +79,8 @@ class CourseSecRepos private constructor(
     val holiday: DaoHolidayRepo,
     val import: DaoImportRepo,
     val eduSchool: DaoEduSchoolRepo,
+    /** 教务四步流程（D70）：网络 + 解析 + 判重 + 写库。 */
+    val eduImport: DaoEduImportRepo,
 ) {
     companion object {
 
@@ -116,6 +118,7 @@ class CourseSecRepos private constructor(
                     dataManage = entry.dataManageSource(),
                 ),
                 eduSchool = DaoEduSchoolRepo(timetableRepo, configRepo, settingsStore, settingsRepo),
+                eduImport = DaoEduImportRepo(timetableRepo),
             )
         }
     }

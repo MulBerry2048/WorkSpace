@@ -87,22 +87,29 @@ class DaoEduSchoolRepo(
         const val EDU_ENABLED_PREFIX: String = "edu.enabled."
 
         /**
-         * v1 内置学校适配清单（17 §1.2）。
+         * v1 内置学校适配清单。
          *
-         * 这是**产品内置常量**，不是用户数据，所以不属于「假数据」；
-         * 骨架轮直接返回它与「清库后应有内置清单」的预期一致。
+         * ## D70：从「骨架轮的 10 所占位学校」改成「真实接了适配器的学校」
+         *
+         * 骨架轮这里列了 10 所（北大/清华/复旦/上交/浙大/南大/武大/华科/广工/广职大），
+         * 但**没有任何一所存在适配器** —— 点进去登录必然返回「学校不支持」。
+         *
+         * 那 10 所留着的唯一效果是让用户以为可用、白填一遍账号密码。
+         * 所以本轮只保留真的能登进去的学校：**广州番禺职业技术学院**（正方 ZFSoft），
+         * 适配器见 `system/edu/ZfEduAdapter.kt`，登录协议与课表解析都已在真站验证。
+         *
+         * 新增学校时必须同时满足两条，否则不要写进这张表：
+         * 1. `system/edu/ZfEduAdapter.KNOWN_SCHOOLS` 里有它的 baseUrl；
+         * 2. 至少在真站完成过一次「登录 → 拉学期 → 拉课表」。
          */
         val BUILTIN: List<EduSchoolRowUi> = listOf(
-            EduSchoolRowUi("gdut", "广东工业大学", "guangdonggongye", needCaptcha = true, enabled = true),
-            EduSchoolRowUi("gzvtc", "广州职业技术大学", "guangzhouzhiye", needCaptcha = true, enabled = true),
-            EduSchoolRowUi("pku", "北京大学", "beijingdaxue", needCaptcha = false, enabled = true),
-            EduSchoolRowUi("thu", "清华大学", "qinghua", needCaptcha = false, enabled = true),
-            EduSchoolRowUi("fudan", "复旦大学", "fudan", needCaptcha = true, enabled = true),
-            EduSchoolRowUi("sjtu", "上海交通大学", "shanghaijiaotong", needCaptcha = false, enabled = true),
-            EduSchoolRowUi("zju", "浙江大学", "zhejiang", needCaptcha = false, enabled = true),
-            EduSchoolRowUi("nju", "南京大学", "nanjing", needCaptcha = false, enabled = true),
-            EduSchoolRowUi("whu", "武汉大学", "wuhan", needCaptcha = false, enabled = true),
-            EduSchoolRowUi("hust", "华中科技大学", "huazhong", needCaptcha = true, enabled = true),
+            EduSchoolRowUi(
+                key = "gzpyp",
+                name = "广州番禺职业技术学院",
+                pinyin = "guangzhoufanyu",
+                needCaptcha = true,
+                enabled = true,
+            ),
         )
     }
 }
