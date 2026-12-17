@@ -8,6 +8,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -183,7 +185,7 @@ fun ImportScreen(
                 )
             }
 
-            SecGroupLabel("导入方式")
+            SecGroupLabel("选择一种导入方式")
 
             // 来源组卡：四行，行高 72，行间分割线，展开区在所属行下方
             SecCard(padding = Tokens.Dim.space0) {
@@ -293,7 +295,15 @@ fun ImportScreen(
                     .padding(Tokens.Dim.space5),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(text = "i", style = Tokens.Type.caption, color = Tokens.Color.textSecondary)
+                // D61：提示图标由字符 `"i"` 改成矢量 `Glyph.Info`。
+                // 原工程用的是 Material `Icons.Filled.Info`（实心圆 + 白 i），
+                // 字符 `"i"` 在小字号下就是一根竖线，看不出是「提示」。
+                GlyphIcon(
+                    glyph = Glyph.Info,
+                    size = Tokens.Dim.iconSm,
+                    tint = Tokens.Color.textSecondary,
+                    contentDescription = null,
+                )
                 Spacer(Modifier.width(Tokens.Dim.space3))
                 Text(
                     text = "其他高校暂不适配",
@@ -376,16 +386,26 @@ private fun ImportSourceRow(
             .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space3),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 图标底座 40dp 圆角 8
-        Box(
-            modifier = Modifier
-                .size(ICON_BASE)
-                .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
-                .background(Tokens.Color.bgSubtle),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(text = "≡", style = Tokens.Type.caption, color = Tokens.Color.iconSecondary)
-        }
+        // D61：图标 —— 每个来源**各不同**，且去掉 40dp 底座。
+        //
+        // 原来这里是「40dp 圆角底座 + 居中一个字符 「≡」」，四个来源长得一模一样，
+        // 用户完全无法靠图标区分「手动 / CSV / 备份 / 教务」。
+        //
+        // 原工程（`ui/page/ImportScreen.kt:121-131`）的做法是每种来源一个 Material 图标、
+        // **24dp、无底座、`colorIconSecondary` 着色**（`Icon(spec.icon, tint = …,
+        // modifier = Modifier.size(t.iconMd))`），图标与文字在同一水平线上。
+        // 现按同一口径：`Glyph.Pencil` / `Glyph.List` / `Glyph.Calendar` / `Glyph.Settings`。
+        GlyphIcon(
+            glyph = when (source) {
+                ImportSource.MANUAL -> Glyph.Pencil
+                ImportSource.FILE -> Glyph.List
+                ImportSource.BACKUP -> Glyph.Calendar
+                ImportSource.EDU -> Glyph.Settings
+            },
+            size = Tokens.Dim.iconMd,
+            tint = Tokens.Color.iconSecondary,
+            contentDescription = null,
+        )
         Spacer(Modifier.width(Tokens.Dim.space4))
         Column(modifier = Modifier.weight(1f)) {
             Text(

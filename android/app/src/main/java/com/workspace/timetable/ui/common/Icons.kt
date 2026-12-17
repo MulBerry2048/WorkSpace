@@ -78,6 +78,8 @@ enum class Glyph(val defaultSizeDp: Int) {
     Clock(20),
     Bell(20),
     Search(16),
+    Pencil(24),
+    Calendar(24),
 }
 
 /**
@@ -399,6 +401,44 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, strokePx: Float, expa
                 strokeWidth = strokePx,
                 cap = StrokeCap.Round,
             )
+        }
+
+        Glyph.Pencil -> {
+            // D61：导入页「手动添加」入口。按原工程 `GlyphIcons.kt:226-238` 的 `WkPencil`：
+            // 笔身斜线 + 笔尖三角 + 笔尾短横。原比例 ×24 换算到 24 视口：
+            //   笔身 (17.28,6.72) → (9.12,14.88)
+            //   笔尖三角 (9.12,14.88) → (5.28,18.72) → (10.56,17.28) 闭合
+            //   笔尾 (15.84,5.28) → (18.72,8.16)
+            drawLine(tint, p(17.28f, 6.72f), p(9.12f, 14.88f), strokeWidth = strokePx, cap = StrokeCap.Round)
+            drawPath(
+                Path().apply {
+                    moveTo(p(9.12f, 14.88f).x, p(9.12f, 14.88f).y)
+                    lineTo(p(5.28f, 18.72f).x, p(5.28f, 18.72f).y)
+                    lineTo(p(10.56f, 17.28f).x, p(10.56f, 17.28f).y)
+                    close()
+                },
+                color = tint,
+            )
+            drawLine(tint, p(15.84f, 5.28f), p(18.72f, 8.16f), strokeWidth = strokePx, cap = StrokeCap.Round)
+        }
+
+        Glyph.Calendar -> {
+            // D61：导入页「从备份导入」入口。按 Material `Icons.Filled.DateRange` 的语义画：
+            // 圆角矩形外框 + 顶部两枚挂环 + 内部三个小圆点（代表「日期格子」）。
+            drawRoundRect(
+                color = tint,
+                topLeft = p(4f, 6.5f),
+                size = androidx.compose.ui.geometry.Size(16f * s, 14f * s),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(2f * s, 2f * s),
+                style = stroke,
+            )
+            // 两枚挂环
+            drawLine(tint, p(8.5f, 4f), p(8.5f, 8f), strokeWidth = strokePx, cap = StrokeCap.Round)
+            drawLine(tint, p(15.5f, 4f), p(15.5f, 8f), strokeWidth = strokePx, cap = StrokeCap.Round)
+            // 内部三个点（横向一排，与原工程 Material 图标同位置）
+            drawCircle(tint, radius = 24f * s * 0.05f, center = p(9f, 13.5f))
+            drawCircle(tint, radius = 24f * s * 0.05f, center = p(12f, 13.5f))
+            drawCircle(tint, radius = 24f * s * 0.05f, center = p(15f, 13.5f))
         }
 
         Glyph.List -> {
