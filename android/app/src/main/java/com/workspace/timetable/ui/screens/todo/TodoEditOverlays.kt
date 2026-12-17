@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,6 +63,38 @@ import com.workspace.timetable.ui.tokens.Tokens
  */
 
 /**
+ * 浮层关闭的统一入口（D51）。
+ *
+ * 由 [SheetScrim] / [DialogScrim] 注入，浮层内容里**所有**关闭回调都应当走它：
+ * 取消、确定、选某一档、点遮罩 —— 四条路径行为一致，都是「先播退场、播完再落库/关层」。
+ *
+ * ## 为什么要用 CompositionLocal 而不是给 content 加参数
+ *
+ * 最直接的写法是把 `content` 改成 `@Composable (close: (() -> Unit) -> Unit) -> Unit`，
+ * 但那样 `content(close)` 必须在一个 `@Composable` lambda 里调用，而 scrim 内部
+ * 既要在 `Box { }` 里给 `content` 传参、又要让 `close` 在 `clickable { }` 这类
+ * **非 composable** 位置可用 —— 实测直接编译不过：
+ * `@Composable invocations can only happen from the context of a @Composable function`。
+ *
+ * `CompositionLocal` 没有这个问题：注入一次，任意深度的子组合都能读到，
+ * 而且它只在**组合期**读一次、调用发生在事件回调里，不涉及 composable 上下文。
+ *
+ * 默认值是一个「直接执行」的透传实现 —— 万一某个浮层不在 scrim 里渲染
+ * （例如预览、单测），行为退化为原来的「立即关闭」，不会崩。
+ */
+private val LocalOverlayClose = androidx.compose.runtime.staticCompositionLocalOf<
+    (() -> Unit) -> Unit,
+    > { { it() } }
+
+/**
+ * 取当前浮层的关闭函数：`close { onConfirm(...) }` = 先播退场再执行 [block]。
+ *
+ * 用法约定见 [LocalOverlayClose]。
+ */
+@Composable
+private fun rememberOverlayClose(): (() -> Unit) -> Unit = LocalOverlayClose.current
+
+/**
  * 统一遮罩容器：点遮罩关闭。
  *
  * ## D40：补进场动画（原项目 `WkBottomSheet`，`OverlayComponents.kt:92`）
@@ -74,9 +107,11 @@ import com.workspace.timetable.ui.tokens.Tokens
  * 在这两个函数里加一次，6 处**同时**获得一致的手感，且不会出现
  * 「改了这个漏了那个」——原项目也是靠统一的 `WkBottomSheet` 壳保证一致性的。
  *
- * 这里补的是**入场**：这些浮层由页面里的 `if (xxx != null)` 控制挂载，
- * 组合被移除时没有退场播放窗口。退场要等调用方改成
- * `AnimatedVisibility(visible = ...)` 结构（本轮未做，见报告待裁决点）。
+ * ## D51：取消 / 确定 / 选某一档 三条路径也补上了退场
+ *
+ * D48 只做了「点遮罩」一条路径（见下），因为其余入口不在本函数的控制范围内。
+ * D51 通过 [LocalOverlayClose] 把 `close` 注入给内容，5 个浮层把每个关闭回调
+ * 都过一遍 `close { ... }` 即可，**调用点签名不变**。
  */
 @Composable
 private fun SheetScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
@@ -92,33 +127,38 @@ private fun SheetScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     // 组合被移除时没有退场播放窗口，所以点「取消」/ 点遮罩时是**瞬间消失**的。
     // 原项目 `WkBottomSheet` 的语义是「关闭 = 入场倒放」，两者观感差别很大。
     //
-    // ## 覆盖范围与取舍
+    // ## 覆盖范围（D51 已补齐四条路径）
     //
-    // 本函数负责**点遮罩关闭**这条路径的退场：点遮罩 → 播 240ms 倒放 → 再调
-    // 真正的 `onDismiss`。
-    //
-    // 其余关闭入口（点「取消」/「确定」/ 选某一档）由各浮层函数自己的 lambda
-    // 直接调 `onDismiss`，**不在本次范围内**——那些入口要拿到 `close` 回调，
-    // 需要把 5 个浮层函数的 content 签名改成接收一个 `(()->Unit)->Unit`，
-    // 改动面与风险都明显大于收益（且 `content(close)` 在 Kotlin 里无法在
-    // 非 @Composable 位置调用，实测编译不过）。
-    //
-    // 用户最容易感知的是「点面板外面那块灰底关闭」——那条路径现在有退场了。
+    // 点遮罩 / 取消 / 确定 / 选某一档 —— 统统先播 240ms 倒放，播完再执行真正的动作
+    // （写库 + 关层）。四条路径共用下面这一个 `close`，行为完全一致。
     var closing by remember { mutableStateOf(false) }
-    // 退场播完后再真正 dismiss。
+    // 退场播完后再真正执行调用方给的动作。
     //
-    // ⚠ 时长必须在**组合里**先取出来（`val closeMs = Tokens.Motion.durationBaseMs`），
-    // 不能在 `LaunchedEffect` 的挂起块里直接写 `Tokens.Motion.durationBaseMs`：
-    // `Tokens.Motion.*` 是 `@Composable @ReadOnlyComposable` 属性，
-    // 在挂起块里访问会报
+    // ⚠ 时长必须在**组合里**先取出来（`val closeMs = ...`），不能在 `LaunchedEffect`
+    // 的挂起块里直接写 `Tokens.Motion.durationBaseMs`：`Tokens.Motion.*` 是
+    // `@Composable @ReadOnlyComposable` 属性，在挂起块里访问会报
     // "Composable invocations can only happen from the context of a @Composable function"
     // ——本轮为此连续踩了三次编译错误（同时也排除了 `scope.launch{}` 方案，
     // 那个是同一报错的另一个来源：尾部 lambda 被当成 @Composable lambda）。
     val closeMs = Tokens.Motion.durationBaseMs
+    // 待执行的真实动作。用 `remember` 持有可变引用而不是在 `LaunchedEffect` 里
+    // 直接捕获 lambda：后者每次重组都会以新 lambda 重启 effect，退场被反复打断。
+    var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val close: (() -> Unit) -> Unit = remember {
+        { real ->
+            if (!closing) {
+                closing = true
+                shown = false
+                pendingAction = real
+            }
+        }
+    }
     LaunchedEffect(closing) {
         if (closing) {
             delay(closeMs.toLong())
-            onDismiss()
+            val act = pendingAction
+            pendingAction = null
+            act?.invoke()
         }
     }
     val offsetY by animateFloatAsState(
@@ -146,20 +186,18 @@ private fun SheetScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
                     alpha = Tokens.Color.bgScrim.alpha * scrimAlpha,
                 ),
             )
-            .clickable {
-                // 退场期间吞掉重复点击，避免连点触发两次 dismiss
-                if (!closing) {
-                    closing = true
-                    shown = false
-                }
-            },
+            .clickable { close(onDismiss) },
         contentAlignment = Alignment.BottomCenter,
     ) {
         Box(
             modifier = Modifier
                 .clickable(enabled = false) { }
                 .graphicsLayer { translationY = offsetY },
-        ) { content() }
+        ) {
+            CompositionLocalProvider(LocalOverlayClose provides close) {
+                content()
+            }
+        }
     }
 }
 
@@ -175,13 +213,25 @@ private fun SheetScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 private fun DialogScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
-    // 退场：与 [SheetScrim] 同一套取舍与理由——只覆盖「点遮罩关闭」这条路径。
+    // 退场：与 [SheetScrim] 同一套实现（四条关闭路径共用 close）
     var closing by remember { mutableStateOf(false) }
     val closeMs = OverlayMotion.DIALOG_MS
+    var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val close: (() -> Unit) -> Unit = remember {
+        { real ->
+            if (!closing) {
+                closing = true
+                shown = false
+                pendingAction = real
+            }
+        }
+    }
     LaunchedEffect(closing) {
         if (closing) {
             delay(closeMs.toLong())
-            onDismiss()
+            val act = pendingAction
+            pendingAction = null
+            act?.invoke()
         }
     }
     val scale by animateFloatAsState(
@@ -203,12 +253,7 @@ private fun DialogScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) 
                     alpha = Tokens.Color.bgScrim.alpha * scrimAlpha,
                 ),
             )
-            .clickable {
-                if (!closing) {
-                    closing = true
-                    shown = false
-                }
-            },
+            .clickable { close(onDismiss) },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -218,7 +263,11 @@ private fun DialogScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) 
                     scaleX = scale
                     scaleY = scale
                 },
-        ) { content() }
+        ) {
+            CompositionLocalProvider(LocalOverlayClose provides close) {
+                content()
+            }
+        }
     }
 }
 
@@ -298,6 +347,9 @@ fun TodoEditDatePicker(
     val dayCount = TodoViewDate.daysInMonth(year, month)
 
     SheetScrim(onDismiss = onDismiss) {
+        // D51：选日期也是「关闭」的一种，必须与取消走同一条退场路径，
+        // 否则点一下日期面板瞬间消失、点取消却滑下去，两种手感不一致。
+        val close = rememberOverlayClose()
         SheetShell(title = title) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TodoIconHit(
@@ -343,7 +395,7 @@ fun TodoEditDatePicker(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(Tokens.Dim.calendarCell)
-                                    .clickable { onPick(date) },
+                                    .clickable { close { onPick(date) } },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(
@@ -387,6 +439,9 @@ fun TodoEditTimePicker(
     onDismiss: () -> Unit,
 ) {
     SheetScrim(onDismiss = onDismiss) {
+        // D51：取消与保存都先播退场再执行（保存写库也在退场之后，
+        // 这样面板滑走的 240ms 里列表不会先跳一下）。
+        val close = rememberOverlayClose()
         SheetShell(title = "选择时间") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -409,8 +464,8 @@ fun TodoEditTimePicker(
             SheetActions(
                 confirmText = "保存",
                 confirmEnabled = true,
-                onCancel = onDismiss,
-                onConfirm = onConfirm,
+                onCancel = { close(onDismiss) },
+                onConfirm = { close(onConfirm) },
             )
         }
     }
@@ -465,6 +520,8 @@ fun TodoEditRemindPicker(
     onDismiss: () -> Unit,
 ) {
     SheetScrim(onDismiss = onDismiss) {
+        // D51：选某一档也是关闭，同样走退场。
+        val close = rememberOverlayClose()
         SheetShell(title = "提前提醒") {
             RemindAheadSteps.ALL.forEach { step ->
                 val selected = step.minutes == selectedMinutes
@@ -472,7 +529,7 @@ fun TodoEditRemindPicker(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clickable { onPick(step.minutes) },
+                        .clickable { close { onPick(step.minutes) } },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -514,6 +571,8 @@ fun TodoEditAddDeliverable(
     onCancel: () -> Unit,
 ) {
     DialogScrim(onDismiss = onCancel) {
+        // D51：取消与添加都先播退场（160ms 缩放淡出）再执行。
+        val close = rememberOverlayClose()
         Column(
             modifier = Modifier
                 .width(Tokens.Dim.dialogWidth)
@@ -577,8 +636,8 @@ fun TodoEditAddDeliverable(
             SheetActions(
                 confirmText = "添加",
                 confirmEnabled = overlays.canAddDeliverable,
-                onCancel = onCancel,
-                onConfirm = onConfirm,
+                onCancel = { close(onCancel) },
+                onConfirm = { close(onConfirm) },
             )
         }
     }
@@ -596,6 +655,8 @@ fun TodoEditConfirmDialog(
     extraAction: Pair<String, () -> Unit>? = null,
 ) {
     DialogScrim(onDismiss = onCancel) {
+        // D51：取消 / 第二动作 / 确认 三条路径都先播退场再执行。
+        val close = rememberOverlayClose()
         Column(
             modifier = Modifier
                 .width(Tokens.Dim.dialogWidth)
@@ -620,7 +681,7 @@ fun TodoEditConfirmDialog(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .clickable(onClick = onCancel)
+                        .clickable { close(onCancel) }
                         .padding(horizontal = Tokens.Dim.space2, vertical = Tokens.Dim.space2),
                 )
                 extraAction?.let { (label, action) ->
@@ -630,7 +691,7 @@ fun TodoEditConfirmDialog(
                         color = Tokens.Color.textSecondary,
                         maxLines = 1,
                         modifier = Modifier
-                            .clickable(onClick = action)
+                            .clickable { close(action) }
                             .padding(horizontal = Tokens.Dim.space2, vertical = Tokens.Dim.space2),
                     )
                 }
@@ -641,7 +702,7 @@ fun TodoEditConfirmDialog(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     modifier = Modifier
-                        .clickable(onClick = onConfirm)
+                        .clickable { close(onConfirm) }
                         .padding(horizontal = Tokens.Dim.space2, vertical = Tokens.Dim.space2),
                 )
             }
