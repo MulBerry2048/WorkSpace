@@ -48,6 +48,19 @@ interface CourseSecDiEntryPoint {
     fun timetableConfigRepository(): TimetableConfigRepository
     fun settingsStore(): SettingsStore
     fun settingsRepository(): SettingsRepository
+
+    /**
+     * 数据管理页数据面（D63）。
+     *
+     * 导入页的「从备份导入」要用它：`.bak` 的读取、元信息预览、三种模式恢复
+     * 与失败回滚**全都已在 `BackupRepository` / `RestorePlan` 里实现**，
+     * 数据管理页就是走 `DataManageSource` 这条路。
+     *
+     * 不在这里 import `DaoDataManageSource`（实现类）：本入口点只暴露**接口**，
+     * 实现留在 Hilt 图里由 `ProfileSourcesModule` 的 `@Binds` 绑定 ——
+     * 与 `ProfileSourcesEntryPoint` 同一条规矩（`ui/` 下不得直接依赖具体实现）。
+     */
+    fun dataManageSource(): com.workspace.timetable.ui.screens.profile.DataManageSource
 }
 
 /**
@@ -93,7 +106,15 @@ class CourseSecRepos private constructor(
                 timetableEdit = DaoTimetableEditRepo(timetableRepo, configRepo, settingsStore, settingsRepo),
                 courseList = DaoCourseListRepo(timetableRepo, configRepo, settingsStore, settingsRepo),
                 holiday = DaoHolidayRepo(timetableRepo, configRepo, settingsStore, settingsRepo),
-                import = DaoImportRepo(timetableRepo, configRepo, settingsStore, settingsRepo),
+                // D63：导入页的备份恢复走已有的 DataManageSource（BackupRepository /
+                // RestorePlan 全在里面），不在导入侧重写一份 .bak 读写。
+                import = DaoImportRepo(
+                    timetableRepo,
+                    configRepo,
+                    settingsStore,
+                    settingsRepo,
+                    dataManage = entry.dataManageSource(),
+                ),
                 eduSchool = DaoEduSchoolRepo(timetableRepo, configRepo, settingsStore, settingsRepo),
             )
         }

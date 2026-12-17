@@ -32,6 +32,14 @@ data class ImportState(
     val failListExpanded: Boolean = false,
     /** 离开确认框（解析中/写库中按返回）。 */
     val leaveConfirm: Boolean = false,
+    /**
+     * 备份恢复确认框（D63）。
+     *
+     * 备份文件已读入、等用户选「合并 / 覆盖」时置真。
+     * 覆盖式恢复会清空现有课表/计划/待办，必须让用户明确选择，
+     * 不能读到文件就往下走。
+     */
+    val restoreConfirm: Boolean = false,
     /** 底部提示文案。 */
     val toast: String? = null,
 ) {
@@ -65,12 +73,25 @@ enum class EduStep { None, Credentials, Loading, Preview, Done }
 data class ImportResult(
     val successCount: Int,
     val failures: List<ImportFailure>,
+    /**
+     * 标题覆盖（D63）。
+     *
+     * 备份恢复成功后数量是「五组分项之和」（课程+计划+待办+工程+交付物），
+     * 用默认的「已导入 N 门课程」会把计划/待办也算成「课程」，是事实错误。
+     * 恢复路径传「恢复 N 条」，CSV 路径保持 null 走默认文案。
+     */
+    val titleOverride: String? = null,
 ) {
     val hasFailure: Boolean get() = failures.isNotEmpty()
 
     /** 「已导入 N 门课程」/「已导入 N 门，M 行失败」（17 §4.3 文案原文）。 */
     val title: String
-        get() = if (hasFailure) "已导入 $successCount 门，${failures.size} 行失败" else "已导入 $successCount 门课程"
+        get() = titleOverride
+            ?: if (hasFailure) {
+                "已导入 $successCount 门，${failures.size} 行失败"
+            } else {
+                "已导入 $successCount 门课程"
+            }
 }
 
 /** 部分失败待决策（此时一行都没写库）。 */

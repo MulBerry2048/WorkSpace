@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.workspace.timetable.ui.screens.course.logic.CourseSecDefaults
 import com.workspace.timetable.ui.screens.course.state.EduStep
+import com.workspace.timetable.ui.screens.profile.RestoreMode
 import com.workspace.timetable.ui.screens.course.state.ImportFailure
 import com.workspace.timetable.ui.screens.course.state.ImportFilePhase
 import com.workspace.timetable.ui.screens.course.state.ImportSource
@@ -108,6 +109,14 @@ fun ImportScreen(
     val pickedName: String? = pickedSchoolName.ifEmpty { null }
     var eduUser by remember { mutableStateOf("") }
     var eduPass by remember { mutableStateOf("") }
+    /**
+     * D63：已读入、等用户选「合并 / 覆盖」的备份字节。
+     *
+     * 放在 `remember` 里而不是 `ImportState`：它是 `ByteArray`（可能几十 MB），
+     * 塞进 data class 会让每次 `state.copy` 都复制一次引用语义的字段、
+     * 也让 `equals`/`hashCode` 变得没意义。UI 只要知道「有没有待恢复的字节」。
+     */
+    var pendingRestoreBytes by remember { mutableStateOf<ByteArray?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -172,11 +181,18 @@ fun ImportScreen(
         }.getOrNull()
         if (readable == null) {
             state = state.copy(toast = "文件无法读取，可能已被移动或删除")
+        } else if (readable.isEmpty()) {
+            state = state.copy(toast = "备份文件是空的")
         } else {
-            scope.launch {
-                state = state.copy(expanded = ImportSource.BACKUP.key, progressText = "正在写入…")
-                state = applyOutcome(state, data.restoreBackup(true))
-            }
+            // D63：读到字节后**不立刻恢复**，先把字节挂起等用户选模式。
+            //
+            // 覆盖式恢复会清空现有课表/计划/待办，事后找不回来（除非快照回滚成功）。
+            // 所以必须给用户「合并 / 覆盖」二选一，且把破坏性那个标成危险色。
+            pendingRestoreBytes = readable
+            state = state.copy(
+                expanded = ImportSource.BACKUP.key,
+                restoreConfirm = true,
+            )
         }
     }
 
@@ -409,6 +425,71 @@ fun ImportScreen(
                 onClose()
             },
             onDismiss = { state = state.copy(leaveConfirm = false) },
+            danger = true,
+        )
+    }
+
+    // ── D63：备份恢复确认框（三按钮：取消 → 合并 → 覆盖全部数据）──────────
+    //
+    // 为什么必须有这一步：覆盖式恢复会**清空**本机所有课表/计划/待办后写入备份内容，
+    // 事后只有「恢复前快照」能救回来（且回滚本身也可能失败）。
+    // 读到文件就直接恢复，等于把最不可逆的操作做成了零确认。
+    //
+    // 按钮顺序沿用原工程 `DataManageScreen.kt:979-991` 的口径：
+    // 「取消」放最左（避免被当成默认安全项顺手点掉）、「合并」中间常规色
+    // （合并不丢数据，上红字会让人不敢用）、「覆盖全部数据」最右危险色。
+    if (state.restoreConfirm) {
+        SecDialog(
+            title = "将从备份恢复",
+            body = "「合并」只新增、不删除本地数据；「覆盖全部数据」会先清空本机的" +
+                "课表、计划与待办，再写入备份内容。这一步无法撤销。",
+            leftText = "取消",
+            onLeft = {
+                pendingRestoreBytes = null
+                state = state.copy(restoreConfirm = false)
+            },
+            thirdText = "合并",
+            onThird = {
+                val bytes = pendingRestoreBytes
+                pendingRestoreBytes = null
+                state = state.copy(restoreConfirm = false)
+                if (bytes != null) {
+                    scope.launch {
+                        state = state.copy(progressText = "正在合并…", progressSubText = "请勿关闭页面")
+                        state = applyOutcome(
+                            state,
+                            data.restoreBackup(
+                                bytes = bytes,
+                                mode = RestoreMode.MERGE,
+                                backupBeforeRestore = true,
+                            ),
+                        )
+                    }
+                }
+            },
+            rightText = "覆盖全部数据",
+            onRight = {
+                val bytes = pendingRestoreBytes
+                pendingRestoreBytes = null
+                state = state.copy(restoreConfirm = false)
+                if (bytes != null) {
+                    scope.launch {
+                        state = state.copy(progressText = "正在覆盖…", progressSubText = "请勿关闭页面")
+                        state = applyOutcome(
+                            state,
+                            data.restoreBackup(
+                                bytes = bytes,
+                                mode = RestoreMode.OVERWRITE,
+                                backupBeforeRestore = true,
+                            ),
+                        )
+                    }
+                }
+            },
+            onDismiss = {
+                pendingRestoreBytes = null
+                state = state.copy(restoreConfirm = false)
+            },
             danger = true,
         )
     }

@@ -43,6 +43,11 @@ class DaoImportRepo(
     configRepo: com.workspace.timetable.domain.repository.TimetableConfigRepository,
     settingsStore: com.workspace.timetable.data.settings.SettingsStore,
     settingsRepo: com.workspace.timetable.domain.repository.SettingsRepository,
+    /**
+     * 数据管理页数据面（D63）。备份恢复走它而不是在导入侧重写一套 `.bak` 读写：
+     * `BackupRepository` / `RestorePlan` 里已经有容器校验、三种模式、失败快照回滚。
+     */
+    private val dataManage: com.workspace.timetable.ui.screens.profile.DataManageSource,
 ) : CourseSecDaoBase(timetableRepo, configRepo, settingsStore, settingsRepo), ImportData {
 
     /**
@@ -122,13 +127,75 @@ class DaoImportRepo(
     }
 
     /**
-     * 备份恢复（覆盖式）。
+     * 备份恢复（D63：接通真通道）。
      *
-     * 仍返回明确的失败文案：备份格式（`.bak`）的读写通道不在本文件职责内，
-     * 且覆盖式恢复会清空现有数据，**绝不能用「假装成功」蒙混**。
+     * 走 [com.workspace.timetable.ui.screens.profile.DataManageSource.restore]，
+     * 它背后是 `BackupRepository` + `RestorePlan`：
+     * 八步容器校验、按模式清/删/插、事务失败自动用恢复前快照回滚。
+     *
+     * ## 为什么不在导入侧重写一套 `.bak` 读写
+     *
+     * 备份格式（zip 容器 + 分段 JSON + 校验）与三种模式的删除/插入顺序
+     * （`RestorePlan.DELETE_ORDER` / `INSERT_ORDER`）牵一发动全身，
+     * 两处各写一份必然分叉。数据管理页已有一套，这里只做**结果翻译**。
+     *
+     * ## 失败文案不能糊成一句
+     *
+     * `RestoreOutcomeData` 里 `failureReason` / `rolledBack` 两个字段决定了用户
+     * 该「重试」还是「换个文件」：数据本身有问题（校验不过）时重试无用，
+     * 必须让他知道是文件的问题。所以这里保留原因原文，不统一改写成「恢复失败」。
      */
-    override suspend fun restoreBackup(ok: Boolean): ImportOutcome =
-        ImportOutcome.Failed("备份恢复通道尚未接入，请稍后重试")
+    override suspend fun restoreBackup(
+        bytes: ByteArray,
+        mode: com.workspace.timetable.ui.screens.profile.RestoreMode,
+        backupBeforeRestore: Boolean,
+    ): ImportOutcome {
+        if (bytes.isEmpty()) {
+            return ImportOutcome.Failed("备份文件是空的")
+        }
+
+        val outcome = try {
+            dataManage.restore(
+                bytes = bytes,
+                mode = mode,
+                backupBeforeRestore = backupBeforeRestore,
+            )
+        } catch (t: Throwable) {
+            // CancellationException 必须继续抛出，否则会吞掉协程取消
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            return ImportOutcome.Failed("恢复失败：${t.message ?: "请稍后重试"}")
+        }
+
+        if (outcome.ok) {
+            // 成功：条数用「恢复后五组分项之和」（`RestoreCounts.total` 的注释即此口径）。
+            //
+            // D63：标题必须走 `titleOverride` —— 默认文案是「已导入 N 门**课程**」，
+            // 而恢复包含课程/计划/待办/工程/交付物五类，把 12 条说成「12 门课程」是事实错误
+            // （实测就出现过「已导入 12 门课程」而库里只有 3 门课）。
+            val title = if (mode == com.workspace.timetable.ui.screens.profile.RestoreMode.MERGE) {
+                "已合并 ${outcome.countsAfter.total} 条"
+            } else {
+                "已恢复 ${outcome.countsAfter.total} 条"
+            }
+            return ImportOutcome.Done(
+                ImportResult(
+                    successCount = outcome.countsAfter.total,
+                    failures = emptyList(),
+                    titleOverride = title,
+                ),
+            )
+        }
+
+        // 失败：原因原文透出；回滚成功/失败必须分开说 ——
+        // 「已还原到恢复前状态」能让用户安心重试，「未能自动还原」则必须提示他去恢复快照。
+        val reason = outcome.failureReason ?: "未知原因"
+        val text = if (outcome.rolledBack) {
+            "恢复失败：$reason（已还原到恢复前状态）"
+        } else {
+            "恢复失败：$reason（未能自动还原，请从快照或备份恢复）"
+        }
+        return ImportOutcome.Failed(text)
+    }
 
     /**
      * 教务登录并预览。

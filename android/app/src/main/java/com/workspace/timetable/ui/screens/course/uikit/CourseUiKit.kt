@@ -478,6 +478,19 @@ fun SecDialog(
     danger: Boolean = false,
     dismissOnOutside: Boolean = true,
     rightEnabled: Boolean = true,
+    /**
+     * 中间按钮文案（D63）。
+     *
+     * 备份恢复确认框需要**三个**选项：「取消 → 合并 → 覆盖全部数据」。
+     * 只有两个按钮时，合并模式整条链路都不存在，而恢复是最不可逆的操作之一
+     * （原工程 `DataManageScreen.kt:979-991` 的注释同此理由）。
+     *
+     * 按钮顺序从左到右固定 `leftText → thirdText → rightText`：
+     * 破坏性动作放最右、常规色放中间、取消放最左 ——
+     * 取消在最左可避免被当成默认安全项顺手点掉。
+     */
+    thirdText: String? = null,
+    onThird: () -> Unit = {},
 ) {
     Dialog(
         onDismissRequest = { if (dismissOnOutside) onDismiss() },
@@ -509,7 +522,24 @@ fun SecDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (leftText != null) {
-                    DialogTextButton(text = leftText, enabled = true, danger = danger, onClick = onLeft)
+                    // D63：左侧（取消）**永远用常规色**，不吃 `danger`。
+                    //
+                    // 原来三个按钮共用 `danger` 时，「取消」也会被染成红色 ——
+                    // 实测截图里「取消」和「覆盖全部数据」都是红的，
+                    // 用户无法一眼分出哪个是危险动作。
+                    // 取消是安全出口，必须与危险动作在颜色上清楚分开。
+                    DialogTextButton(text = leftText, enabled = true, danger = false, onClick = onLeft)
+                    Spacer(Modifier.width(Tokens.Dim.space2))
+                }
+                // D63：中间按钮（「合并」）。常规色 —— 合并不丢数据，
+                // 上危险色会让用户不敢用（原工程同一处注释）。
+                if (thirdText != null) {
+                    DialogTextButton(
+                        text = thirdText,
+                        enabled = true,
+                        danger = false,
+                        onClick = onThird,
+                    )
                     Spacer(Modifier.width(Tokens.Dim.space2))
                 }
                 DialogTextButton(

@@ -9,6 +9,7 @@ import com.workspace.timetable.ui.screens.course.state.ImportFailure
 import com.workspace.timetable.ui.screens.course.state.ImportPartial
 import com.workspace.timetable.ui.screens.course.state.ImportResult
 import com.workspace.timetable.ui.screens.course.state.ImportState
+import com.workspace.timetable.ui.screens.profile.RestoreMode
 
 /**
  * 17 导入页契约。
@@ -24,8 +25,29 @@ interface ImportData {
     /** 部分失败后点「仅导入成功项」。 */
     suspend fun importPartial(): ImportOutcome
 
-    /** 备份恢复（覆盖式）。 */
-    suspend fun restoreBackup(ok: Boolean): ImportOutcome
+    /**
+     * 备份恢复（覆盖式）。
+     *
+     * ## D63：签名从 `restoreBackup(ok: Boolean)` 改为传字节 + 模式
+     *
+     * 原签名 `restoreBackup(ok: Boolean): ImportOutcome` 是骨架轮的占位 ——
+     * **它收不到文件字节**（只有一个 Boolean），也表达不了「合并 / 覆盖」二选一，
+     * 当初从未真用过（实现恒返回「通道尚未接入」）。
+     *
+     * 而本工程已有一套完整备份模块（`BackupRepository` + `RestorePlan`，
+     * 数据管理页在用），支持读字节带 64 MB 上限、先 peek 元信息、
+     * 三种模式（OVERWRITE / MERGE / CLEAR）与失败自动回滚。
+     * 所以把入参改成它真正需要的东西。
+     *
+     * @param bytes `.bak` 文件全部字节
+     * @param mode `MERGE` 只增不删；`OVERWRITE` 清空后写入（危险，需用户确认）
+     * @param backupBeforeRestore 为开时先额外留一份当前数据的 `.bak`；失败不阻止恢复
+     */
+    suspend fun restoreBackup(
+        bytes: ByteArray,
+        mode: RestoreMode,
+        backupBeforeRestore: Boolean = true,
+    ): ImportOutcome
 
     /** 教务：登录并预览。返回预览候选数，或错误文案。 */
     suspend fun eduPreview(schoolKey: String, schoolName: String): EduPreviewOutcome
@@ -99,8 +121,12 @@ class FakeImportRepo : ImportData {
     override suspend fun importPartial(): ImportOutcome =
         ImportOutcome.Done(ImportResult(successCount = 0, failures = emptyList()))
 
-    override suspend fun restoreBackup(ok: Boolean): ImportOutcome =
-        if (ok) {
+    override suspend fun restoreBackup(
+        bytes: ByteArray,
+        mode: RestoreMode,
+        backupBeforeRestore: Boolean,
+    ): ImportOutcome =
+        if (bytes.isNotEmpty()) {
             ImportOutcome.Done(ImportResult(successCount = 0, failures = emptyList()))
         } else {
             ImportOutcome.Failed("恢复失败")
