@@ -29,6 +29,12 @@ data class CourseTableSnapshot(
     /** 系统今天是星期几（1 = 周一 … 7 = 周日）。 */
     val systemWeekday: Int,
     /**
+     * 当前课表名（D58：周次卡片 C-30 摘要小卡「默认时间表 · 切换」要用）。
+     *
+     * 空串 = 还没建课表，由 UI 显示「未创建课表」。
+     */
+    val timetableName: String = "",
+    /**
      * 从设置读回来的三项外观（D25）。
      *
      * **必须与课程数据同一次 load 取回**，理由见 `TimetableAppearance` 与
@@ -75,6 +81,9 @@ fun BindCourseTableData(
             state.applyAppearance(snapshot.appearance)
             state.applyPeriodSchedule(dataSource.periodSchedule(week))
             state.applySemesterAnchor(dataSource.semesterAnchor())
+            // D58：课表名（周次卡片摘要小卡用）。与上面几项同一次 load 写入，
+            // 避免「卡片先画空名、下一帧才跳出真名」。
+            state.applyTimetableName(snapshot.timetableName)
         } catch (t: Throwable) {
             // CancellationException 必须继续抛出，否则会吞掉协程取消（Compose 重入时会卡死）
             if (t is kotlinx.coroutines.CancellationException) throw t

@@ -131,6 +131,51 @@ class CourseTableState {
         private set
 
     /**
+     * 当前课表名（D58：周次卡片 C-30 小卡要用「默认时间表 · 切换」）。
+     *
+     * 原工程读 `state.timetable?.name`，本工程状态里此前**没有**这个字段，
+     * 于是周次卡片的摘要小卡无从渲染。空串表示「还没建课表」，
+     * 由 UI 决定显示文案（原工程显示「未创建课表」）。
+     */
+    var timetableName: String by mutableStateOf("")
+        private set
+
+    /** 写入课表名（写入点：`applyLoaded`）。 */
+    fun applyTimetableName(name: String) {
+        timetableName = name
+    }
+
+    /**
+     * 当前周是否就是「系统本周」。
+     *
+     * 周次卡片的「回到本周」只在**非本周**时渲染（原工程 `M-06 §3/§4`：
+     * 是本周时不占位，标题带布局不跳动）。
+     */
+    val isThisWeek: Boolean get() = currentWeek == systemWeek
+
+    /**
+     * 周次卡片（M-06）是否展开（D58）。
+     *
+     * 原工程点顶栏齿轮弹出的是**这张卡**，不是直接进课表设置页。
+     * 卡片自带「跳转到 / 回到本周 / 课表摘要 / 四宫格入口」，
+     * 课表设置只是四宫格里的一项。
+     */
+    var weekCardOpen: Boolean by mutableStateOf(false)
+        private set
+
+    /**
+     * 开/关周次卡片。
+     *
+     * **函数名必须避开 `set` 前缀**：`var weekCardOpen by mutableStateOf(...)` 在 JVM 层
+     * 已生成 `setWeekCardOpen(Z)V`（属性私有 setter 同样占签名），
+     * 再写一个 `fun setWeekCardOpen(...)` 会触发 `Platform declaration clash`。
+     * 本文件里 [applySemesterWeeks] / [applyWeekStartDay] 出于同一原因也避开了 `set`。
+     */
+    fun toggleWeekCard(open: Boolean) {
+        weekCardOpen = open
+    }
+
+    /**
      * 写入学期锚点（第 1 周第一天的绝对日期）。
      *
      * **函数名必须避开 `set` 前缀**：`var semesterAnchor by mutableStateOf(...)` 在 JVM 层

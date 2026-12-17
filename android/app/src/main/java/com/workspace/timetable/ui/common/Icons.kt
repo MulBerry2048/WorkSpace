@@ -74,6 +74,9 @@ enum class Glyph(val defaultSizeDp: Int) {
     /** 骰子（颜色「随机」档，14dp）。 */
     Dice(14),
     Copy(20),
+    List(20),
+    Clock(20),
+    Bell(20),
 }
 
 /**
@@ -348,6 +351,58 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, strokePx: Float) {
             )
             drawCircle(tint, radius = 1.3f * s, center = p(9f, 9f))
             drawCircle(tint, radius = 1.3f * s, center = p(15f, 15f))
+        }
+
+        Glyph.List -> {
+            // D58：周次卡片「已添课程」入口。按原工程 `GlyphIcons.kt:528-535` 的 `WkList`：
+            // 三行「小圆点 + 横线」，行间距 0.20S，圆点半径 0.045S，横线从 0.38S 到 0.76S。
+            // 换算到 24 视口：y = 7.2 / 12.0 / 16.8；圆点 x=6.24 r=1.08；横线 9.12→18.24。
+            for (i in 0 until 3) {
+                val y = 24f * (0.30f + i * 0.20f)
+                drawCircle(tint, radius = 24f * s * 0.045f, center = p(24f * 0.26f, y))
+                drawLine(
+                    tint,
+                    p(24f * 0.38f, y),
+                    p(24f * 0.76f, y),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+
+        Glyph.Clock -> {
+            // D58：周次卡片「上课时间」入口。按原工程 `GlyphIcons.kt:381-387` 的 `WkClock`：
+            // 圆环半径 0.36S，两根指针分别指 12 点方向（到 0.30S）与 3 点方向（到 0.68S）。
+            drawCircle(tint, radius = 24f * s * 0.36f, center = p(12f, 12f), style = stroke)
+            drawLine(tint, p(12f, 12f), p(12f, 24f * 0.30f), strokeWidth = strokePx, cap = StrokeCap.Round)
+            drawLine(tint, p(12f, 12f), p(24f * 0.68f, 12f), strokeWidth = strokePx, cap = StrokeCap.Round)
+        }
+
+        Glyph.Bell -> {
+            // D58：周次卡片「上课提醒」入口。按原工程 `GlyphIcons.kt:391-405` 的 `WkBell`：
+            // 钟体是「梯形底 + 三次贝塞尔顶」的闭合路径，外加底下一段铃舌。
+            // 换算到 24 视口：(5.76,16.8) → (7.2,13.92) → (7.2,10.08) →
+            //                 cubic (7.2,5.28)-(16.8,5.28)-(16.8,10.08) →
+            //                 (16.8,13.92) → (18.24,16.8) → close
+            drawPath(
+                Path().apply {
+                    moveTo(p(5.76f, 16.8f).x, p(5.76f, 16.8f).y)
+                    lineTo(p(7.2f, 13.92f).x, p(7.2f, 13.92f).y)
+                    lineTo(p(7.2f, 10.08f).x, p(7.2f, 10.08f).y)
+                    cubicTo(
+                        p(7.2f, 5.28f).x, p(7.2f, 5.28f).y,
+                        p(16.8f, 5.28f).x, p(16.8f, 5.28f).y,
+                        p(16.8f, 10.08f).x, p(16.8f, 10.08f).y,
+                    )
+                    lineTo(p(16.8f, 13.92f).x, p(16.8f, 13.92f).y)
+                    lineTo(p(18.24f, 16.8f).x, p(18.24f, 16.8f).y)
+                    close()
+                },
+                color = tint,
+                style = stroke,
+            )
+            // 铃舌
+            drawLine(tint, p(10.56f, 19.2f), p(13.44f, 19.2f), strokeWidth = strokePx, cap = StrokeCap.Round)
         }
 
         Glyph.Copy -> {

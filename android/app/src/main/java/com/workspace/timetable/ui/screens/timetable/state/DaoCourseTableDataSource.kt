@@ -162,6 +162,8 @@ class DaoCourseTableDataSource @Inject constructor(
             currentWeek = week,
             systemWeek = systemWeek,
             systemWeekday = today.dayOfWeek.value,
+            // D58：周次卡片摘要小卡要用课表名（原工程读 `state.timetable?.name`）。
+            timetableName = timetable?.name.orEmpty(),
             appearance = appearanceOf(schedule.timetableId),
         )
     }

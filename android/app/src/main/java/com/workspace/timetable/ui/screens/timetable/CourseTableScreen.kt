@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -132,7 +133,13 @@ fun CourseTableScreen(
             CourseTableTopBar(
                 settingsEnabled = state.topBarActionsEnabled,
                 onOpenDrawer = { onNavigate(state.routeForTimetableList()) },
-                onOpenSettings = { onNavigate(state.routeForSettings()) },
+                // D58：齿轮改为**弹出周次卡片**（M-06），不再直接跳课表设置页。
+                //
+                // 原工程点齿轮出的是这张卡：「学期进度 / 第 X 周 / 可拖拽进度条 /
+                // 当前课表摘要 / 四宫格入口」。课表设置只是四宫格里的**一项**。
+                // 直接跳设置页会跳过整张卡，那四个入口里「上课提醒」在新工程
+                // 就完全没有其它可达路径了。
+                onOpenSettings = { state.toggleWeekCard(true) },
                 onImport = { onNavigate(state.routeForImport()) },
                 onAddCourse = { onNavigate(state.routeForNewCourse()) },
             )
@@ -192,6 +199,93 @@ fun CourseTableScreen(
         // 关键：`detailBlock` 为 null 的**那一帧**不能直接卸载面板，
         // 否则退场没有播放窗口。这里用「记住最后一次非空的 block」+ `AnimatedVisibility`
         // 让 `visible` 先变 false，`AnimatedVisibility` 播完退场才移除内容。
+        // ── D58：周次卡片（M-06）──────────────────────────────────────
+        //
+        // 原工程点顶栏齿轮弹出这张卡，卡片里是「学期进度 / 第 X 周 / 可拖拽进度条 /
+        // 课表摘要 / 四宫格入口」。本工程此前点齿轮直接跳课表设置页，
+        // 于是这张卡（以及它承担的「上课提醒」入口）整块缺失。
+        //
+        // 层级：**低于课程详情**（原工程 GridEntry 的 z 是 20，M-07 详情是 30）。
+        // 这里先画卡片、后画详情，后画的在上，天然满足。
+        if (state.weekCardOpen) {
+            // 遮罩：点外部关闭
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Tokens.Color.bgScrim)
+                    .clickable(onClick = { state.toggleWeekCard(false) }),
+            )
+            // 卡片本体：贴顶栏下方、左右各 16dp（原工程是弹层，这里做成下拉卡）
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Tokens.Dim.pagePadding)
+                    .padding(top = Tokens.Dim.topbarHeight + Tokens.Dim.space2)
+                    .clip(
+                        androidx.compose.foundation.shape.RoundedCornerShape(Tokens.Dim.radiusLg),
+                    )
+                    .background(Tokens.Color.bgSurface)
+                    .padding(Tokens.Dim.space5),
+            ) {
+                val hapticsGate = com.workspace.timetable.system.haptic.LocalHaptics.current
+                TimetableWeekCard(
+                    currentWeek = state.currentWeek,
+                    semesterWeeks = state.semesterWeeks,
+                    hasStartDate = state.semesterAnchor != null,
+                    isThisWeek = state.isThisWeek,
+                    timetableName = state.timetableName,
+                    onScrubWeek = { week ->
+                        // 拖动中：**直接定位、无动画**，课表跟着手指一起动
+                        // （原工程口径「在滑动滑块的时候就同步滑动课程表」）。
+                        //
+                        // `enterScrubMode` 是「进入拖动模式 + 对齐到某周」，
+                        // 第二个参数要的是**一周宽（px）**，本工程叫 `pagePx(density)`
+                        // 而不是 `weekPx`（那是状态内部的私有变量名）。
+                        state.enterScrubMode(week, state.pagePx(state.densityForGeometry))
+                        state.updateScrubWeek(week)
+                    },
+                    onPickWeek = { week ->
+                        // 松手/点按：退出拖动模式并走带快速动画的跳周
+                        state.exitScrubMode()
+                        state.jumpToWeek(week)
+                    },
+                    onBackToThisWeek = { state.backToSystemWeek() },
+                    onOpenWeekPicker = {
+                        // 「跳转到」：本工程没有独立的周选择弹层，
+                        // 复用抽屉里的周次选择（原工程 `onOpenWeekPicker` 也是开弹层，
+                        // 但那个弹层只做一件事——选周；这里用抽屉承载同样能力）。
+                        state.toggleWeekCard(false)
+                        state.jumpToWeek(state.visualWeek)
+                    },
+                    onOpenDrawer = {
+                        state.toggleWeekCard(false)
+                        onNavigate(state.routeForTimetableList())
+                    },
+                    onOpenCourseList = {
+                        state.toggleWeekCard(false)
+                        onNavigate(state.routeForCourseList())
+                    },
+                    onOpenTimetableList = {
+                        state.toggleWeekCard(false)
+                        onNavigate(state.routeForTimetableList())
+                    },
+                    onOpenCourseSettings = {
+                        state.toggleWeekCard(false)
+                        onNavigate(state.routeForSettings())
+                    },
+                    onOpenReminderSettings = {
+                        // 原工程这个入口接的是 `onOpenDrawerSettings()`
+                        // （`CourseTableScreen.kt:5232`），即设置首页，不是独立提醒页。
+                        state.toggleWeekCard(false)
+                        onNavigate(state.routeForSettingsHome())
+                    },
+                    // 逐格切周震动：`HapticTier.Tick` 的注释就是「拖动滑块逐格切周」。
+                    // 由 `LocalHaptics` 统一门控（设置里关掉振动则一次都不发）。
+                    onHaptic = { hapticsGate.fire(com.workspace.timetable.ui.common.HapticTier.Tick) },
+                )
+            }
+        }
+
         val detailBlock = state.blocks.firstOrNull { it.courseId == state.detailCourseId }
         // 记住最后一次展示的块：浮层关闭时 detailBlock 变 null，但退场那 160ms 内
         // 仍要画同一份内容（否则会先闪一下空白再滑走）。
