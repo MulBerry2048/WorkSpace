@@ -78,6 +78,28 @@ fun TimetableEditScreen(
     data: TimetableEditData = rememberTimetableEditData(),
 ) {
     var state by remember { mutableStateOf(TimetableEditState(loading = true)) }
+    // D52：顶栏「保存」的失败抖动触发位。
+    //
+    // 为什么选这一页接线：顶栏抖动机制（`SecTopBar.actionFailed`）早就写好了，
+    // 但课程编辑页那四个 `CourseSaveResult.Failure` 都被 `canSave` 前置拦掉了
+    // （`!info.nameError && !whenState.weeksError && whenState.periodValid`），
+    // 正常操作根本走不到 → 接了也等于不触发。
+    //
+    // 本页不同：`doSave` 里三条失败分支**都是在按钮可点之后**才判的，
+    // 用户能真实撞上：
+    //   ① 清空「时间表名称」→ 点保存 → "请填写时间表名称"
+    //   ② 把某两节改成时间重叠 → 点保存 → 冲突提示
+    //   ③ 写库异常 → "保存失败，请重试"
+    // 三条都会让顶栏那个「保存」自己抖一下，比只看 toast 更直接
+    // （toast 在底部、用户眼睛在顶部按钮上）。
+    var saveFailedShake by remember { mutableStateOf(false) }
+    LaunchedEffect(saveFailedShake) {
+        if (saveFailedShake) {
+            // 五段抖动合计 4×60 + 80 = 320ms，留 100ms 余量再复位
+            kotlinx.coroutines.delay(420)
+            saveFailedShake = false
+        }
+    }
     val scope = rememberCoroutineScope()
     var durationDraft by remember { mutableStateOf(CourseSecDefaults.DEFAULT_TIMETABLE_DURATION) }
     // 时间滚轮草稿：时 / 分
@@ -113,11 +135,14 @@ fun TimetableEditScreen(
     fun doSave() {
         if (state.saving) return // 防重入
         if (state.name.trim().isEmpty()) {
+            // D52：三条失败分支都触发顶栏「保存」抖动
+            saveFailedShake = true
             state = state.copy(toast = "请填写时间表名称")
             return
         }
         // 冲突时保存按钮仍可点，点了留在本页并提示（15 §4.7）
         if (state.hasConflict) {
+            saveFailedShake = true
             state = state.copy(toast = TimetableEditRules.conflictToast(state.conflictIndices.size))
             return
         }
@@ -128,6 +153,7 @@ fun TimetableEditScreen(
                 state = state.copy(saving = false, dirty = false)
                 onClose()
             } else {
+                saveFailedShake = true
                 state = state.copy(saving = false, toast = "保存失败，请重试")
             }
         }
@@ -153,6 +179,7 @@ fun TimetableEditScreen(
             onBack = { requestClose() },
             actionText = "保存",
             actionEnabled = state.canSave,
+            actionFailed = saveFailedShake,
             showDivider = true,
             onAction = { doSave() },
         )

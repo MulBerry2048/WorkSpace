@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -83,6 +84,26 @@ fun SecTopBar(
     actionEnabled: Boolean = true,
     backGlyph: String = "‹",
     showDivider: Boolean = false,
+    /**
+     * 右侧文字动作**刚刚失败**（D52）。
+     *
+     * 置 true 会让动作文字左右抖一轮（±2dp × 2 次 + 回位，约 400ms），然后自动归位。
+     * 抖动参数逐字照搬 [com.workspace.timetable.ui.common] 里顶栏图标的同款实现
+     * （原项目 `TopBarComponents.kt:211-222` / 规格 `C-02:72`），两处观感一致。
+     *
+     * ## 为什么在这里加，而不是等 `TopBarAction.Icon` 接线
+     *
+     * `TopBarAction.Icon` 的 `failed` 参数早就有了，但它的 3 处构造点全在课表页、
+     * 且都是**导航动作**（菜单 / 回到本周 / 导入 / 新建），没有任何失败语义 ——
+     * 所以那套抖动机制「已就位、永远不触发」，等于没有。
+     *
+     * 而课程编辑页的「保存」是**真有失败分支**的：`CourseSaveResult.Failure` 会落成
+     * `saveError` 并弹「保存失败」对话框。把抖动接在这里，用户点保存被拒时，
+     * 顶栏那个他刚点的「保存」自己抖一下，比只看对话框更直接。
+     *
+     * 调用方用法：失败时置 true，播完自行复位（见 `CourseEditScreen` 的 `saveFailedShake`）。
+     */
+    actionFailed: Boolean = false,
     onAction: () -> Unit = {},
 ) {
     Box(
@@ -120,11 +141,31 @@ fun SecTopBar(
         )
 
         if (actionText != null) {
+            // D52：失败抖动。五段位移 +2dp(60) → -2dp(60)，重复 2 次 → 0(80)，
+            // 与公共顶栏图标那条完全同参数，保证两处手感一致。
+            // 用 `Animatable` 而非 `animateFloatAsState`：这是命令式多段，声明式 target 表达不了。
+            // 缓动令牌必须先在组合里取成局部值——`LaunchedEffect` 的协程体不是 @Composable 上下文。
+            val shakeEase = Tokens.Motion.easeStandard
+            val shake = remember { androidx.compose.animation.core.Animatable(0f) }
+            LaunchedEffect(actionFailed) {
+                if (actionFailed) {
+                    repeat(2) {
+                        shake.animateTo(2f, androidx.compose.animation.core.tween(60, easing = shakeEase))
+                        shake.animateTo(-2f, androidx.compose.animation.core.tween(60, easing = shakeEase))
+                    }
+                    shake.animateTo(0f, androidx.compose.animation.core.tween(80, easing = shakeEase))
+                } else {
+                    // 复位用 snapTo：否则每次重组都会从上次位置滑回 0
+                    shake.snapTo(0f)
+                }
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = Tokens.Dim.space3)
                     .heightIn(min = Tokens.Dim.touchMin)
+                    // 抖动只位移、不改尺寸，不影响左侧标题的居中计算
+                    .offset(x = shake.value.dp)
                     .clickable(enabled = actionEnabled, onClick = onAction)
                     .padding(horizontal = Tokens.Dim.space3),
                 contentAlignment = Alignment.Center,

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -103,6 +104,32 @@ fun DataManageScreen(
     var backupDir by remember { mutableStateOf("") }
     var busyLabel by remember { mutableStateOf<String?>(null) }
     var busyPercent by remember { mutableStateOf<Int?>(null) }
+    /**
+     * 任务进度条**刚刚失败**（D52）：置 true 让进度条左右抖一轮，约 400ms 后自动复位。
+     *
+     * ## 为什么抖在进度条上，而不是顶栏
+     *
+     * 顶栏抖动机制（`SecTopBar.actionFailed` / 公共顶栏的 `TopBarAction.Icon.failed`）
+     * 都要求顶栏上有一个**文字或图标动作**。本页用的是 `WkSecondaryTopBar`，
+     * 只有标题 + 返回箭头，没有可抖动的主体；导入页那边同理。
+     *
+     * 而「恢复」失败时，用户视线正停在刚跑完的进度条上（它刚跳到 100% 然后要收起来），
+     * 让**它**抖一下，语义就是「你刚等的这件事被拒了」，比底部 snackbar 更贴身。
+     *
+     * ## 为什么只接恢复/清空，不接导出
+     *
+     * 导出写盘失败的口径是**静默**——代码里明确写着「写入失败与取消一律不弹错、不提示
+     * （43 §7.1）」，因为用户常常是主动取消了系统保存对话框，这时弹错反而吵。
+     * 给导出失败加抖动等于违背这条已定稿口径，所以不接。
+     */
+    var busyFailedShake by remember { mutableStateOf(false) }
+    LaunchedEffect(busyFailedShake) {
+        if (busyFailedShake) {
+            // 五段抖动 4×60 + 80 = 320ms，留 100ms 余量再复位
+            delay(420)
+            busyFailedShake = false
+        }
+    }
     var confirmClearAll by remember { mutableStateOf(false) }
     var clearInput by remember { mutableStateOf("") }
     var confirmClearDone by remember { mutableStateOf<Int?>(null) }
@@ -374,6 +401,13 @@ fun DataManageScreen(
             progressJob = null
             busyPercent = 100
             delay(PROGRESS_DONE_HOLD_MS)
+            // D52：失败时**不要立刻收起进度条**——先让它抖一轮再收。
+            // 进度条由 `if (busy)` 控制挂载，`busyLabel = null` 会把它整个卸载掉，
+            // 卸载之后没有任何东西可抖。所以顺序必须是「抖 → 收」。
+            if (!outcome.ok) {
+                busyFailedShake = true
+                delay(SHAKE_HOLD_MS)
+            }
             busyLabel = null
             busyPercent = null
             // 第 11–12 步：成功 / 失败都弹结果框（§5.5 四档）
@@ -405,9 +439,32 @@ fun DataManageScreen(
 
             // 任务进度条：36dp（条 4dp + 间距 4dp + 文字行 16dp + 上下各 6dp，43 §3.1）。
             if (busy) {
+                // D52：失败抖动。五段位移 +2dp(60) → -2dp(60) 重复 2 次 → 0(80)，
+                // 与顶栏那条完全同参数（原项目 `TopBarComponents.kt:211-222`）。
+                //
+                // 抖**整条进度区**（含下方文字行）而不是只抖那根 4dp 的条：
+                // 条本身太细，2dp 的横向位移在视觉上几乎看不出来；
+                // 连文字一起抖，幅度虽同、可感知度高得多。
+                //
+                // 用 `offset` 而不是改 padding：offset 在布局后生效，不触发重新测量，
+                // 也不会让下方内容跟着跳。
+                val shakeEase = Tokens.Motion.easeStandard
+                val shake = remember { androidx.compose.animation.core.Animatable(0f) }
+                LaunchedEffect(busyFailedShake) {
+                    if (busyFailedShake) {
+                        repeat(2) {
+                            shake.animateTo(2f, androidx.compose.animation.core.tween(60, easing = shakeEase))
+                            shake.animateTo(-2f, androidx.compose.animation.core.tween(60, easing = shakeEase))
+                        }
+                        shake.animateTo(0f, androidx.compose.animation.core.tween(80, easing = shakeEase))
+                    } else {
+                        shake.snapTo(0f)
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .offset(x = shake.value.dp)
                         .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space2),
                 ) {
                     Box(
@@ -1009,6 +1066,14 @@ private const val PROGRESS_TICK_MS: Long = 120L
 private const val PROGRESS_STEP: Int = 10
 private const val PROGRESS_STOP: Int = 90
 private const val PROGRESS_DONE_HOLD_MS: Long = 120L
+
+/**
+ * 失败抖动的总停留时长（D52）：进度条从「跳动开始」到「真正收起」之间的等待。
+ *
+ * 抖动本身 320ms（4×60 位移 + 80 回零），这里取 420ms 留 100ms 余量，
+ * 保证收起动作一定发生在抖动播完之后 —— 否则进度条会在抖到一半时被卸载。
+ */
+private const val SHAKE_HOLD_MS: Long = 420L
 
 /**
  * 系统「创建文档」选择器的 MIME 类型。
