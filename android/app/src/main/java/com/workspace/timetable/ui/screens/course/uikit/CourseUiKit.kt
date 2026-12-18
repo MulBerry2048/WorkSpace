@@ -145,6 +145,31 @@ fun SecTopBar(
         ) {
             GlyphIcon(
                 glyph = if (closeMode) Glyph.Close else Glyph.Back,
+                // 24dp（`Tokens.Dim.iconMd`）。
+                //
+                // ## 为什么必须显式写 size
+                //
+                // `Glyph.Back` 的默认尺寸是 **28dp**（`Glyph` 枚举里 `Back(28)`），
+                // 不传就会静默用 28dp。
+                //
+                // ## 24 还是 28：规范自身矛盾，用户裁定 24
+                //
+                // | 来源 | 规格 |
+                // |---|---|
+                // | `04_设计规范.md` L700 | 返回箭头 `‹` = 28dp |
+                // | `04_设计规范.md` §7.2 | 「顶栏图标 24dp」 |
+                // | `17_导入.md` L90 / L232 | 28dp |
+                // | `15` L89 / `16` L110 / `23` L75 / `32` L53 / `41` L413 / `43` L116 / `44` L68 … | **24dp**（共 11 处） |
+                //
+                // 24dp 是压倒性多数；原工程 7 个手写顶栏的页面也全是
+                // `WkChevronLeft(size = 24.dp)`（AboutScreen:230 / LicenseScreen:183 /
+                // PlanScreen:734,1012 / ProjectDetailScreen:463 / SettingsHomeScreen:718 /
+                // TimetableEditScreen:298 / TimetableListScreen:283）。
+                // 只有通用组件 `WkBackButton`（`TopBarComponents.kt:450`）用 28dp ——
+                // 而它的 KDoc 自己写的是「`‹`：24dp 图标 + 48dp 热区」，注释与实现就不一致。
+                //
+                // 全工程一级页顶栏走 `TopBarGlyphIcon`（固定 24dp），这里对齐同一尺寸。
+                size = Tokens.Dim.iconMd,
                 tint = Tokens.Color.icon,
                 contentDescription = if (closeMode) "关闭" else "返回",
             )
