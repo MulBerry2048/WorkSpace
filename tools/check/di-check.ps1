@@ -100,7 +100,19 @@ foreach ($f in (Get-ChildItem $pkg -Recurse -Filter *.kt -File)) {
         $j = $i + 1
         while ($j -lt $lines.Length -and $lines[$j] -notmatch '^\s*\)') {
             $line = $lines[$j]
-            if ($line -match 'val\s+(\w+)\s*:\s*([A-Za-z0-9_.<>?]+)') {
+            # 【只扫构造函数括号里的那一层参数，不进二级括号】
+            # 此前不判深度，`val dataRestored: StateFlow<DataRestoredEvent?> =
+            # _dataRestored.asStateFlow()` 之后紧跟的属性初始化里任何
+            # `val x: T` 形态都会被当成构造参数。实测踩点：EventBus.kt 的
+            # `val dataRestored: StateFlow<...>` 是**属性**（无构造参数），
+            # 却被报成「参数不可解析：StateFlow」—— 假阳性，597 sha 之前就有。
+            # 规则：出现不含 `val ` 的行且深度回到 0，说明参数列表已结束。
+            if ($line -notmatch '\bval\s+\w+\s*:') {
+                # 参数块里允许续行（注解行、纯类型行），但一旦遇到
+                # 非参数行就说明构造器参数已经写完。
+                if ($line -notmatch '^\s*(@|//|\*|\)|$)') { break }
+            }
+            if ($line -match '\bval\s+(\w+)\s*:\s*([A-Za-z0-9_.<>?]+)') {
                 $typeFull = $matches[2]
                 $typeSimple = ((($typeFull -split '<')[0]) -split '\.')[-1]
                 $hasQualifier = $line -match '@(Application|Activity)Context' -or $line -match '@Named\('
