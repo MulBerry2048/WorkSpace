@@ -405,7 +405,11 @@ private fun MonthCalendarDialog(
                         .clickable(onClick = onPrevMonth),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "‹", style = Tokens.Type.body, color = Tokens.Color.icon)
+                    GlyphIcon(
+                        glyph = Glyph.Back,
+                        tint = Tokens.Color.icon,
+                        contentDescription = "上一月",
+                    )
                 }
                 Text(
                     text = "${year}年${month}月",

@@ -446,7 +446,6 @@ private fun FilterCapsule(text: String, active: Boolean, onClick: () -> Unit) {
         // 行尾是 ▾ 不是 ›：› 表示跳页、▾ 表示就地弹层（05 §1.5）
         GlyphIcon(
             glyph = Glyph.ChevronDownSmall,
-            size = Tokens.Dim.iconSm,
             tint = Tokens.Color.iconSecondary,
             contentDescription = null,
         )

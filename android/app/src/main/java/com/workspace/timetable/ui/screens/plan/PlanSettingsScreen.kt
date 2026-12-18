@@ -422,7 +422,6 @@ private fun SettingDropdownRow(
             // 行尾必须是 ▾ 而不是 ›：› 表示跳页、▾ 表示就地弹层（22 §9-18）
             GlyphIcon(
                 glyph = Glyph.ChevronDownSmall,
-                size = Tokens.Dim.iconSm,
                 tint = Tokens.Color.iconSecondary,
                 contentDescription = null,
             )

@@ -693,10 +693,17 @@ private fun ImportSourceRow(
             }
             Spacer(Modifier.width(Tokens.Dim.space2))
         }
-        Text(
-            text = if (expanded) "⌄" else "›",
-            style = Tokens.Type.caption,
-            color = Tokens.Color.iconSecondary,
+        // `17 §行程表` L240：来源行箭头「**恒显示**」—— 它是「点进去」的指示，
+        // 不是折叠箭头，所以不随展开状态翻转。
+        //
+        // 原来写成 `if (expanded) "⌄" else "›"` 是**错的**：
+        // - 原工程 `ImportScreen.kt:1054` 无条件 `WkChevronRight(size = 20.dp)`；
+        // - 规范 L240 明写「恒显示」，L106 要求 20dp 二级图标色。
+        // 用 `⌄` 会让用户以为这里是就地展开/收起，而实际是切换到下一页。
+        GlyphIcon(
+            glyph = Glyph.ChevronRight,
+            tint = Tokens.Color.iconSecondary,
+            contentDescription = null,
         )
     }
 }

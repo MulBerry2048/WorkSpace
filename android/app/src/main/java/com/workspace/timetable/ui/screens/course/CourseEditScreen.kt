@@ -179,6 +179,13 @@ fun CourseEditScreen(
         SecTopBar(
             title = state.title,
             onBack = { requestClose() },
+            // 编辑页左上角是 `✕`（关闭）不是 `‹`（返回）。
+            //
+            // 这里点下去会先走 `requestClose()` —— 有未保存修改时弹「放弃未保存的修改？」。
+            // 用 `‹` 会让用户以为只是退栈、不会丢东西，与真实后果不符。
+            // 原工程三个编辑页（课程 / 计划 / 待办）顶部都是 `✕`，
+            // 见 `CourseEditScreen.kt:199`、`PlanEditScreen.kt:354`、`TodoEditScreen.kt:245`。
+            closeMode = true,
             actionText = "保存",
             actionEnabled = state.canSave,
             onAction = { doSave() },

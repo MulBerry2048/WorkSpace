@@ -84,7 +84,28 @@ fun SecTopBar(
     onBack: () -> Unit,
     actionText: String? = null,
     actionEnabled: Boolean = true,
-    backGlyph: String = "‹",
+    /**
+     * 左侧图标语义：`false` = 返回（`‹`），`true` = 关闭（`✕`）。
+     *
+     * ## 为什么要有这个区分（而不是一种图标打天下）
+     *
+     * 原工程是**两种**：
+     * - 纯导航二级页 → `WkBackButton`，画 `WkChevronLeft` 28dp（`‹`）
+     * - 有未保存修改的编辑页 → `Text("✕")`，`CourseEditScreen.kt:199` /
+     *   `PlanEditScreen.kt:354` / `TodoEditScreen.kt:245` 三处一致
+     *
+     * 语义差别是真实的：`‹` 是「退回上一页」，`✕` 是「关掉这个正在编辑的东西」。
+     * 编辑页点左上角会弹「放弃未保存的修改？」，用 `‹` 会让用户以为只是退栈、
+     * 不会丢东西。
+     *
+     * ## 为什么不再是 `backGlyph: String = "‹"`
+     *
+     * 原来这个参数的类型是 `String`，默认值直接写字形 —— 用字符冒充图标：
+     * 字形、粗细、基线全由系统字体决定，不同 ROM 上长得不一样，TalkBack 读作
+     * 「单左书名号字符」。工程里 `Glyph.Back`（28dp）与 `Glyph.Close`（18dp）
+     * 本来就有，没有理由再用字符。
+     */
+    closeMode: Boolean = false,
     showDivider: Boolean = false,
     /**
      * 右侧文字动作**刚刚失败**（D52）。
@@ -113,7 +134,7 @@ fun SecTopBar(
             .fillMaxWidth()
             .height(Tokens.Dim.topbarHeight),
     ) {
-        // 左侧返回热区 48dp
+        // 左侧返回/关闭热区 48dp
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -122,10 +143,10 @@ fun SecTopBar(
                 .clickable(onClick = onBack),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = backGlyph,
-                style = Tokens.Type.title,
-                color = Tokens.Color.icon,
+            GlyphIcon(
+                glyph = if (closeMode) Glyph.Close else Glyph.Back,
+                tint = Tokens.Color.icon,
+                contentDescription = if (closeMode) "关闭" else "返回",
             )
         }
 
