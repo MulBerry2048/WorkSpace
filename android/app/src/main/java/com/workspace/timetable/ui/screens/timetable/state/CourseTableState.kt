@@ -546,7 +546,13 @@ class CourseTableState {
     var glideRunning: Boolean by mutableStateOf(false)
         private set
 
-    private var glideFromWeek: Int = 1
+    /**
+     * A 动画起点：**连续位置**（小数周），不是整周号。
+     *
+     * 2026-12-18 由 `glideFromWeek: Int` 改为 `Float`：
+     * 整数起点让「停在第 15/16 周半格时点第 16 周」算出 0 距离（见 [startGlideTo]）。
+     */
+    private var glideFromPos: Float = 1f
     private var glideToWeek: Int = 1
     private var glideElapsedMs: Float = 0f
     private var glideTotalMs: Float = 0f
@@ -564,20 +570,52 @@ class CourseTableState {
         (fromWeek - week) * weekPx
 
     /**
-     * 用 A 动画从当前视觉周滑到 [target]（原项目 `glideSlide`，`CourseTableScreen.kt:1516-1621`）。
+     * 用 A 动画从**当前真实位置**滑到 [target]（原项目 `glideSlide`，`CourseTableScreen.kt:1516-1621`）。
      *
-     * ## 与原项目一致的三件事
+     * ## 2026-12-18 修「点周标题没有动画」
      *
-     * 1. **起点 = 此刻真实看到的那一周**（可能是半屏偏移），不是基准周；
-     * 2. 每帧按 `WeekAnimA.positionPx` 算位置，跨过整周就在**同帧**重锚
-     *    （改 `syncBaseWeek` 并把整周部分从位移里减掉）——这是「内容层只有一周宽、
-     *    绘制侧只画 week ± 2」的前提；
-     * 3. 终点**强制精确对齐**（`translationPx = 0` + `syncBaseWeek = target`），
-     *    满足 A 动画定义里的「恰好到达目标终点」。
+     * 用户原话：「点标题平滑对齐这个你没做到，现在依旧是瞬间对齐没有动画。」
+     *
+     * ### 根因：起点取了**四舍五入后**的离散周
+     *
+     * 修复前第一行是：
+     * ```kotlin
+     * val startWeek = visualWeek      // ← 已经 round 过
+     * if (dest == startWeek) {        // ← 于是半格位置必然命中
+     *     translationPx = 0f          // ← 瞬跳归零，没有任何动画
+     *     return false
+     * }
+     * ```
+     *
+     * `visualWeek` 的定义是 `syncBaseWeek + roundHalfTowardZero(-tx / pagePx)`
+     * —— **它是四舍五入后的整周号**。停在第 15/16 周半格时它返回 16，
+     * 此时点「第 16 周」标题，`dest == 16 == startWeek` 成立，
+     * 于是走「已经在目标周」分支，把残留位移一把清零 —— 观感就是瞬移。
+     *
+     * 而那个分支的注释写的是「已经在目标周：只把残留位移归零（可能停在半格）」，
+     * 它对「跳转到某周」这个语义是**错的**：「我已在该周附近」不等于
+     * 「我不需要移动」。半格位置恰恰最需要动画把它对齐过去。
+     *
+     * ### 修法：起点用**连续**位置，不用离散周
+     *
+     * ```
+     * 当前小数周 = syncBaseWeek − translationPx / weekPx
+     * ```
+     *
+     * 例：`syncBaseWeek = 15`、`translationPx = −500`、`weekPx = 970`
+     * → 当前位置 = `15 − (−500/970)` = **15.515 周**（停在第 15、16 周之间）。
+     *
+     * 点「第 16 周」时 `dest = 16`，距离 = `(16 − 15.515) × 970 = 470px`，
+     * 于是有一段 470px 的真实滑动，而不是 0。
+     *
+     * ### 「已经对齐」的判据也换了
+     *
+     * 原来比的是整数相等，现在比 `|当前位置 − 目标| < ALIGN_EPSILON_WEEKS`（1/1000 周
+     * ≈ 1px）。只有真正对齐时才直接返回，避免为了 0.3px 播一段 1ms 的动画。
      *
      * @param target 目标周（会被夹进 `1..semesterWeeks`）
      * @param weekPx 一周宽（px）= 七列区宽；0 时直接跳
-     * @return 是否真的起了动画（目标就是当前视觉周 → 返回 false，无需动画）
+     * @return 是否真的起了动画（已经精确对齐 → 返回 false）
      */
     fun startGlideTo(target: Int, weekPx: Float): Boolean {
         if (!weekPx.isFinite() || weekPx <= 0f) {
@@ -585,27 +623,75 @@ class CourseTableState {
             return false
         }
         val dest = target.coerceIn(1, semesterWeeks)
-        val startWeek = visualWeek
+        // 当前**连续**位置（小数周），这是本次修复的核心：
+        // 不能用 `visualWeek`（离散），否则半格位置会被误判成「已经在目标周」。
+        val fromPos = syncBaseWeek - translationPx / weekPx
         glideRunning = false
         glideProgress = 0f
-        if (dest == startWeek) {
-            // 已经在目标周：只把残留位移归零（可能停在半格）
+        if (!fromPos.isFinite()) {
+            jumpToWeek(dest)
+            return false
+        }
+        if (abs(fromPos - dest) < ALIGN_EPSILON_WEEKS) {
+            // 真的已经对齐（误差 < 1px）：清零残差即可，不必播动画
             translationPx = 0f
             syncBaseWeek = dest
+            currentWeek = dest
             glideProgress = 1f
             return false
         }
-        val totalDistancePx = (dest - startWeek).toFloat() * weekPx
+        val totalDistancePx = (dest - fromPos) * weekPx
         val totalSec = WeekAnimA.durationSeconds(totalDistancePx, weekPx)
-        glideFromWeek = startWeek
+        glideFromPos = fromPos
         glideToWeek = dest
         glideWeekPx = weekPx
         glideElapsedMs = 0f
         glideTotalMs = (totalSec * 1000f).coerceAtLeast(1f)
-        translationPx = 0f
-        syncBaseWeek = startWeek
         glideRunning = true
         return true
+    }
+
+    /**
+     * 用户开始拖动 → **放弃**对齐动画，把画面停在当前帧位置，交出手指控制。
+     *
+     * ## 为什么需要这个方法（用户 2026-12-18 的要求）
+     *
+     * 用户原话：
+     * > 「长按周标题块的时候滑条事件在对齐动画过程中，不能拖动这个问题要解决，
+     * >   我需要在拖动的时候对齐的目标就改变。」
+     *
+     * 原来 `WeekHeaderModule` 里是 `if (state.scrubAlignRunning) continue`，
+     * 动画期间**整段吞掉**拖动。用户明确要求改成「拖了就改目标」。
+     *
+     * ## 三件事，缺一会有跳帧
+     *
+     * 1. **停 glide**：`glideRunning = false` —— 帧循环下一帧就不再推进，
+     *    但**不调 `finishGlide()`**（那会瞬移到目标周，与「停在当前位置」相反）。
+     * 2. **把当前小数位置固化为新基准**：`syncBaseWeek` 取当前位置四舍五入，
+     *    `translationPx` 取剩余小数部分对应的像素。这样渲染链
+     *    （`translationX = weekDelta × stripWidthPx` + `translationPx`）
+     *    在停手瞬间**连续**，不会跳。
+     * 3. **清逐周滑动**：`scrubSlideRunning = false`。
+     *    `stepScrubSlide` 与 `stepGlide` 都写 `translationPx`，
+     *    两者同时跑会互相覆盖（每帧差一个来源，观感是抖动）。
+     *
+     * ## 为什么基准取 round 而不是 floor
+     *
+     * `translationPx = (syncBaseWeek − posFloat) × weekPx` 的绝对值
+     * 必须小于半周，否则会越过「重锚」阈值（`stepGlide` 里
+     * `diff.coerceIn(-1, 1)` 那段）。取 round 保证残差 ∈ [−0.5, 0.5) 周。
+     */
+    fun detachGlideForDrag() {
+        if (!glideRunning) return
+        glideRunning = false
+        glideProgress = 0f
+        glideElapsedMs = 0f
+        glideTotalMs = 0f
+        // 当前位置：本帧 `stepGlide` 已经把 translationPx / syncBaseWeek 写好了，
+        // 直接沿用即可 —— 不要重新计算，那会引入一次舍入误差导致 1~2px 的跳。
+        // 只需清掉逐周滑动，避免它抢 translationPx。
+        scrubSlideRunning = false
+        scrubSlideElapsedMs = 0f
     }
 
     /**
@@ -620,7 +706,8 @@ class CourseTableState {
             WeekPagerMath.FRAME_DT_MAX_MS,
         )
         val elapsedSec = glideElapsedMs / 1000f
-        val totalDistancePx = (glideToWeek - glideFromWeek).toFloat() * glideWeekPx
+        // 总位移按**小数起点**算（`glideFromPos` 是连续位置，不是整周号）
+        val totalDistancePx = (glideToWeek - glideFromPos) * glideWeekPx
         val movedPx = WeekAnimA.positionPx(elapsedSec, totalDistancePx, glideWeekPx)
         val eased = if (totalDistancePx == 0f) 1f else movedPx / totalDistancePx
         if (!eased.isFinite()) {
@@ -628,8 +715,8 @@ class CourseTableState {
             return false
         }
         glideProgress = eased.coerceIn(0f, 1f)
-        val span = glideToWeek - glideFromWeek
-        val posWeekFloat = glideFromWeek + span * glideProgress
+        // 当前位置 = 小数起点 + 整周跨度 × 进度（保持小数，才能停在半格）
+        val posWeekFloat = glideFromPos + (glideToWeek - glideFromPos) * glideProgress
         val posWeek = kotlin.math.round(posWeekFloat).toInt().coerceIn(1, semesterWeeks)
         // 偏离基准 ≥1 周 → 原地重锚（同帧改位移与基准，原项目 :1594-1604）
         val diff = posWeek - syncBaseWeek
@@ -2004,6 +2091,18 @@ fun rememberCourseTableState(): CourseTableState {
  * 也就是 145px 的越界量在 300 ms 内剩不到 0.5px —— 与 420 ms 兜底超时留出 120 ms 余量。
  */
 private const val SPRING_OMEGA_RAD_S: Float = 21f
+
+/**
+ * A 动画「已经对齐」的容差（单位：**周**）。
+ *
+ * `1/1000` 周 ≈ 1px（一周约 970px）。小于这个误差就认为已到位，
+ * 不再为视觉上不可见的偏移播一段动画。
+ *
+ * 为什么用「周」而不是「px」：`startGlideTo` 的起点 `fromPos` 就是周单位，
+ * 同单位比较不用再做一次除法，也避免 `weekPx` 极端小时把 1px 误判成好几周。
+ */
+private const val ALIGN_EPSILON_WEEKS: Float = 0.001f
+
     /**
      * 回弹弹簧的积分步长上限（ms）。
      *
