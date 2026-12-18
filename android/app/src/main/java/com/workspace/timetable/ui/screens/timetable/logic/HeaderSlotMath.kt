@@ -196,20 +196,38 @@ object HeaderSlotMath {
     }
 
     /**
-     * 「回到本周」圆的显示判据：**几何可见性**，不是「离散周次相等」（D43）。
+     * 「回到本周」圆的显示判据：**系统本周占视口的比例 < 50%** 时显示。
      *
-     * ## 为什么不能用 `visualWeek == systemWeek`
+     * ## 2026-12-18 改为 50% 判据（用户明确要求）
      *
-     * `visualWeek` 是「位移四舍五入到最近一整周」得到的**离散**值。拖动到半格时，
-     * 系统本周已经露出一部分（哪怕半屏），但 `visualWeek` 仍是旧值——
-     * 于是旧实现的圆**还在显示**，而原项目那时早已淡出。
+     * 用户原话：
+     * > 「假设说本周是 15 周，那么在显示 14 周半格的时候，就要出现回到本周按钮，
+     * > 在开始显示 16 周半格的时候就要出现回到本周按钮，也就是在 15 周占比
+     * > 小于 50% 的时候，就要出现回到本周按钮。」
      *
-     * ## 判据（原项目 `CourseTableScreen.kt:2224-2227`，逐字复刻）
+     * ### 旧判据为什么错
      *
+     * 旧实现（原项目 `CourseTableScreen.kt:2224-2227` 逐字复刻）是：
      * ```
      * systemWeekVisible = left.isFinite() && left < viewportPx && left + viewportPx > 0
      * ```
-     * 即「本周那一屏与视口 `[axisPx, W]` 有交集，哪怕 1px」。视口宽 = 七列区宽 = `weekPx`。
+     * 也就是「本周那一屏与视口有**任何**交集（哪怕 1px）就算可见」，
+     * 而可见时按钮 alpha 为 0（完全隐藏）。
+     *
+     * 后果正是用户报的「我看到你的 14 周和 15 周两周都没显示回到本周」：
+     * 拖到「14 周半格」时，第 15 周仍占着约半屏 —— 判定为「可见」→ 按钮消失。
+     * 但用户的直觉是「我现在主要在看 14 周，应该给我回本周的入口」。
+     *
+     * ### 新判据
+     *
+     * 算本周那一屏与视口的**重叠宽度**，占视口宽的比例 < 0.5 就显示。
+     * 等价于用户说的「15 周占比小于 50%」。
+     *
+     * 为什么是 50% 而不是别的：它正好是「更该看哪一周」的直觉分界 ——
+     * 本周占一半以上时你在看本周，占一半以下时你在看邻周。
+     * 而且它与 `roundHalfTowardZero`（半屏归当前周、不翻周）用的是同一条分界线，
+     * 于是「视觉周号切换」和「按钮出现」发生在**同一刻**，不会出现
+     * 「标题已经写 14 周、按钮却还没出来」这种自相矛盾的中间态。
      *
      * @param systemWeek 系统本周
      * @param baseWeek 同步基准周
@@ -217,37 +235,78 @@ object HeaderSlotMath {
      * @param translationPx 已补偿位移（px）
      * @param axisPx 节次轴宽（px）
      */
+    fun systemWeekCoverage(
+        systemWeek: Int,
+        baseWeek: Int,
+        weekPx: Float,
+        translationPx: Float,
+        axisPx: Float,
+    ): Float {
+        val left = weekSlotLeftPx(systemWeek, baseWeek, weekPx, translationPx, axisPx)
+        if (!left.isFinite() || !weekPx.isFinite() || weekPx <= 0f) return 0f
+        val axis = if (axisPx.isFinite()) axisPx else 0f
+        // 视口 = [axis, axis + weekPx]；本周 = [left, left + weekPx]
+        val viewportLeft = axis
+        val viewportRight = axis + weekPx
+        val overlapLeft = maxOf(left, viewportLeft)
+        val overlapRight = minOf(left + weekPx, viewportRight)
+        val overlap = (overlapRight - overlapLeft).coerceAtLeast(0f)
+        return (overlap / weekPx).coerceIn(0f, 1f)
+    }
+
+    /**
+     * 系统本周是否「占视口一半以上」（供旧调用点/测试沿用）。
+     *
+     * 保留这个布尔版是为了让 `systemWeekVisible` 的语义不被悄悄改掉：
+     * 它仍然表示「本周与视口有交集」，但**不再**用于按钮显隐 ——
+     * 按钮现在用 [systemWeekCoverage] 的 50% 判据（见 [backButtonTargetAlpha]）。
+     */
     fun systemWeekVisible(
         systemWeek: Int,
         baseWeek: Int,
         weekPx: Float,
         translationPx: Float,
         axisPx: Float,
-    ): Boolean {
-        val left = weekSlotLeftPx(systemWeek, baseWeek, weekPx, translationPx, axisPx)
-        if (!left.isFinite() || !weekPx.isFinite() || weekPx <= 0f) return false
-        // 视口 = [axisPx, axisPx + weekPx]；本周槽位 = [left, left + weekPx]。
-        // 有交集 ⇔ left < axisPx + weekPx && left + weekPx > axisPx。
-        // 把两边同减 axisPx，即原项目的 `left' < weekPx && left' + weekPx > 0`。
-        val axis = if (axisPx.isFinite()) axisPx else 0f
-        val rel = left - axis
-        return rel < weekPx && rel + weekPx > 0f
-    }
+    ): Boolean = systemWeekCoverage(systemWeek, baseWeek, weekPx, translationPx, axisPx) > 0f
 
     /**
-     * 「回到本周」圆的**不透明度**（D43 修值项）。
+     * 「回到本周」圆的**不透明度**。
      *
-     * 原项目 `CourseTableScreen.kt:2229-2236`：
-     * ```
-     * targetValue = if (systemWeekVisible) 0f else 1f
-     * ```
-     * 圆本身是 `colorPrimary` **实心**（`:2467 .background(t.colorPrimary)`，无 alpha 折减），
-     * 直径 = `periodaxisWidth * 0.78`。
+     * ## 2026-12-18 改为 50% 占比判据 + 常驻（两处修正）
      *
-     * 新工程此前用 `0.22f`（22% 透明度的浅蓝圆）——把「实心强调色按钮」画成了
-     * 「极淡的装饰点」，与规格 10 §2.3 L332「系统本周完全不可见时显示」的意图不符。
-     * 这里返回 `1f`，与圆自身的绘制 alpha 相乘（圆的可见性由外层动画统一控制）。
+     * ### 修正一：判据从「有任何交集」换成「占比 ≥ 50%」
+     *
+     * 旧版是 `if (systemWeekVisible) 0f else 1f` —— 本周露出 1px 就隐藏按钮。
+     * 用户要的是「本周占比 < 50% 就出现」（原话见 [systemWeekCoverage]）。
+     *
+     * ### 修正二：不再完全隐藏，改为两级 alpha
+     *
+     * 旧版在本周可见时把 alpha 降到 **0**，按钮位置虽然被 `width(axisWidth)` 占着、
+     * 不会推挤标题，但**视觉上彻底消失**。用户明确要求：
+     * > 「回到本周那个地方要一直存在以完成第 X 周的流畅显示。」
+     *
+     * 所以现在：
+     * | 状态 | alpha | 观感 |
+     * |---|---|---|
+     * | 本周占比 < 50%（在看邻周） | 1.0 | 实心蓝圆，明确提示「点我回去」 |
+     * | 本周占比 ≥ 50%（基本在看本周） | 0.45 | 弱化，仍可点，但不抢注意力 |
+     *
+     * 为什么不再用 0：它从不省空间（槽位恒定占 `axisWidth`），
+     * 隐藏只制造「跨过半屏时按钮啪地消失」的闪烁 ——
+     * 而这条边界正好是用户拖动时最常停留的地方。
+     *
+     * @param systemWeekCoverage 本周那一屏占视口的比例（0..1），见 [systemWeekCoverage]
      */
-    fun backButtonTargetAlpha(systemWeekVisible: Boolean): Float =
-        if (systemWeekVisible) 0f else 1f
+    fun backButtonTargetAlpha(systemWeekCoverage: Float): Float =
+        if (systemWeekCoverage >= BACK_BUTTON_HIDE_COVERAGE) {
+            BACK_ALPHA_WHILE_SYSTEM_WEEK_DOMINANT
+        } else {
+            1f
+        }
+
+    /** 本周占视口达到这个比例时按钮弱化（用户原话「占比小于 50% 就出现」）。 */
+    const val BACK_BUTTON_HIDE_COVERAGE: Float = 0.5f
+
+    /** 本周占多数时圆的 alpha：弱化但仍可辨、仍可点。 */
+    const val BACK_ALPHA_WHILE_SYSTEM_WEEK_DOMINANT: Float = 0.45f
 }

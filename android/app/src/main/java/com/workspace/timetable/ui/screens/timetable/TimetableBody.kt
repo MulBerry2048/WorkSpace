@@ -935,7 +935,23 @@ private fun GridBody(
                                         columnWidth = columnWidth,
                                         blockHeight = blockHeight,
                                         titleFontSizeSp = state.blockTitleFontSizeSp,
-                                        opacity = if (block.isCurrentWeek) {
+                                        // ── 深浅的唯一判据：这块课属于「系统本周」吗 ──────
+                                        //
+                                        // ## 2026-12-18 修正（用户明确要求）
+                                        //
+                                        // 用户原话：「你在焦点不在这一周的时候课程是淡色处理，
+                                        // 我要你只在本周深色显示，在其他周次才淡色显示。」
+                                        //
+                                        // 之前判的是 `block.isCurrentWeek`，而数据源给**所有**
+                                        // 非幽灵块都写 `isCurrentWeek = true` —— 那个字段的真实
+                                        // 语义是「不是邻周预取的幽灵块」，**不是**「属于系统本周」。
+                                        // 于是一旦横滑离开本周，当前这一周（比如第 19 周）的课程
+                                        // 仍然是深色，整屏没有任何「我不在本周」的视觉提示。
+                                        //
+                                        // 现在改成 `block.weekNumber == state.systemWeek`：
+                                        // 只有真正属于今天那一周才深色，其余（含被横滑到的任意周）
+                                        // 一律 45%。这样「第 15 周」永远是最醒目的那一屏。
+                                        opacity = if (block.weekNumber == state.systemWeek) {
                                             state.blockOpacity
                                         } else {
                                             Course.OPACITY_OTHER_WEEK
@@ -971,19 +987,38 @@ private fun GridBody(
             }
         }
 
-        // 当前时间红线（10 §2.8 第 9 层 / 10 §9 第 12 条）：
-        // **视口级装饰**，挂在最外层 Box 上，不随七列区的横向平移而移动。
-        // 只有「正在看本周」且今天在可见列里才画（10 §2.8）。
+        // ── 当前时间红线（2026-12-18 改为**所有周可见**）──────────────────
+        //
+        // 用户原话：「课程表里面的时间红线需要所有周可见」。
+        //
+        // ## 原来为什么只在当周出现
+        //
+        // 旧条件里有一项 `state.visualWeek == state.systemWeek`，
+        // 理由是「红线表示『现在几点』，只有看本周才有意义」。
+        //
+        // 但实测观感不是这样：红线是一条**横贯七列的水平参照线**，
+        // 它给出的是「此刻位于第几节课的哪个位置」。用户横滑去看下周同一时间的安排时，
+        // 恰恰最需要这条参照线 —— 它消失了，就没有任何东西能告诉你「下周这个点我在上课吗」。
+        //
+        // 现在去掉周次条件，只保留两个**几何/数据**前提：
+        // 1. 今天这一列必须在可见列里（否则红线会画在空白处，没有意义）；
+        // 2. 当前时刻必须落在某一节课的行区间内（午休、深夜不画）。
+        //
+        // 这两个条件都与「看的是哪一周」无关，所以横滑时红线恒定存在，
+        // 不会因为跨周而闪断 —— 这本身就是「不闪屏」的一部分。
+        //
+        // ## 为什么红线不随内容层横向平移
+        //
+        // 它是**视口级装饰**（挂在最外层 Box），不跟七列区一起平移。
+        // 因为「今天」这一列的屏幕位置在横滑时是变的，但红线的 y 坐标只取决于
+        // 当前时刻对应的节次行 —— 与周次无关，所以它不该动。
         val nowRow = PeriodMath.nowLineRow(
             nowMinuteOfDay = state.nowMinuteOfDay,
             table = state.periodSchedule,
             periodCount = state.periodCount,
         )
         val todayVisible = GridGeometry.columnIndexOfDay(columns, state.systemWeekday) != null
-        if (todayVisible &&
-            state.visualWeek == state.systemWeek &&
-            PeriodMath.shouldDrawNowLine(nowRow, state.periodCount)
-        ) {
+        if (todayVisible && PeriodMath.shouldDrawNowLine(nowRow, state.periodCount)) {
             NowTimeLine(
                 axisWidth = axisWidth,
                 rowOffset = rowHeight * nowRow,

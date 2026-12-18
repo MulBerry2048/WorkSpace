@@ -132,8 +132,14 @@ internal fun WeekHeaderModule(
         totalWeeks = state.semesterWeeks,
     )
 
-    // ── D43：几何可见性（不是 visualWeek == systemWeek）──
-    val systemWeekVisible = HeaderSlotMath.systemWeekVisible(
+    // ── 「回到本周」显隐：本周占视口 < 50% 时显示（2026-12-18 改判据）──
+    //
+    // 用户原话：「假设说本周是 15 周，那么在显示 14 周半格的时候，就要出现
+    // 回到本周按钮……也就是在 15 周占比小于 50% 的时候，就要出现回到本周按钮。」
+    //
+    // 旧判据是「本周与视口有任何 1px 交集就算可见 → 隐藏按钮」，
+    // 于是拖到 14 周半格（第 15 周仍占半屏）时按钮反而消失 —— 与直觉相反。
+    val systemWeekCoverage = HeaderSlotMath.systemWeekCoverage(
         systemWeek = state.systemWeek,
         baseWeek = state.syncBaseWeek,
         weekPx = weekPx,
@@ -141,8 +147,8 @@ internal fun WeekHeaderModule(
         axisPx = axisPx,
     )
     val backCircleAlpha by animateFloatAsState(
-        targetValue = HeaderSlotMath.backButtonTargetAlpha(systemWeekVisible),
-        // 160ms 渐隐而不是硬切：硬切在拖动跨过本周边界时会「啪」一下（原项目同一理由）
+        targetValue = HeaderSlotMath.backButtonTargetAlpha(systemWeekCoverage),
+        // 160ms 渐变而不是硬切：跨过 50% 边界时不能「啪」一下（原项目同一理由）
         animationSpec = tween(
             durationMillis = Tokens.Motion.durationFastMs,
             easing = Tokens.Motion.easeStandard,

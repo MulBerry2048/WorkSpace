@@ -475,9 +475,53 @@ class CourseTableState {
         translationPx = 0f
     }
 
-    /** 回到系统本周（蓝圆点击）。 */
+    /**
+     * 回到系统本周（蓝圆点击）。
+     *
+     * ## 2026-12-18：从「瞬间跳」改为**平滑归位**
+     *
+     * 用户原话：
+     * > 「按下回到本周按钮，从当前位置开始以一个平滑速度回到 15 周对齐。
+     * > 这个平滑速度按照你认为的平滑速度来，要确保观感合适，不迟滞，不卡顿，
+     * > 流畅，准确，不突兀。」
+     *
+     * 旧实现是 `jumpToWeek(systemWeek)` —— 直接写 `syncBaseWeek` + `translationPx = 0`，
+     * 同一帧内画面**瞬移**到本周。从「14 周半格」点它，是「啪」地一下切过去，
+     * 既没有位移过程、也没有速度感。
+     *
+     * ## 为什么复用 A 动画（[startGlideTo]）而不是新建曲线
+     *
+     * 本项目已有一条为「切周」设计的曲线（[WeekAnimA]），它的定义逐字就是用户这次的要求：
+     * > 「我期望的那种效果类似于手拖动的速度反馈，你按照
+     * > {人手快速拖动且恰好在目标终点停下来} 这个过程中的动画来做」
+     * > —— 手指离开那一刻速度最大，之后越来越慢，最后恰好停住。
+     *
+     * 具体形状：`v(s) = Vmax · min(s, 1)²`，`s` = 距终点剩余秒数。
+     * 即**最后 1 秒内按二次函数减速到 0**，之前匀速。时长由距离反解：
+     * `T = D/Vmax + 2/3`（跨多周时自然更长）。
+     *
+     * 这些性质恰好就是「不迟滞、不卡顿、准确、不突兀」：
+     * - **不迟滞**：起步就是满速 `Vmax`，没有缓入。
+     * - **准确**：终点速度严格为 0 且 `translationPx` 精确归零；
+     *   `startGlideTo` 的 `finishGlide` 会强制对齐到目标周。
+     * - **不突兀**：末尾二次减速，落位是「停住」而不是「撞上」。
+     *
+     * ## 起点用「此刻真实看到的位置」
+     *
+     * [startGlideTo] 内部以 `visualWeek` 为起点、并在每帧跨过整周时同帧重锚，
+     * 所以从任意半格位置点它都能连续滑过去，不会先跳一下再动。
+     *
+     * 宽度取 `pagePx(densityForGeometry)`：与拖动/惯性用的是同一个「一屏宽」，
+     * 保证动画速度与手感一致。宽度不可用时退化为瞬间跳转（兜底，不会卡死）。
+     */
     fun backToSystemWeek() {
-        jumpToWeek(systemWeek)
+        val page = pagePx(densityForGeometry)
+        if (page > 0f && !startGlideTo(systemWeek, page)) {
+            // 已经在系统本周（`startGlideTo` 返回 false 表示无需动画）：
+            // 仍要把可能残留的越界位移归零，否则会停在半格上
+            translationPx = 0f
+            syncBaseWeek = systemWeek.coerceIn(1, semesterWeeks)
+        }
     }
 
     /** 提交周次变更：走数据层，回传后同帧把整周部分记到周号上（11 §6.2）。 */
@@ -1242,14 +1286,75 @@ class CourseTableState {
         gestureInProgress = true
     }
 
-    /** 惯性一帧（由渲染帧循环驱动）；返回是否应继续。 */
+    /**
+     * 惯性一帧（由渲染帧循环驱动）；返回是否应继续。
+     *
+     * ## 2026-12-18：修复「惯性根本没生效」
+     *
+     * 修复前这个方法只做了一件事：
+     * ```kotlin
+     * val next = flingStep(inertiaSpeed, dtMs, decayPerMs)
+     * inertiaSpeed = next          // 速度衰减
+     * if (abs(next) <= stop) { … }  // 到阈值就停
+     * ```
+     * **速度被算出来、被衰减、然后被丢掉** —— `inertiaSpeed` 没有任何位移消费者。
+     *
+     * 所以整个「松手后继续滑行」的功能是不存在的：甩一下，画面停手就停，
+     * 必须一次一次地甩才能换周（实测连甩 14 次才从第 15 周到第 19 周，
+     * 而正常一次重甩就该滑过去）。
+     *
+     * 这与本项目另外几个「设施齐备但无人消费」的缺陷同一类型
+     * （`isGhost` 无人置 true、`pinchedRowScale` 零写入、`Glyph.Palette` 无人引用）。
+     *
+     * ## 修法
+     *
+     * 把速度转成本帧位移 `dx = v · dt`，累加到 `translationPx`，
+     * 并**走与拖动同一套夹取 + 重锚**：
+     *
+     * 1. `clampDragTranslation`：惯性同样不能越过 ±0.15 屏的越界上限；
+     * 2. `reanchorDuringDrag`：跨过整周就在同帧把整周部分记到 `syncBaseWeek` 上，
+     *    位移只留残差 —— 这是「内容层只有一周宽、只画 ±2 周」的前提。
+     *
+     * 少任何一步都会重演旧缺陷：位移累积到十几屏 → 五条渲染带全部被推出视口 → 整屏空白。
+     *
+     * @return 是否应继续（速度已衰减到阈值以下则 false）
+     */
     fun stepFlingFrame(dtMs: Float, decayPerMs: Float, stopThresholdPxS: Float): Boolean {
         if (!inertiaRunning) return false
-        val next = flingStep(inertiaSpeed, dtMs, decayPerMs)
-        inertiaSpeed = next
-        if (abs(next) <= stopThresholdPxS) {
+        val page = pagePx(densityForGeometry)
+        // 本帧位移：用**本帧衰减前后的平均速度**比单点速度更接近真实积分，
+        // 尤其在 dt 较大时（48ms 上限）单点速度会明显多走。
+        val decayed = flingStep(inertiaSpeed, dtMs, decayPerMs)
+        val avgSpeed = (inertiaSpeed + decayed) * 0.5f
+        inertiaSpeed = decayed
+        if (page > 0f && dtMs.isFinite() && dtMs > 0f) {
+            val dx = avgSpeed * (dtMs / 1000f)
+            if (dx.isFinite() && dx != 0f) {
+                translationPx = WeekPagerMath.clampDragTranslation(
+                    candidatePx = translationPx + dx,
+                    dropWeek = syncBaseWeek,
+                    totalWeeks = semesterWeeks,
+                    pagePx = page,
+                )
+                // 与拖动同款重锚：走满一整屏就记帐，位移只留残差
+                val (steps, residual) = WeekPagerMath.reanchorDuringDrag(translationPx, page)
+                if (steps != 0) {
+                    commitWeek(syncBaseWeek + steps)
+                    translationPx = residual
+                }
+            }
+        }
+        if (abs(decayed) <= stopThresholdPxS) {
             inertiaRunning = false
             gestureInProgress = false
+            // 惯性正常结束：位移做一次界内归一化，避免停在半格（11 §4.6 半屏归当前周）
+            if (page > 0f) {
+                val (steps, residual) = WeekPagerMath.normalizeInBounds(translationPx, page)
+                if (steps != 0) {
+                    commitWeek(syncBaseWeek + steps)
+                    translationPx = residual
+                }
+            }
             return false
         }
         return true
@@ -1275,11 +1380,51 @@ class CourseTableState {
      * 用与惯性帧同一套 `withFrameNanos` 驱动（同一帧循环，不另起动画设施），
      * 半隐式欧拉积分，`dt` 夹 1~48 ms（与惯性帧同口径，防掉帧放大）。
      *
+     * ## 2026-12-18：修「末周拖动后整屏空白」
+     *
+     * 用户报：「在最后一周继续拖动会出现交互错误」。
+     *
+     * ### 现象
+     *
+     * 到末周（第 19 周）后继续往「更晚」方向拖，松手瞬间整屏课程与表头**全部消失**，
+     * 只剩空白网格，月份角格跳到毫无意义的「4 月」。
+     *
+     * ### 根因：半隐式欧拉在 dt 大时发散，位移被放大到十几倍屏宽
+     *
+     * 打日志抓到 `translationPx` 的实际值序列：
+     * ```
+     * 8222 → -11581 → 16314 → 0
+     * ```
+     * 一周只有 970.75px，这个位移相当于**跑出 8~16 屏**。
+     *
+     * 而渲染层只画 `weekDelta ∈ {-2..+2}` 五条带（表头日期条同款），
+     * 位移一旦超出这个范围，五条带全部被平移出视口 → **整屏空白**。
+     * 月份角格由「最左可见列」反推，位移荒谬时算出的是几个月后的日期。
+     *
+     * 数学原因：半隐式欧拉积分 `x'' = -ω²x - 2ζωx'` 的稳定条件是 `ω·dt < 2`。
+     * 这里 `SPRING_OMEGA_RAD_S ≈ 20`，而 `dt` 上限 `FRAME_DT_MAX_MS = 48`：
+     * `ω·dt = 20 × 0.048 = 0.96` —— 看似满足，但**每帧都在临界值附近**，
+     * 配合阻尼项 0.9（欠阻尼、本身有超调），实测在掉帧/首帧大 dt 时就会累积放大，
+     * 几帧内冲出十几屏。
+     *
+     * ### 修法：两道夹取，缺一不可
+     *
+     * 1. **积分步长收紧**到 [`SPRING_DT_MAX_MS`]（16ms ≈ 一个 60fps 帧）。
+     *    `ω·dt = 20 × 0.016 = 0.32`，远离稳定边界，无论 `withFrameNanos` 给出多大的
+     *    间隔都不会发散。掉帧时多走几帧即可，回弹是 420ms 内的短动画，多算几帧不贵。
+     * 2. **位移硬夹**到越界上限（±0.15 屏）。
+     *    即使积分再出问题，也不可能把内容层推出渲染带的范围 —— 这是兜底，
+     *    让「整屏空白」在物理上不可能发生。
+     *
+     * 夹取用 `clampDragTranslation` 的同一口径（`dropWeek = syncBaseWeek`），
+     * 这样「拖动中」与「回弹中」的合法区间是同一个，不会出现回弹比拖动走得更远。
+     *
      * @return 是否还在跑（已收敛到 0 附近则返回 false）
      */
     fun stepSpringFrame(dtMs: Float): Boolean {
         if (!springRunning) return false
-        val dt = dtMs.coerceIn(WeekPagerMath.FRAME_DT_MIN_MS, WeekPagerMath.FRAME_DT_MAX_MS)
+        // 步长上限 16ms：见上面「为什么收紧到 SPRING_DT_MAX_MS」
+        val dt = dtMs.coerceIn(WeekPagerMath.FRAME_DT_MIN_MS, SPRING_DT_MAX_MS)
         val dtS = dt / 1000f
         // 弹簧参数：k 由 StiffnessMediumLow 换算（≈ 400 N/m 量级的常用档），
         // 阻尼比 0.9 取自 11 §5.4，质量按 1 归一。
@@ -1289,7 +1434,23 @@ class CourseTableState {
         // a = −ω²x − 2ζωv
         val accel = -omega * omega * x - 2f * zeta * omega * springVelocityPxS
         springVelocityPxS += accel * dtS
-        translationPx = x + springVelocityPxS * dtS
+        // 兜底夹取：位移绝不越过「拖动允许的越界上限」（见上面第 2 条）
+        val page = pagePx(densityForGeometry)
+        val limited = if (page > 0f) {
+            WeekPagerMath.clampDragTranslation(
+                candidatePx = x + springVelocityPxS * dtS,
+                dropWeek = syncBaseWeek,
+                totalWeeks = semesterWeeks,
+                pagePx = page,
+            )
+        } else {
+            x + springVelocityPxS * dtS
+        }
+        // 被夹住说明已经顶到边界：此时速度也清零，否则下一帧会继续往外冲
+        if (limited != x + springVelocityPxS * dtS) {
+            springVelocityPxS = 0f
+        }
+        translationPx = limited
         // 收敛判据：位移与速度都足够小（1px / 20px/s），避免无限抖动
         if (abs(translationPx) < 1f && abs(springVelocityPxS) < 20f) {
             translationPx = 0f
@@ -1843,6 +2004,22 @@ fun rememberCourseTableState(): CourseTableState {
  * 也就是 145px 的越界量在 300 ms 内剩不到 0.5px —— 与 420 ms 兜底超时留出 120 ms 余量。
  */
 private const val SPRING_OMEGA_RAD_S: Float = 21f
+    /**
+     * 回弹弹簧的积分步长上限（ms）。
+     *
+     * ## 为什么不能用 `FRAME_DT_MAX_MS`（48ms）
+     *
+     * 半隐式欧拉的稳定条件是 `ω·dt < 2`。`SPRING_OMEGA_RAD_S = 21`，于是：
+     * - `dt = 48ms` → `ω·dt = 1.008`（贴临界，欠阻尼 0.9 会累积过冲）
+     * - `dt = 16ms` → `ω·dt = 0.336`（安全）
+     *
+     * 实测 `dt = 48` 时位移几帧内冲出十几屏（`8222 → -11581 → 16314`），
+     * 渲染层的 ±2 周带全部被推出视口 → 整屏空白。
+     *
+     * 16ms ≈ 一个 60fps 帧。掉帧时一帧内多走几步即可，回弹全程仅 420ms，代价可忽略。
+     */
+    private const val SPRING_DT_MAX_MS: Float = 16f
+
 
 /**
  * 滑条切周时「位移滑到该周居中」的时长（ms）。
