@@ -28,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import com.workspace.timetable.ui.tokens.Tokens
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 
 /**
  * 计划日程设置页（`文档/22_计划设置.md`）。
@@ -418,7 +420,12 @@ private fun SettingDropdownRow(
             )
             Spacer(Modifier.width(Tokens.Dim.space2))
             // 行尾必须是 ▾ 而不是 ›：› 表示跳页、▾ 表示就地弹层（22 §9-18）
-            Text(text = "▾", style = Tokens.Type.caption, color = Tokens.Color.iconSecondary)
+            GlyphIcon(
+                glyph = Glyph.ChevronDownSmall,
+                size = Tokens.Dim.iconSm,
+                tint = Tokens.Color.iconSecondary,
+                contentDescription = null,
+            )
         }
         // 浮层锚定到触发的那一行：就地展开在其下方，不用整窗坐标（22 §9-19）
         if (expanded) {
@@ -457,7 +464,12 @@ private fun SettingDropdownRow(
                             modifier = Modifier.weight(1f),
                         )
                         if (index == selectedIndex) {
-                            Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.primary)
+                            GlyphIcon(
+                                glyph = Glyph.Check,
+                                size = Tokens.Dim.iconSm,
+                                tint = Tokens.Color.primary,
+                                contentDescription = null,
+                            )
                         }
                     }
                 }

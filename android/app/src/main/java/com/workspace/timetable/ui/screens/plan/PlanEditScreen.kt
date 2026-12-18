@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import com.workspace.timetable.ui.tokens.Course
 import com.workspace.timetable.ui.tokens.Tokens
 import java.time.LocalDate
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 
 /**
  * 计划日程编辑页（`文档/21_计划编辑.md`，全库最长一份）。
@@ -1029,7 +1031,12 @@ private fun DeliverableGroup(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (item.done) {
-                        Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.onAccent)
+                        GlyphIcon(
+                            glyph = Glyph.Check,
+                            size = Tokens.Dim.iconSm,
+                            tint = Tokens.Color.onAccent,
+                            contentDescription = null,
+                        )
                     }
                 }
                 Text(

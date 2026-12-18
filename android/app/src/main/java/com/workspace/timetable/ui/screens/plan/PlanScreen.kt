@@ -51,6 +51,8 @@ import com.workspace.timetable.ui.nav.PlanSettingsRoute
 import com.workspace.timetable.ui.nav.ProjectListRoute
 import com.workspace.timetable.ui.tokens.Tokens
 import java.time.LocalDate
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 
 /**
  * 计划日程页 — 主标签页「计划」的落地页（`文档/20_计划页.md`）。
@@ -1295,7 +1297,12 @@ private fun ProjectCardItem(
                 overflow = TextOverflow.Ellipsis,
             )
             if (row.isComplete) {
-                Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.success)
+                GlyphIcon(
+                    glyph = Glyph.Check,
+                    size = Tokens.Dim.iconSm,
+                    tint = Tokens.Color.success,
+                    contentDescription = null,
+                )
                 Spacer(Modifier.width(Tokens.Dim.space1))
             }
             Text(

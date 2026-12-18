@@ -42,6 +42,8 @@ import com.workspace.timetable.ui.nav.TodoEditRoute
 import com.workspace.timetable.ui.tokens.Tokens
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 
 /**
  * 长期工程页 / 工程详情页（`文档/23_工程详情.md`，`ProjectListRoute`）。
@@ -730,7 +732,12 @@ private fun ProjectHeaderCard(
             }
             if (isComplete) {
                 Spacer(Modifier.width(Tokens.Dim.space2))
-                Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.success)
+                GlyphIcon(
+                    glyph = Glyph.Check,
+                    size = Tokens.Dim.iconSm,
+                    tint = Tokens.Color.success,
+                    contentDescription = null,
+                )
             }
         }
         // 读数行（23 §3.3）：手动只写「N%」，不写分子分母
@@ -945,7 +952,12 @@ private fun TodoRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (item.done) {
-                        Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.onAccent)
+                        GlyphIcon(
+                            glyph = Glyph.Check,
+                            size = Tokens.Dim.iconSm,
+                            tint = Tokens.Color.onAccent,
+                            contentDescription = null,
+                        )
                     }
                 }
             }
@@ -1092,7 +1104,12 @@ private fun DeliverableSubGroup(
                         contentAlignment = Alignment.Center,
                     ) {
                         if (item.done) {
-                            Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.onAccent)
+                            GlyphIcon(
+                                glyph = Glyph.Check,
+                                size = Tokens.Dim.iconSm,
+                                tint = Tokens.Color.onAccent,
+                                contentDescription = null,
+                            )
                         }
                     }
                 }
@@ -1246,7 +1263,12 @@ private fun CandidateRow(candidate: CandidateModel, selected: Boolean, onClick: 
             contentAlignment = Alignment.Center,
         ) {
             if (selected) {
-                Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.onAccent)
+                GlyphIcon(
+                    glyph = Glyph.Check,
+                    size = Tokens.Dim.iconSm,
+                    tint = Tokens.Color.onAccent,
+                    contentDescription = null,
+                )
             }
         }
         Spacer(Modifier.width(Tokens.Dim.space3))

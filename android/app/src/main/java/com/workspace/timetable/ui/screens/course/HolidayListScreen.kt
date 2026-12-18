@@ -20,6 +20,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +36,8 @@ import androidx.compose.ui.Modifier
 import com.workspace.timetable.ui.common.Glyph
 import com.workspace.timetable.ui.common.GlyphIcon
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,6 +69,7 @@ import java.util.Calendar
  * 上限 30 天；名称上限 20 字（达 20 时出「20/20」计数）；删除无撤销；
  * 同一时间表同一日期只允许一条。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HolidayListScreen(
     year: Int = 0,
@@ -138,66 +144,80 @@ fun HolidayListScreen(
             }
 
             else -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = Tokens.Dim.pagePadding),
+                // ── 列表：年份标题用列表自身的 stickyHeader 吸顶 ─────────────────
+                //
+                // `05 §1.6` 硬规则：**吸顶必须用列表自身的吸顶表头能力，不得自己算偏移**。
+                // 原来这里是 `Column + verticalScroll` + 手写的年份 `Text`，
+                // 效果是「滚两屏就再也看不到这是哪一年」（`16 §2.2` / L350 第 11 条）。
+                // `verticalScroll` 里做不出吸顶，所以整体换成 `LazyColumn`。
+                //
+                // 底部内边距 20dp（`16 §2.2` 容器）。
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = Tokens.Dim.space6),
                 ) {
                     state.groups.forEach { group ->
-                        // 年份标题：40dp、不可折叠、无箭头
-                        Text(
-                            text = group.title,
-                            style = Tokens.Type.title,
-                            color = Tokens.Color.textPrimary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = YEAR_HEADER_HEIGHT)
-                                .padding(top = Tokens.Dim.space3),
-                        )
-                        Spacer(Modifier.height(Tokens.Dim.space1))
-                        SecCard(padding = Tokens.Dim.space0) {
-                            group.rows.forEachIndexed { index, row ->
-                                if (index > 0) SecDivider()
-                                HolidayRowView(
-                                    row = row,
-                                    isToday = isToday(row.date),
-                                    onDelete = { state = state.copy(deleteTargetId = row.id) },
-                                )
-                            }
+                        stickyHeader(key = "y-${group.year}") {
+                            HolidayYearHeader(title = group.title)
                         }
-                        Spacer(Modifier.height(Tokens.Dim.space4))
+                        item(key = "c-${group.year}") {
+                            // 年份标题到卡片 4dp（`16 §2.2`）
+                            Spacer(Modifier.height(Tokens.Dim.space1))
+                            Column(Modifier.padding(horizontal = Tokens.Dim.pagePadding)) {
+                                SecCard(padding = Tokens.Dim.space0) {
+                                    group.rows.forEachIndexed { index, row ->
+                                        if (index > 0) SecDivider()
+                                        HolidayRowView(
+                                            row = row,
+                                            isToday = isToday(row.date),
+                                            onDelete = {
+                                                state = state.copy(deleteTargetId = row.id)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            // 组间间距 16dp（`16 §2.2`）
+                            Spacer(Modifier.height(Tokens.Dim.space4))
+                        }
                     }
 
-                    // 页尾说明行
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(Tokens.Dim.radiusXs))
-                            .background(Tokens.Color.bgSubtle)
-                            .padding(horizontal = Tokens.Dim.space5, vertical = Tokens.Dim.space3),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = state.footerText,
-                            style = Tokens.Type.caption,
-                            color = Tokens.Color.textTertiary,
-                        )
+                    // 页尾说明行（`16 §2.2`：高 44dp、浅底、圆角 6dp、12sp 三级色居中）
+                    item(key = "footer") {
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = Tokens.Dim.pagePadding)
+                                .fillMaxWidth()
+                                .heightIn(min = FOOTER_NOTE_HEIGHT)
+                                .clip(RoundedCornerShape(Tokens.Dim.radiusXs))
+                                .background(Tokens.Color.bgSubtle)
+                                .padding(horizontal = Tokens.Dim.space5),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = state.footerText,
+                                style = Tokens.Type.caption,
+                                color = Tokens.Color.textTertiary,
+                            )
+                        }
                     }
 
                     // 达上限警示行
                     if (state.atLimit) {
-                        Text(
-                            text = HolidayText.LIMIT_HINT,
-                            style = Tokens.Type.caption,
-                            color = Tokens.Color.warning,
-                            modifier = Modifier.padding(
-                                horizontal = Tokens.Dim.space5,
-                                vertical = Tokens.Dim.space3,
-                            ),
-                        )
+                        item(key = "limit") {
+                            Text(
+                                text = HolidayText.LIMIT_HINT,
+                                style = Tokens.Type.caption,
+                                color = Tokens.Color.warning,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = Tokens.Dim.pagePadding,
+                                        vertical = Tokens.Dim.space3,
+                                    ),
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(Tokens.Dim.space6))
                 }
             }
         }
@@ -580,6 +600,62 @@ private fun NameDialog(
     }
 }
 
+// ── 年份标题（吸顶）────────────────────────────────────────────────────────
+
+/**
+ * 年份分组头，`stickyHeader` 的载体。
+ *
+ * ## 三件事都必须做对（`16 §2.2` / `L664` 易错第 14 条）
+ *
+ * 1. **不透明底**：吸顶时下面还有行在滚动，半透明会让文字透上来叠成两层。
+ *    所以底色用 `colorBgPage`（页面底色），不用任何带 alpha 的颜色。
+ * 2. **下沿 1dp 线常驻**：用 `drawBehind` 画，不用 `Divider` 组件 ——
+ *    后者会参与布局高度，把 40dp 顶成 41dp；而线要在吸顶与不吸顶时都在。
+ * 3. **固定 40dp**：不是 `heightIn(min=)`。用最小高会让「计数变成两位数」时
+ *    高度跳动，吸顶过程中会看到标题上下抖。
+ *
+ * 右侧**无箭头**：年份组不可折叠（与课程清单的星期组头不同，那个有 `▾`）。
+ *
+ * ## 为什么高度要 padding 在内部
+ *
+ * 外层锁 `height(40.dp)`，左右 `padding(horizontal = pagePadding)` 加在内部 Box 上。
+ * 若把 padding 加在外层 modifier 链的 `height` 之前，可用高度会变成 40dp 减去内边距，
+ * 文字垂直居中就会偏上。
+ */
+@Composable
+private fun HolidayYearHeader(title: String) {
+    // `drawBehind` 的 lambda 是 `DrawScope`，不是 Composable 上下文 ——
+    // 其中任何 `Tokens.*` 读取都会编译失败（它们全是 @Composable getter）。
+    // 所以颜色与线宽必须在进入 drawBehind 之前取好。
+    val dividerColor = Tokens.Color.divider
+    val borderWidth = Tokens.Dim.borderWidth
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 不透明底：吸顶时必须挡住下面滚过的行
+            .background(Tokens.Color.bgPage)
+            .drawBehind {
+                drawLine(
+                    color = dividerColor,
+                    start = Offset(0f, size.height),
+                    end = Offset(size.width, size.height),
+                    // DrawScope 本身是 Density，可以直接 toPx()
+                    strokeWidth = borderWidth.toPx(),
+                )
+            }
+            .height(YEAR_HEADER_HEIGHT)
+            .padding(horizontal = Tokens.Dim.pagePadding),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            text = title,
+            style = Tokens.Type.title,
+            color = Tokens.Color.textPrimary,
+        )
+    }
+}
+
+
 // ── 日期工具 ────────────────────────────────────────────────────────────────
 
 /** 某月 1 号前面要空几格（周一为第 0 格）。 */
@@ -599,6 +675,7 @@ private fun daysInMonth(year: Int, month: Int): Int {
 
 private val HOLIDAY_ROW_HEIGHT = 64.dp
 private val YEAR_HEADER_HEIGHT = 40.dp
+private val FOOTER_NOTE_HEIGHT = 44.dp
 private val DATE_SEG_WIDTH = 96.dp
 private val CAL_ARROW_HIT = 44.dp
 private val CAL_CELL_HEIGHT = 40.dp

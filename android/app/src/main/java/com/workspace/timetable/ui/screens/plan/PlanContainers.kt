@@ -37,6 +37,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.workspace.timetable.ui.common.sheetEnterSlide
 import com.workspace.timetable.ui.tokens.Course
 import com.workspace.timetable.ui.tokens.Tokens
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 
 /**
  * 计划簇的容器、分割条、行手势与弹层。
@@ -307,7 +309,14 @@ internal fun NewProjectSheet(
                             .clickable { picked = key; onPickColor(key) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (on) Text(text = "✓", style = Tokens.Type.caption, color = Tokens.Color.onAccent)
+                        if (on) {
+                            GlyphIcon(
+                                glyph = Glyph.Check,
+                                size = Tokens.Dim.iconSm,
+                                tint = Tokens.Color.onAccent,
+                                contentDescription = null,
+                            )
+                        }
                     }
                 }
             }
@@ -404,7 +413,12 @@ internal fun PlanSheetRow(
             modifier = Modifier.weight(1f),
         )
         if (selected) {
-            Text(text = "✓", style = Tokens.Type.body, color = Tokens.Color.primary)
+            GlyphIcon(
+                glyph = Glyph.Check,
+                size = Tokens.Dim.iconMd,
+                tint = Tokens.Color.primary,
+                contentDescription = null,
+            )
         }
     }
 }

@@ -117,10 +117,11 @@ fun EduSchoolListScreen(
                 )
             }
             if (state.keyword.isNotEmpty()) {
-                Text(
-                    text = "✕",
-                    style = Tokens.Type.caption,
-                    color = Tokens.Color.iconSecondary,
+                GlyphIcon(
+                    glyph = Glyph.Close,
+                    size = SEARCH_CLEAR_HIT,
+                    tint = Tokens.Color.iconSecondary,
+                    contentDescription = "清除搜索",
                     modifier = Modifier
                         .size(SEARCH_CLEAR_HIT)
                         .clickable { state = state.copy(keyword = "") },

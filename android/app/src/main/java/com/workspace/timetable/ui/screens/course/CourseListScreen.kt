@@ -24,7 +24,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,6 +69,7 @@ import com.workspace.timetable.ui.tokens.Tokens
  *
  * 三套空态互不共用文案，且筛选空态**禁止**出现「添加课程」按钮（16 §9 第 6 条）。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CourseListScreen(
     weekDay: Int = 0,
@@ -162,58 +165,78 @@ fun CourseListScreen(
             }
 
             else -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = Tokens.Dim.pagePadding),
+                // ── 分组列表：组标题用 stickyHeader 吸顶 ──────────────────────────
+                //
+                // `05 §1.6`：**吸顶必须用列表自身的吸顶表头能力，不得自己算偏移**。
+                // `16 §2.2` / L350 第 11 条：长列表下翻时看不到当前是星期几，
+                // 只能靠回忆定位 —— 所以星期组标题必须吸在工具区下沿。
+                //
+                // 原来这里是 `Column + verticalScroll`，做不出吸顶；整体换成 `LazyColumn`。
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = Tokens.Dim.space4),
                 ) {
                     state.groups.forEach { group ->
-                        CourseGroupView(
-                            group = group,
-                            onToggleCollapse = {
-                                state = state.copy(
-                                    collapsedGroups = if (group.dayOfWeek in state.collapsedGroups) {
-                                        state.collapsedGroups - group.dayOfWeek
-                                    } else {
-                                        state.collapsedGroups + group.dayOfWeek
+                        stickyHeader(key = "h-${group.dayOfWeek}") {
+                            CourseGroupHeader(
+                                group = group,
+                                onToggleCollapse = {
+                                    state = state.copy(
+                                        collapsedGroups =
+                                        if (group.dayOfWeek in state.collapsedGroups) {
+                                            state.collapsedGroups - group.dayOfWeek
+                                        } else {
+                                            state.collapsedGroups + group.dayOfWeek
+                                        },
+                                    )
+                                },
+                            )
+                        }
+                        // 折叠只影响渲染，不影响页尾统计（`16 §6.1`）
+                        if (!group.collapsed) {
+                            item(key = "g-${group.dayOfWeek}") {
+                                CourseGroupBody(
+                                    group = group,
+                                    onRowClick = { row ->
+                                        onNavigate(
+                                            CourseSecRoutes.courseEdit(
+                                                courseId = row.id,
+                                                mode = "edit",
+                                            ),
+                                        )
+                                    },
+                                    onRowLongClick = { row ->
+                                        state = state.copy(pendingDeleteId = row.id)
                                     },
                                 )
-                            },
-                            onRowClick = { row ->
-                                onNavigate(CourseSecRoutes.courseEdit(courseId = row.id, mode = "edit"))
-                            },
-                            onRowLongClick = { row -> state = state.copy(pendingDeleteId = row.id) },
-                        )
-                        Spacer(Modifier.height(Tokens.Dim.space3))
+                                // 组间间距 12dp
+                                Spacer(Modifier.height(Tokens.Dim.space3))
+                            }
+                        }
                     }
 
-                    // 页尾统计
-                    //
-                    // D59：改成**灰底圆角胶囊**。原工程 `FooterStat`
-                    // （`CourseListScreen.kt:649-662`）是
-                    // `bgSubtle` 底 + `radiusSm` 圆角 + 44dp 高 + 左右 `pagePadding`
-                    // + 上下 `space4`；本工程此前只是一行纯文字，没有底色块。
-                    // 实测截图对比：原工程是页尾一块灰条，新工程是一行悬空的灰字。
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = Tokens.Dim.pagePadding,
-                                end = Tokens.Dim.pagePadding,
-                                top = Tokens.Dim.space4,
-                                bottom = Tokens.Dim.space4,
+                    // 页尾统计：灰底圆角胶囊（`16 §2.2`，对齐原工程 `FooterStat`）
+                    item(key = "footer") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = Tokens.Dim.pagePadding,
+                                    end = Tokens.Dim.pagePadding,
+                                    top = Tokens.Dim.space4,
+                                    bottom = Tokens.Dim.space4,
+                                )
+                                .height(FOOTER_HEIGHT)
+                                .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+                                .background(Tokens.Color.bgSubtle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = state.footerText,
+                                style = Tokens.Type.caption,
+                                color = Tokens.Color.textTertiary,
                             )
-                            .height(FOOTER_HEIGHT)
-                            .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
-                            .background(Tokens.Color.bgSubtle),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = state.footerText,
-                            style = Tokens.Type.caption,
-                            color = Tokens.Color.textTertiary,
-                        )
+                        }
                     }
                 }
             }
@@ -420,7 +443,13 @@ private fun FilterCapsule(text: String, active: Boolean, onClick: () -> Unit) {
             color = if (active) Tokens.Color.primary else Tokens.Color.textSecondary,
         )
         Spacer(Modifier.width(Tokens.Dim.space1))
-        Text(text = "▾", style = Tokens.Type.captionXs, color = Tokens.Color.iconSecondary)
+        // 行尾是 ▾ 不是 ›：› 表示跳页、▾ 表示就地弹层（05 §1.5）
+        GlyphIcon(
+            glyph = Glyph.ChevronDownSmall,
+            size = Tokens.Dim.iconSm,
+            tint = Tokens.Color.iconSecondary,
+            contentDescription = null,
+        )
     }
 }
 
@@ -461,65 +490,71 @@ private fun DropdownItem(text: String, selected: Boolean, onClick: () -> Unit) {
 
 // ── 分组与行 ────────────────────────────────────────────────────────────────
 
+/**
+ * 星期组标题（吸顶载体）。
+ *
+ * 40dp、可点折叠、箭头随状态翻转；计数与标题**同色同字重同字号**（`C-11` 硬规则）。
+ *
+ * ## 为什么必须有不透明底
+ *
+ * 原工程这个标题**没有底色**，靠外层白色卡片兜底；一旦挂到 `stickyHeader` 上，
+ * 底下滚过的课程行会直接透过标题显出来，字叠字。
+ * 这里显式铺 `colorBgPage`（页面底色），与节假日页年份标题同一处理。
+ */
 @Composable
-private fun CourseGroupView(
+private fun CourseGroupHeader(
     group: CourseGroupUi,
     onToggleCollapse: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 吸顶时必须不透明
+            .background(Tokens.Color.bgPage)
+            .height(GROUP_HEADER_HEIGHT)
+            .clickable(onClick = onToggleCollapse)
+            .padding(horizontal = Tokens.Dim.pagePadding),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = group.title,
+            style = Tokens.Type.title,
+            color = Tokens.Color.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        // 箭头由**矢量图标**承载（D59）：字符 `›` / `⌄` 的方向、粗细、基线
+        // 都取决于系统字体，实测与原工程的 `^` 完全不同。
+        GlyphIcon(
+            glyph = Glyph.ChevronDown,
+            size = Tokens.Dim.iconMd,
+            tint = Tokens.Color.iconSecondary,
+            contentDescription = null,
+            expanded = !group.collapsed,
+        )
+    }
+}
+
+/**
+ * 星期组内容（课程行）。
+ *
+ * `D59`：**没有卡片外壳、没有行间分隔线**。
+ * 原工程 `CourseRow` 直接铺在页面底色上，唯一视觉锚点是「左 3dp 满高色条」
+ * （`P-16 §6`）；行与行之间靠 72dp 行高本身留白。
+ * 多一层白卡会让页面变成「一叠卡片」，与原工程「一条条清单」的观感差别明显。
+ */
+@Composable
+private fun CourseGroupBody(
+    group: CourseGroupUi,
     onRowClick: (CourseRowUi) -> Unit,
     onRowLongClick: (CourseRowUi) -> Unit,
 ) {
-    Column {
-        // 组标题：40dp、可点折叠、箭头方向随状态翻转
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(GROUP_HEADER_HEIGHT)
-                .clickable(onClick = onToggleCollapse),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = group.title,
-                style = Tokens.Type.title,
-                color = Tokens.Color.textPrimary,
+    Column(Modifier.padding(horizontal = Tokens.Dim.pagePadding)) {
+        group.rows.forEach { row ->
+            CourseRowView(
+                row = row,
+                onClick = { onRowClick(row) },
+                onLongClick = { onRowLongClick(row) },
             )
-            Spacer(Modifier.weight(1f))
-            // D59：箭头由**字符** `"›"` / `"⌄"` 改成矢量图标。
-            //
-            // 原来那两个字形的方向、粗细、基线全都取决于系统字体，实测截图里
-            // 折叠态是一个「›」（斜的），与原工程的 `^` 完全不同。
-            // 原工程 `WkChevronDown(expanded = !collapsed)` 用同一个图标翻转顶点，
-            // 本工程 `GlyphIcon` 现在也有 `expanded` 参数，照同一口径调用。
-            GlyphIcon(
-                glyph = Glyph.ChevronDown,
-                size = Tokens.Dim.iconMd,
-                tint = Tokens.Color.iconSecondary,
-                contentDescription = null,
-                expanded = !group.collapsed,
-            )
-        }
-
-        // 折叠只影响渲染，不影响页尾统计（16 §6.1）
-        if (!group.collapsed) {
-            // ── D59：去掉 `SecCard` 卡片外壳与行间分隔线 ──────────────────────
-            //
-            // 原来这里是 `SecCard(padding = space0) { rows.forEachIndexed { …
-            // if (index > 0) SecDivider() … } }`，于是每组课被包进一张**白底带描边的
-            // 圆角卡片**、行与行之间有横线。
-            //
-            // 原工程 `CourseListScreen.kt:551-592` 的 `CourseRow` **没有卡片外壳**：
-            // 行直接铺在页面底色上，唯一的视觉锚点是「左 3dp 满高色条」
-            // （原工程注释：「左 3dp 满高色条是清单与网格的唯一视觉锚点，P-16 §6」）。
-            // 行与行之间也没有分隔线，靠 72dp 行高本身留白。
-            //
-            // 多一层卡片会让页面变成「一叠卡片」，与原工程「一条条清单」的观感差别明显
-            // （实测截图对比：原工程是白页面上浮着彩色竖条，新工程是灰页面上叠白卡片）。
-            group.rows.forEach { row ->
-                CourseRowView(
-                    row = row,
-                    onClick = { onRowClick(row) },
-                    onLongClick = { onRowLongClick(row) },
-                )
-            }
         }
     }
 }
