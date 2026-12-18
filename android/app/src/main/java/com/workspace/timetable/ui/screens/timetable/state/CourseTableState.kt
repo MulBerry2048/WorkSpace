@@ -176,6 +176,30 @@ class CourseTableState {
     }
 
     /**
+     * 周卡「跳转到」弹层是否打开（D73）。
+     *
+     * ## 为什么需要这个状态
+     *
+     * 周卡上「跳转到」这个文字按钮原来接成
+     * `toggleWeekCard(false)` + `jumpToWeek(visualWeek)` —— 关掉卡片、跳到**当前周**，
+     * 也就是点了等于没动。注释写的「复用抽屉里的周次选择」从未实现。
+     *
+     * 原工程 `CourseTableScreen.kt:5238` 是 `weekPickerOpen = true` 开一个
+     * 「跳转到第几周」弹层：周次胶囊六枚一行、末行补空位、底部「共 N 周」、
+     * 未设开学时间时补一句「还没设置开学时间，第 1 周从本周算起」。
+     * 这里补同样的能力。
+     *
+     * **函数名避开 `set` 前缀**：理由同 [toggleWeekCard]。
+     */
+    var weekPickerOpen: Boolean by mutableStateOf(false)
+        private set
+
+    /** 开/关周次选择弹层。 */
+    fun toggleWeekPicker(open: Boolean) {
+        weekPickerOpen = open
+    }
+
+    /**
      * 写入学期锚点（第 1 周第一天的绝对日期）。
      *
      * **函数名必须避开 `set` 前缀**：`var semesterAnchor by mutableStateOf(...)` 在 JVM 层

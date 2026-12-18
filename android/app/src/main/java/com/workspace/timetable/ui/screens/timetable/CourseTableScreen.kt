@@ -46,6 +46,13 @@ import com.workspace.timetable.ui.screens.timetable.state.rememberCourseTableSta
 import com.workspace.timetable.ui.tokens.Tokens
 import kotlinx.coroutines.launch
 import com.workspace.timetable.ui.tokens.runtimeDims
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.workspace.timetable.ui.screens.course.uikit.SecDialog
+import androidx.compose.material3.Text
 
 /**
  * 课表页主入口（`CourseTableRoute`，主标签页，10/11/12 三份文档）。
@@ -251,11 +258,16 @@ fun CourseTableScreen(
                     },
                     onBackToThisWeek = { state.backToSystemWeek() },
                     onOpenWeekPicker = {
-                        // 「跳转到」：本工程没有独立的周选择弹层，
-                        // 复用抽屉里的周次选择（原工程 `onOpenWeekPicker` 也是开弹层，
-                        // 但那个弹层只做一件事——选周；这里用抽屉承载同样能力）。
+                        // 「跳转到」真的开一个周次选择弹层（D73）。
+                        //
+                        // 原来这里是 `toggleWeekCard(false)` + `jumpToWeek(state.visualWeek)`
+                        // —— `visualWeek` 就是用户此刻看着的那一周，于是「点了等于没动」，
+                        // 而注释声称「复用抽屉里的周次选择」，抽屉压根没打开。
+                        //
+                        // 原工程 `CourseTableScreen.kt:5238` 是 `weekPickerOpen = true`，
+                        // 弹层标题「跳转到第几周」。这里对齐同一行为。
                         state.toggleWeekCard(false)
-                        state.jumpToWeek(state.visualWeek)
+                        state.toggleWeekPicker(true)
                     },
                     onOpenDrawer = {
                         state.toggleWeekCard(false)
@@ -375,6 +387,20 @@ fun CourseTableScreen(
             DiscardNoteDialog(
                 onConfirm = { state.confirmDiscardNote() },
                 onCancel = { state.cancelDiscardNote() },
+            )
+        }
+
+        // 周次选择：周卡「跳转到」的落点（D73）
+        if (state.weekPickerOpen) {
+            WeekPickerDialog(
+                totalWeeks = state.semesterWeeks,
+                currentWeek = state.visualWeek,
+                hasStartDate = state.semesterAnchor != null,
+                onPick = { week ->
+                    state.toggleWeekPicker(false)
+                    state.jumpToWeek(week)
+                },
+                onDismiss = { state.toggleWeekPicker(false) },
             )
         }
 
@@ -512,6 +538,98 @@ private fun CourseTableTopBar(
         actions = actions.take(3),
         onLeadingClick = onOpenDrawer,
     )
+}
+
+/**
+ * 周次选择弹层：周卡「跳转到」的落点（D73）。
+ *
+ * 对齐原工程 `CourseTableScreen.kt:5396-5452`。
+ *
+ * ## 布局约定（逐条来自原工程）
+ *
+ * - 标题「跳转到第几周」
+ * - 未设置开学时间时补一句「还没设置开学时间，第 1 周从本周算起」——
+ *   否则用户会以为「怎么第 1 周不是我想的那天」是自己选错了
+ * - 周次胶囊 **六枚一行**（`chunked(6)`）；末行不足六枚时补 `Spacer(weight(1f))`，
+ *   让每列宽度与前面几行**完全一致** —— 不补的话末行两枚会被拉宽，看着像两枚大按钮
+ * - 底部「共 N 周」
+ * - 单选「关闭」（点周次即跳走并关闭，不需要确认）
+ *
+ * ## 为什么选中态用 `currentWeek` 而不是第 1 周
+ *
+ * 用户点「跳转到」时，第一眼要找的是「我现在在哪一周」，选中态必须标出它。
+ * 这里传进来的 `currentWeek` 是 `state.visualWeek`（用户此刻看得见的那一周），
+ * 不是异步回传的 `currentWeek` 字段 —— 两者在翻页动画期间会短暂不一致（11 §10.6）。
+ */
+@Composable
+private fun WeekPickerDialog(
+    totalWeeks: Int,
+    currentWeek: Int,
+    hasStartDate: Boolean,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val total = totalWeeks.coerceIn(1, 30)
+    SecDialog(
+        title = "跳转到第几周",
+        body = if (hasStartDate) null else "还没设置开学时间，第 1 周从本周算起",
+        rightText = "关闭",
+        onRight = onDismiss,
+        onDismiss = onDismiss,
+        extraContent = {
+            Column(Modifier.fillMaxWidth()) {
+                (1..total).chunked(6).forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space2),
+                    ) {
+                        row.forEach { week ->
+                            WeekPickerCell(
+                                week = week,
+                                selected = week == currentWeek,
+                                onClick = { onPick(week) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        // 末行补空位，保持列宽一致
+                        repeat(6 - row.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                    Spacer(Modifier.height(Tokens.Dim.space2))
+                }
+                Text(
+                    text = "共 $total 周",
+                    style = Tokens.Type.caption,
+                    color = Tokens.Color.textTertiary,
+                )
+            }
+        },
+    )
+}
+
+/** 周次胶囊：选中=主色实底+反色字；未选=浅底+主文字色。 */
+@Composable
+private fun WeekPickerCell(
+    week: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .heightIn(min = Tokens.Dim.capsuleHeight)
+            .clip(RoundedCornerShape(Tokens.Dim.radiusSm))
+            .background(if (selected) Tokens.Color.primary else Tokens.Color.bgSubtle)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "$week",
+            style = Tokens.Type.bodyMedium,
+            color = if (selected) Tokens.Color.onAccent else Tokens.Color.textPrimary,
+        )
+    }
 }
 
 /** 底部提示条显示时长（2 秒）；「已删除」「已调整本周」都在这个时长后消失。 */

@@ -597,6 +597,18 @@ fun SecDialog(
      */
     thirdText: String? = null,
     onThird: () -> Unit = {},
+    /**
+     * 正文与按钮之间的自定义内容（D73）。
+     *
+     * 周次选择弹层需要一块「周次胶囊网格」，纯文字 `body` 装不下。
+     * 原工程用的是 `WkDialog(extraContent = { … })`（`CourseTableScreen.kt:5411`），
+     * 这里补同一个插槽，避免为了一个弹层另写一套 Dialog（那会丢掉本组件的
+     * 入场缩放、圆角、按钮配色与顺序约定）。
+     *
+     * 约定：`extraContent` 渲染在 `body` **之后**、按钮行**之前**；
+     * 自带上下间距时不要再套 `Spacer`，本组件已在两侧留了 `space4/space6`。
+     */
+    extraContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     Dialog(
         onDismissRequest = { if (dismissOnOutside) onDismiss() },
@@ -620,6 +632,10 @@ fun SecDialog(
             if (!body.isNullOrEmpty()) {
                 Spacer(Modifier.height(Tokens.Dim.space4))
                 Text(text = body, style = Tokens.Type.body, color = Tokens.Color.textSecondary)
+            }
+            if (extraContent != null) {
+                Spacer(Modifier.height(Tokens.Dim.space4))
+                extraContent()
             }
             Spacer(Modifier.height(Tokens.Dim.space6))
             Row(
