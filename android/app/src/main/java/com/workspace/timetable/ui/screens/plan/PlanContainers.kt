@@ -290,7 +290,11 @@ internal fun NewProjectSheet(
                         .clickable { picked = null; onPickColor(null) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "骰", style = Tokens.Type.caption, color = Tokens.Color.textSecondary)
+                    GlyphIcon(
+                        glyph = Glyph.Dice,
+                        tint = Tokens.Color.textSecondary,
+                        contentDescription = "随机颜色",
+                    )
                 }
                 for (key in Course.contentKeys) {
                     val on = picked == key

@@ -93,7 +93,12 @@ fun EduSchoolListScreen(
                 .padding(horizontal = Tokens.Dim.space3),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = "⌕", style = Tokens.Type.caption, color = Tokens.Color.iconSecondary)
+            // 「⌕」是字符，字形随系统字体变；改用矢量 `Glyph.Search`（16dp）。
+            GlyphIcon(
+                glyph = Glyph.Search,
+                tint = Tokens.Color.iconSecondary,
+                contentDescription = null,
+            )
             Spacer(Modifier.width(Tokens.Dim.space2))
             Box(modifier = Modifier.weight(1f)) {
                 BasicTextField(

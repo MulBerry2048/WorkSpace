@@ -235,6 +235,15 @@ class CourseTableState {
     var syncBaseWeek: Int by mutableStateOf(1)
         private set
 
+    /**
+     * 视口是否已经「对齐过本周」一次。
+     *
+     * 只在 [applyLoaded] 首帧用它做守卫：首帧把 `syncBaseWeek` 对齐到 `systemWeek`，
+     * 之后的重读（换周、删课）**不得**再动视口，否则用户滑到第 5 周删一门课，
+     * 视口会被拽回第 15 周。
+     */
+    private var weekInitialized: Boolean = false
+
     /** 横向位移 px：不归零的连续量（11 号文档开篇）。 */
     var translationPx: Float by mutableStateOf(0f)
         private set
@@ -1708,7 +1717,40 @@ class CourseTableState {
         this.periodCount = GridGeometry.clampPeriodCount(periodCount)
         this.semesterWeeks = semesterWeeks.coerceAtLeast(1)
         this.currentWeek = currentWeek.coerceIn(1, this.semesterWeeks)
-        this.syncBaseWeek = this.syncBaseWeek.coerceIn(1, this.semesterWeeks)
+
+        // ── 首次数据到齐时把视口对齐到「系统本周」 ──────────────────────────
+        //
+        // ## 修复的问题（2026-12-18 实测）
+        //
+        // `syncBaseWeek` 的初始值是 `mutableStateOf(1)`，而这里**原来只有一行
+        // `coerceIn(1, semesterWeeks)`** —— 那是「把 1 夹到合法范围」，
+        // 不是「对齐到本周」。于是：设了开学日 2026-09-07、今天是 2026-12-18，
+        // `systemWeek` 算出来是 15，但**课表页永远停在「第 1 周 / 9月7日」**，
+        // 要用户自己横滑 14 次才能看到当前周。
+        //
+        // 实测证据：灌好 22 门课后冷启动，课表页表头写「第 1 周」、日期行是 9月7-13日，
+        // 而**待办页正确显示「2026年12月18日 星期五」** —— 同一个库、同一天，
+        // 两个页面给出的「今天在第几周」不一致。待办页不受 `syncBaseWeek` 影响，
+        // 所以它是对的；错的只有课表页。
+        //
+        // ## 为什么必须加 `!weekInitialized` 守卫
+        //
+        // `applyLoaded` 不只首帧调，换周、删课后重读都会调（见 [applyAppearance] 的注释）。
+        // 若无条件对齐，用户滑到第 5 周、删掉一门课触发重读 → 视口被拽回第 15 周，
+        // 这是**比原缺陷更糟**的行为。所以只在对齐过一次之前执行。
+        //
+        // ## 为什么用 `systemWeek` 而不是 `currentWeek`
+        //
+        // 两参数在本页当前实现里同值（`DaoCourseTableDataSource` 都取自
+        // `WeekMath.weekIndexOf`），但语义不同：`currentWeek` 是「数据属于哪一周」，
+        // `systemWeek` 是「今天真实属于哪一周」。冷启动该对齐的是后者。
+        if (!weekInitialized) {
+            this.syncBaseWeek = systemWeek.coerceIn(1, this.semesterWeeks)
+            weekInitialized = true
+        } else {
+            this.syncBaseWeek = this.syncBaseWeek.coerceIn(1, this.semesterWeeks)
+        }
+
         this.systemWeek = systemWeek.coerceIn(1, this.semesterWeeks)
         this.systemWeekday = systemWeekday.coerceIn(1, 7)
         this.loading = false

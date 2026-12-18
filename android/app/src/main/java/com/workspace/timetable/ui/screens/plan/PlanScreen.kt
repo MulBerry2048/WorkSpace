@@ -788,7 +788,7 @@ private fun PlanTopSection(
                 } else if (plans.isEmpty() && ended.isEmpty()) {
                     // 两处都空才进空态，且不带「新建一条」按钮（20 §7）
                     PlanEmptyState(
-                        iconText = "↻",
+                        icon = Glyph.Refresh,
                         title = "还没有重复计划",
                         description = "重复发生的事放到这里，标记完成、记交付物都在这",
                         modifier = Modifier.weight(1f),
@@ -1066,7 +1066,7 @@ private fun PlanBottomSection(
                     PlanSkeletonRows()
                 } else if (rows.isEmpty()) {
                     PlanEmptyState(
-                        iconText = "☰",
+                        icon = Glyph.List,
                         title = "还没有长期工程",
                         description = "把要长期推进的事放这里，进度按待办和计划自动算",
                     )

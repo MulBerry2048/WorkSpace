@@ -139,9 +139,9 @@ ASCII 副本再跑。当 `subst` 不可用时（例如受限沙箱、或 `subst`
 
 | 项 | 值 |
 |---|---|
-| 测试类 | **30 个** |
-| 用例数 | **268 个** |
-| 通过情况 | **268 / 268，0 失败**（`failures=0 errors=0 skipped=0`） |
+| 测试类 | **32 个** |
+| 用例数 | **277 个** |
+| 通过情况 | **277 / 277，0 失败**（`failures=0 errors=0 skipped=0`） |
 | 验证时刻 | 2026-12-18 |
 | 凭证 | `TEST-com.workspace.timetable.*.xml` × 29（`android/app/build/test-results/testDebugUnitTest/`） |
 
@@ -152,31 +152,33 @@ ASCII 副本再跑。当 `subst` 不可用时（例如受限沙箱、或 `subst`
 | 3 | `AppInfoVersionTest` | 9 |
 | 4 | `CourseDragMathTest` | 41 |
 | 5 | `CourseScopeAlignmentTest` | 6 |
-| 6 | `CourseWeekFilterTest` | 5 |
-| 7 | `CsvImportTest` | 15 |
-| 8 | `DebugHookIsolationTest` | 3 |
-| 9 | `EduImportDedupTest` | 17 |
-| 10 | `EduImportRepositoryTest` | 21 |
-| 11 | `EduMergeSegmentsTest` | 11 |
-| 12 | `EventBusTest` | 10 |
-| 13 | `GlyphBackSizeTest` | 1 |
-| 14 | `ImportExpandAreaTest` | 5 |
-| 15 | `ImportPageMetricsTest` | 5 |
-| 16 | `ListStickyHeaderTest` | 5 |
-| 17 | `NoCharGlyphTest` | 2 |
-| 18 | `PlanInstanceDeleteContractTest` | 7 |
-| 19 | `PlanOverrideGroupingTest` | 7 |
-| 20 | `SettingsSliderStepTest` | 4 |
-| 21 | `ThemeEvaluationTest` | 10 |
-| 22 | `ThisWeekExceptionPlanTest` | 7 |
-| 23 | `TimelineDayLabelHitTest` | 14 |
-| 24 | `TimetableAppearanceTest` | 7 |
-| 25 | `TopBarBackIconTest` | 3 |
-| 26 | `WeekAnimATest` | 8 |
-| 27 | `WeekPickerTest` | 4 |
-| 28 | `WeekScrubHeaderTest` | 14 |
-| 29 | `ZfEncodeInpTest` | 4 |
-| 30 | `ZfKbParserTest` | 7 |
+| 6 | `CourseTableInitialWeekTest` | 4 |
+| 7 | `CourseWeekFilterTest` | 5 |
+| 8 | `CsvImportTest` | 15 |
+| 9 | `CurrentWeekFromStartDateTest` | 5 |
+| 10 | `DebugHookIsolationTest` | 3 |
+| 11 | `EduImportDedupTest` | 17 |
+| 12 | `EduImportRepositoryTest` | 21 |
+| 13 | `EduMergeSegmentsTest` | 11 |
+| 14 | `EventBusTest` | 10 |
+| 15 | `GlyphBackSizeTest` | 1 |
+| 16 | `ImportExpandAreaTest` | 5 |
+| 17 | `ImportPageMetricsTest` | 5 |
+| 18 | `ListStickyHeaderTest` | 5 |
+| 19 | `NoCharGlyphTest` | 2 |
+| 20 | `PlanInstanceDeleteContractTest` | 7 |
+| 21 | `PlanOverrideGroupingTest` | 7 |
+| 22 | `SettingsSliderStepTest` | 4 |
+| 23 | `ThemeEvaluationTest` | 10 |
+| 24 | `ThisWeekExceptionPlanTest` | 7 |
+| 25 | `TimelineDayLabelHitTest` | 14 |
+| 26 | `TimetableAppearanceTest` | 7 |
+| 27 | `TopBarBackIconTest` | 3 |
+| 28 | `WeekAnimATest` | 8 |
+| 29 | `WeekPickerTest` | 4 |
+| 30 | `WeekScrubHeaderTest` | 14 |
+| 31 | `ZfEncodeInpTest` | 4 |
+| 32 | `ZfKbParserTest` | 7 |
 
 复现：
 
@@ -184,8 +186,8 @@ ASCII 副本再跑。当 `subst` 不可用时（例如受限沙箱、或 `subst`
 powershell -NoProfile -ExecutionPolicy Bypass -File "tools\check\run-tests.ps1"
 ```
 
-> 验证时刻 **2026-12-18 12:36**：`TOTAL tests=267 executed=267 failures=0 errors=0 skipped=0`，
-> `gradle exit = 0`。日志在 `.superpowers/sdd/logs/run-tests-20261218-123604.log`。
+> 验证时刻 **2026-12-18 13:39**：`TOTAL tests=277 executed=277 failures=0 errors=0 skipped=0`，
+> `gradle exit = 0`。日志在 `.superpowers/sdd/logs/run-tests-20261218-133955.log`。
 >
 > 若 `subst` 不可用（受限沙箱、服务被禁用），改用 `tools\check\run-tests-ascii.ps1`：
 > 它用 `robocopy` 复制到系统临时目录的 ASCII 副本再跑，不依赖盘符映射，用例与判定逻辑相同。
@@ -283,7 +285,7 @@ sdk.dir=/path/to/Android/Sdk
 > 脚本在做两件事：①把工程目录临时 `subst` 成纯 ASCII 盘符再跑；②在执行数为 0 时退 `2`，
 > 不让「没跑」被当成「通过」（退出码：`0` 通过 / `1` 有失败 / `2` 零执行 / `3` 环境不成立）。
 >
-> **当前基线：30 个测试类 / 268 个用例，268/268 通过，0 失败**
+> **当前基线：32 个测试类 / 277 个用例，277/277 通过，0 失败**
 > 〔2026-12-18 实测，凭证 `TEST-com.workspace.timetable.*.xml` × 29〕。
 >
 > ```powershell
@@ -292,7 +294,7 @@ sdk.dir=/path/to/Android/Sdk
 >
 > > **历史结论的处置**：本条依次写过「47/57 全绿」「9 类 / 70 用例」「12 类 / 88 用例」，
 > > **三者均已作废**。用例规模随 D22~D32、P1~P4、D33~D44、D59~D80 各轮修复持续增长，
-> > 旧数字既非当前规模、也无当日执行凭证。**以 268/268 为准**；`build/` 不入库，
+> > 旧数字既非当前规模、也无当日执行凭证。**以 277/277 为准**；`build/` 不入库，
 > > 凭证 XML 不随仓库提供，请在本地按上述命令复跑后采信。
 >
 > > 〔2026-12-18 说明〕本条同时更新了**规模**与**取证时刻**。此前三个数字（47/57、70、88）

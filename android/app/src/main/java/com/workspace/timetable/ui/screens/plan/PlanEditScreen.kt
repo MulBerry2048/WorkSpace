@@ -1067,7 +1067,13 @@ private fun DeliverableGroup(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Dim.space1),
         ) {
-            Text(text = "⊕", style = Tokens.Type.body, color = Tokens.Color.primary)
+            // 「⊕」是字符，字形/粗细随系统字体变；改用矢量 `Glyph.Plus`（16dp，与正文同高）。
+            GlyphIcon(
+                glyph = Glyph.Plus,
+                size = Tokens.Dim.iconSm,
+                tint = if (enabled) Tokens.Color.primary else Tokens.Color.textDisabled,
+                contentDescription = null,
+            )
             Text(
                 text = "添加",
                 style = Tokens.Type.body,

@@ -81,6 +81,9 @@ enum class Glyph(val defaultSizeDp: Int) {
     Pencil(24),
     Calendar(24),
     Palette(20),
+
+    /** 刷新/循环 `↻`，20dp（空态大图标处缩放到 64dp 使用）。 */
+    Refresh(20),
 }
 
 /**
@@ -427,6 +430,34 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, strokePx: Float, expa
                     )
                 }
             }
+        }
+
+        Glyph.Refresh -> {
+            // 空态大图标：一段圆弧 + 一个箭头尖，语义「循环 / 重复」。
+            //
+            // 原来空态直接用字符 `↻`（`PlanScreen.kt` 的 `iconText = "↻"`），
+            // 而那个参数类型是 String —— 字符在 64dp 空态圆里的字面大小、基线、
+            // 笔画粗细全由系统字体决定，换个 ROM 就会忽大忽小。
+            //
+            // 画法：以 (12,12) 为心、半径 7 的圆弧，从 -30° 顺时针扫 280°（留 80° 缺口），
+            // 缺口上端补一个箭头尖。arcTo 用 useCenter=false 画开口弧。
+            val cx = 12f
+            val cy = 12f
+            val r = 7f
+            drawArc(
+                color = tint,
+                startAngle = -30f,
+                sweepAngle = 280f,
+                useCenter = false,
+                topLeft = androidx.compose.ui.geometry.Offset(p(cx - r, cy - r).x, p(cx - r, cy - r).y),
+                size = androidx.compose.ui.geometry.Size(r * 2 * s, r * 2 * s),
+                style = stroke,
+            )
+            // 箭头尖：在弧的起点（-30°）外侧画两笔，指向切线方向
+            val ax = cx + r * kotlin.math.cos(Math.toRadians(-30.0)).toFloat()
+            val ay = cy + r * kotlin.math.sin(Math.toRadians(-30.0)).toFloat()
+            drawLine(tint, p(ax, ay), p(ax - 3.2f, ay - 1.2f), strokeWidth = strokePx, cap = StrokeCap.Round)
+            drawLine(tint, p(ax, ay), p(ax - 1.0f, ay - 3.4f), strokeWidth = strokePx, cap = StrokeCap.Round)
         }
 
         Glyph.Pencil -> {

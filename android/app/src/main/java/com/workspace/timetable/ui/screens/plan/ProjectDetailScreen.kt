@@ -349,7 +349,7 @@ fun ProjectDetailScreen(
                 }
             } else if (project == null) {
                 PlanEmptyState(
-                    iconText = "☰",
+                    icon = Glyph.List,
                     title = "这个工程还不存在",
                     description = "返回计划日程页点一个工程卡进来",
                 )

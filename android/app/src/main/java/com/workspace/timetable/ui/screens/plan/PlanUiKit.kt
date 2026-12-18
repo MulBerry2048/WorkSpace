@@ -394,10 +394,12 @@ internal fun PlanColorRow(
                 .clickable(enabled = enabled, onClick = onRandom),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = "骰",
-                style = Tokens.Type.caption,
-                color = if (enabled) Tokens.Color.textSecondary else Tokens.Color.textDisabled,
+            // 随机档用 `Glyph.Dice`（14dp），不再用汉字「骰」——
+            // 「骰」是字，字形/基线随系统字体变，与旁边七个纯色圆点的观感脱节。
+            GlyphIcon(
+                glyph = Glyph.Dice,
+                tint = if (enabled) Tokens.Color.textSecondary else Tokens.Color.textDisabled,
+                contentDescription = "随机颜色",
             )
         }
         for (key in Course.contentKeys) {
@@ -419,14 +421,20 @@ internal fun PlanColorRow(
                 contentAlignment = Alignment.Center,
             ) {
                 if (isOn) {
-                    Text(text = "勾", style = Tokens.Type.caption, color = Tokens.Color.onAccent)
+                    // 选中勾用 `Glyph.Check`（16dp），不再用汉字「勾」——
+                    // 「勾」在 14dp 圆形里会顶出边界，字形也随系统字体变。
+                    GlyphIcon(
+                        glyph = Glyph.Check,
+                        tint = Tokens.Color.onAccent,
+                        contentDescription = "已选中",
+                    )
                 }
             }
         }
     }
 }
-
 /**
+
  * 进度条（20 §3.8 行内进度条 / 23 §3.2 头部卡进度条）。
  *
  * 轨道高取 [Tokens.Dim.progressHeight]（6dp）或 [Tokens.Dim.progressHeightInline]（4dp）；
@@ -496,7 +504,7 @@ internal fun PlanProgressBar(
  */
 @Composable
 internal fun PlanEmptyState(
-    iconText: String,
+    icon: Glyph,
     title: String,
     description: String,
     modifier: Modifier = Modifier,
@@ -516,18 +524,16 @@ internal fun PlanEmptyState(
                 .background(Tokens.Color.bgSubtle),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = iconText, style = Tokens.Type.title, color = Tokens.Color.textTertiary)
+            // 空态图标用矢量（`Glyph.Refresh` / `Glyph.List` 按 64dp 缩放），不再用字符。
+            // 原来这个参数是 `iconText: String`，调用点传 `"↻"` / `"☰"` ——
+            // 字符的字面大小与基线随系统字体变，在 64dp 圆里尤其明显。
+            GlyphIcon(
+                glyph = icon,
+                size = Tokens.Dim.emptyIconSize,
+                tint = Tokens.Color.textTertiary,
+                contentDescription = null,
+            )
         }
-        Text(
-            text = title,
-            style = Tokens.Type.title,
-            color = Tokens.Color.textPrimary,
-        )
-        Text(
-            text = description,
-            style = Tokens.Type.caption,
-            color = Tokens.Color.textTertiary,
-        )
         if (actions != null) actions()
     }
 }

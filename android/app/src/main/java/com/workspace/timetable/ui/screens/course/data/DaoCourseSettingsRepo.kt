@@ -116,6 +116,7 @@ class DaoCourseSettingsRepo(
         val courses = runCatching { timetableRepo.getCourses(schedule.id) }.getOrDefault(emptyList())
         val semesterWeeks = SettingsBounds.semesterWeeks(schedule.semesterWeeks)
         val holidayCount = runCatching { configRepo.countHolidays(tid) }.getOrDefault(0)
+        val startDate = settingsStore.getString(SettingKeys.timetableStartDate(tid)).orEmpty()
 
         return CourseSettingsState(
             loading = false,
@@ -123,10 +124,34 @@ class DaoCourseSettingsRepo(
             data = SettingsDataGroup(
                 scheduleName = schedule.name,
                 periodSummary = periodSummary(timetable),
-                startDate = settingsStore.getString(SettingKeys.timetableStartDate(tid)).orEmpty(),
+                startDate = startDate,
                 weekStartDay = SettingsBounds.weekStartDay(schedule.weekStartDay),
+                // ── 当前周：落库值缺失时必须按开学日算，不能死给第 1 周 ──────────
+                //
+                // ## 修复的问题（2026-12-18 实测）
+                //
+                // 原写 `SettingsBounds.currentWeek(settingsStore.currentWeek(schedule.id), …)`。
+                // `SettingsStore.currentWeek` 在键不存在时**硬返回 1**，
+                // `SettingsBounds.currentWeek` 只是把值夹到 `1..semesterWeeks`。
+                // 于是两个「夹范围」叠在一起，**没有任何一步去看开学日**：
+                // 设了 `timetable.1.startDate = 2026-09-07`、当天 2026-12-18（第 15 周），
+                // 设置页「当前周」仍显示**第 1 周**，而课表页表头同时显示**第 15 周**。
+                //
+                // ## 修法
+                //
+                // 落了 `ui.currentWeek.<scheduleId>` 就尊重用户的选择（那是用户手改的，
+                // 03 §10.4 第 63 条要求它是唯一写入口）；**没落**才按开学日推算。
+                // 用 `getString` 判存在性而不是 `currentWeek()`，因为后者把「没有」和「值是 1」
+                // 抹成了同一个结果 —— 这正是本缺陷藏身之处。
+                //
+                // 推算直接复用本类已有的 [computeWeek]（改开学日时用的同一套算术），
+                // 不另写一份，避免两处对「周首是周一还是周日」的理解漂移。
                 currentWeek = SettingsBounds.currentWeek(
-                    settingsStore.currentWeek(schedule.id),
+                    settingsStore
+                        .getString(SettingKeys.uiCurrentWeek(schedule.id))
+                        ?.toIntOrNull()
+                        ?.takeIf { it >= 1 }
+                        ?: computeWeek(startDate, schedule.weekStartDay),
                     semesterWeeks,
                 ),
                 periodCount = SettingsBounds.periodCount(timetable.periodCount),
