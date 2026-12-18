@@ -728,35 +728,44 @@ private fun CsvExpandArea(onPickFile: () -> Unit, onDownloadTemplate: () -> Unit
             .fillMaxWidth()
             .background(Tokens.Color.bgSubtle)
             .padding(Tokens.Dim.space5),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space3),
+        // 内部元素纵向间距 12dp（`17 §2.4` L112）。原来是 `space3`（8dp），少 1/3 ——
+        // 展开区里有 5 类元素，挤在一起与「四个来源行各 72dp、留白充足」的观感不协调。
+        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space4),
     ) {
         Text(
             text = "第 1 行必须是表头，7 列逗号分隔，依次为：",
             style = Tokens.Type.caption,
             color = Tokens.Color.textSecondary,
         )
-        // 7 行列说明表
-        CSV_COLUMN_HINTS.forEach { (no, name, sample) ->
-            Row(modifier = Modifier.heightIn(min = COLUMN_ROW_HEIGHT)) {
-                Text(
-                    text = "$no",
-                    style = Tokens.Type.captionXs,
-                    color = Tokens.Color.textTertiary,
-                    modifier = Modifier.width(COLUMN_NO_WIDTH),
-                )
-                Text(
-                    text = name,
-                    style = Tokens.Type.captionXs,
-                    color = Tokens.Color.textSecondary,
-                    modifier = Modifier.width(COLUMN_NAME_WIDTH),
-                )
-                Text(
-                    text = sample,
-                    style = Tokens.Type.captionXs,
-                    color = Tokens.Color.textTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        // 7 行列说明表。
+        //
+        // **整张表算一个元素**：规范 L117 只给「每行高 24dp」，没给行间距。
+        // 所以必须包在内层 `Column` 里 —— 若把 7 个 `Row` 直接铺在外层 `Column`，
+        // 外层 `spacedBy(12dp)` 会给每两行之间都插 12dp，
+        // 7 行凭空多出 6×12 = 72dp，整张表被拉散成「七段独立文字」。
+        Column(modifier = Modifier.fillMaxWidth()) {
+            CSV_COLUMN_HINTS.forEach { (no, name, sample) ->
+                Row(modifier = Modifier.heightIn(min = COLUMN_ROW_HEIGHT)) {
+                    Text(
+                        text = "$no",
+                        style = Tokens.Type.captionXs,
+                        color = Tokens.Color.textTertiary,
+                        modifier = Modifier.width(COLUMN_NO_WIDTH),
+                    )
+                    Text(
+                        text = name,
+                        style = Tokens.Type.captionXs,
+                        color = Tokens.Color.textSecondary,
+                        modifier = Modifier.width(COLUMN_NAME_WIDTH),
+                    )
+                    Text(
+                        text = sample,
+                        style = Tokens.Type.captionXs,
+                        color = Tokens.Color.textTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         Text(
@@ -785,7 +794,8 @@ private fun BackupExpandArea(onPickFile: () -> Unit) {
             .fillMaxWidth()
             .background(Tokens.Color.bgSubtle)
             .padding(Tokens.Dim.space5),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space3),
+        // 与 CSV 展开区同一套骨架：四周 16dp、纵向 12dp（`17 §2.4` L112）。
+        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space4),
     ) {
         Text(
             text = "只从 .bak 备份恢复。注意：会覆盖当前的课表、计划与待办。",
