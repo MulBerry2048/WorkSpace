@@ -859,7 +859,14 @@ private fun EduExpandArea(
             .fillMaxWidth()
             .background(Tokens.Color.bgSubtle)
             .padding(Tokens.Dim.space5),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space3),
+        // 与 CSV / 备份展开区同一套骨架：四周 16dp、纵向 12dp。
+        //
+        // 依据不是「三区应该长得一样」这种审美判断，而是原项目**只有一个**
+        // `ExpandArea` 函数：`ImportScreen.kt:1102` 的
+        // `verticalArrangement = Arrangement.spacedBy(t.space4)`，
+        // `when (spec.key)` 在它**内部**分支。三个来源展开时走的是同一个 Column。
+        // 所以「CSV 12dp、教务 8dp」在原项目里不存在。
+        verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space4),
     ) {
         // ── 1) 已选学校行 ────────────────────────────────────────────
         Row(verticalAlignment = Alignment.CenterVertically) {

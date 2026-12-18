@@ -111,4 +111,43 @@ class ImportExpandAreaTest {
             "备份展开区纵向间距 12dp，与 CSV 展开区一致（17 §2 三个展开区共用一套骨架）",
         )
     }
+
+    /**
+     * 教务展开区：**也必须** 12dp。
+     *
+     * ## 依据是原项目的实现结构，不是「三区应该长得一样」
+     *
+     * 原项目 `ui/page/ImportScreen.kt` 只有**一个** `ExpandArea`：
+     *
+     * ```kotlin
+     * private fun ExpandArea(spec, …) {
+     *     Column(
+     *         …padding(horizontal = t.pagePadding, vertical = t.space5),
+     *         verticalArrangement = Arrangement.spacedBy(t.space4),   // L1102 = 12dp
+     *     ) {
+     *         when (spec.key) { "FILE" -> …; "BACKUP" -> …; "EDU" -> … }
+     *     }
+     * }
+     * ```
+     *
+     * 三个来源的展开内容由 `when` 在**同一个 Column 内部**分支 ——
+     * 所以「CSV 12dp、教务 8dp」这种组合在原项目里根本不存在。
+     *
+     * 新工程把三区拆成了三个 `*ExpandArea` 函数（更易读），但拆分时把
+     * 教务区的 `space4` 抄成了 `space3`。拆函数可以，值不能跟着变。
+     */
+    @Test
+    @DisplayName("教务展开区：纵向间距 12dp（与另两区同一骨架）")
+    fun eduAreaUses12dpGap() {
+        val body = bodyOf("EduExpandArea")
+        assertTrue(
+            body.contains(".padding(Tokens.Dim.space5)"),
+            "教务展开区四周内边距 16dp",
+        )
+        assertTrue(
+            body.contains("verticalArrangement = Arrangement.spacedBy(Tokens.Dim.space4)"),
+            "教务展开区纵向间距必须是 12dp。原项目三区共用一个 ExpandArea，" +
+                "其 verticalArrangement 固定为 space4（ImportScreen.kt:1102）。",
+        )
+    }
 }
