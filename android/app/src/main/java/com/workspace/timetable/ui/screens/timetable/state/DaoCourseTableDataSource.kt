@@ -152,8 +152,54 @@ class DaoCourseTableDataSource @Inject constructor(
             },
         )
 
+        // ── 邻周幽灵屏（2026-12-18 补：此前**从未产生过** ghost 块）──────────────
+        //
+        // ## 修的问题
+        //
+        // 表头会画 ±2 周的日期条（`TimetableBody` 的 `for (delta in -2..2)`），
+        // 但 `blocks` 只有当前一周。于是横滑到半格时：**日期是邻周的、格子是空的**，
+        // 用户拖到一半看到一片空白，以为课表坏了。
+        //
+        // 模型字段（`isGhost` / `weekNumber` / `isCurrentWeek`）、渲染分支
+        // （45% 不透明度、ghost 块只可点不可长按）、点击拦截全都早就写好了 ——
+        // 唯独**没有任何地方把 `isGhost` 置为 true**，整套设施空转。
+        //
+        // ## 为什么 ±2 周而不是 ±1
+        //
+        // 渲染层画 5 组条（-2..+2），表头在快速甩动时会露出第 2 条邻周的日期。
+        // 只给 ±1 会让第 2 条出现「有日期没课」的半空白，比不给更难看。
+        //
+        // ## 为什么幽灵块的例外也照算
+        //
+        // 「仅本周停课」只影响**本周**，邻周那张表不该跟着消失。所以幽灵周各用自己的
+        // `weekIndex` 去套例外，语义与真实换过去之后看到的完全一致 ——
+        // 横滑过去那一刻不会有任何跳变，这是「不闪屏」的前提。
+        val ghostBlocks = GHOST_WEEK_OFFSETS.flatMap { delta ->
+            val ghostWeek = week + delta
+            if (ghostWeek !in 1..semesterWeeks) return@flatMap emptyList()
+            val ghostRaw = allCourses
+                .filter { isWeekHit(it.weekBits, ghostWeek) }
+                .map { it.toBlock(week = ghostWeek).copy(isCurrentWeek = false, isGhost = true) }
+            CourseWeekFilter.apply(
+                week = ghostWeek,
+                blocks = ghostRaw,
+                exceptions = exceptions.map {
+                    CourseWeekFilter.ExceptionRow(
+                        courseId = it.courseId,
+                        weekIndex = it.weekIndex,
+                        dayOfWeek = it.dayOfWeek,
+                        startPeriod = it.startPeriod,
+                        endPeriod = it.endPeriod,
+                        skipped = it.skipped,
+                    )
+                },
+            )
+        }
+
         return CourseTableSnapshot(
-            blocks = blocks,
+            // 本周块在前、幽灵块在后：渲染顺序不影响视觉（各自按 dayOfWeek 定列），
+            // 但让「本周的块」排在前面，便于调试时一眼分出来。
+            blocks = blocks + ghostBlocks,
             // 空态判据用**未删除课程总数**，不是本周课块数（10 §7）
             totalCourseCount = allCourses.size,
             hasAnyTimetable = true,
@@ -397,6 +443,15 @@ interface TimetableDiEntryPoint {
     fun settingsStore(): SettingsStore
     fun settingsRepository(): SettingsRepository
 }
+
+/**
+ * 邻周幽灵屏要预取的周偏移。
+ *
+ * 与渲染层 `TimetableBody` 表头条带的 `for (delta in intArrayOf(-2, -1, 1, 2, 0))` **必须一致**：
+ * 那里画 5 组日期条，这里就得给 5 组课块，否则快速甩动时会露出「有日期没课」的空白。
+ * 这两处是一对耦合常量，改一处必须改另一处（有测试 `GhostWeekCoverageTest` 钉住）。
+ */
+internal val GHOST_WEEK_OFFSETS: IntArray = intArrayOf(-2, -1, 1, 2)
 
 /**
  * 进程内单例持有者：避免每页各建一套数据源。

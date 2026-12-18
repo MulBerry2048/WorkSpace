@@ -241,8 +241,21 @@ class CourseTableState {
      * 只在 [applyLoaded] 首帧用它做守卫：首帧把 `syncBaseWeek` 对齐到 `systemWeek`，
      * 之后的重读（换周、删课）**不得**再动视口，否则用户滑到第 5 周删一门课，
      * 视口会被拽回第 15 周。
+     *
+     * ## 2026-12-18：改为**公开**状态，供渲染层读（原来是 private）
+     *
+     * 用户实测：「横移到课程表的时候显示的课程也不要从第一周闪到目标周」。
+     *
+     * 根因就在这个 getter 原来是 private：`TimetableBody` 无法知道「视口还没对齐」，
+     * 于是加载态（数据未回）照样把表头画出来 —— 而那时 `syncBaseWeek` 还是初值 1，
+     * 表头显示的是开学第 1 周的日期。数据回来、`applyLoaded` 把 `syncBaseWeek`
+     * 推到 15，表头才跳过去。**那一跳就是「闪」。**
+     *
+     * 现在渲染层可以读它：未对齐时表头按骨架处理（不画具体周与日期），
+     * 对齐后一次性画出正确的周。视觉上是「骨架 → 正确内容」，不是「错误内容 → 正确内容」。
      */
-    private var weekInitialized: Boolean = false
+    var weekInitialized: Boolean by mutableStateOf(false)
+        private set
 
     /** 横向位移 px：不归零的连续量（11 号文档开篇）。 */
     var translationPx: Float by mutableStateOf(0f)

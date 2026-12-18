@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 
 /**
  * 页面切换转场（02 §8）。
@@ -111,4 +113,118 @@ object NavTransitions {
 
     /** 主标签页之间无出场。 */
     fun noneExit(): ExitTransition = ExitTransition.None
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // 主标签页之间的横移（2026-12-18 新增，**用户明确覆盖了 02 §8 第 3 条**）
+    // ══════════════════════════════════════════════════════════════════════════
+    //
+    // ## 为什么与文档冲突还要做
+    //
+    // 02 §8 第 3 条写「四个主标签页之间无转场（直接切换）」，注释还专门强调
+    // 「无转场必须显式覆盖，否则滑入会像在翻两个互不相干的界面」。
+    //
+    // 但用户在原话里要求：
+    //   「在导航切换四个页面的时候需要横移动画（设计要领先，充分运用平滑速度曲线，
+    //     做到观感舒适，不闪屏，不卡顿，多动画之间衔接不突兀）」
+    //
+    // 用户指令优先于文档。这里保留原注释说明冲突来源，避免下次有人「按文档改回去」。
+    //
+    // ## 设计：为什么是「横移 + 方向」而不是「淡入淡出」
+    //
+    // 四个 Tab 在底栏是**有固定左右顺序**的（课程表 → 计划 → 待办 → 用户）。
+    // 用户从「计划」点到「待办」时，直觉是「往右翻一页」；
+    // 点回「课程表」时是「往左退回」。所以位移方向必须**跟着 Tab 顺序**，
+    // 而不是永远同一个方向 —— 后者会让人觉得「怎么又从头开始了」。
+    //
+    // ## 时长与曲线：为什么进场比出场长
+    //
+    // | 层 | 时长 | 曲线 | 理由 |
+    // |---|---|---|---|
+    // | 进场（新页） | 280ms | `easeDecelerate` | 末尾渐停，落位稳 |
+    // | 出场（旧页） | 220ms | `easeStandard` | 略微提前离场，避免两页等速对撞 |
+    //
+    // 进场比出场长 60ms 是刻意的：旧页先让开、新页再落位，
+    // 视觉上是「新的推走旧的」，而不是「两页同时挪」——后者在中点会短暂重叠成双影。
+    //
+    // ## 位移量：0.18 屏宽，不是整屏
+    //
+    // 整屏横移（1.0）在 360dp 屏上是 360dp 的位移，配上 280ms 会明显「糊」。
+    // 0.18 屏宽（约 65dp）足以表达「翻页」的方向感，又不会让内容大面积扫过。
+    // 这是 iOS/Android 原生 Tab 切换的常见量级（Material 的 shared axis 约 30%，
+    // 但那是**同层级内容**切换；Tab 之间还叠了淡入，取更小的位移更稳）。
+    //
+    // 淡入淡出**必须同时存在**：只靠位移、不叠透明度的话，两页在半程重叠时
+    // 内部文字会互相干扰（同一位置两段文字，糊成一片）。
+    private const val TAB_SLIDE_FRACTION = 0.18f
+
+    /**
+     * 进场的不透明度在**前 40%** 就走完，之后一直是实心。
+     *
+     * ## 为什么不是「整段都在淡入」
+     *
+     * 第一版把 fadeIn 铺满整个 280ms，装机实测（截图）发现：
+     * 半程时**两页都只有约 50% 不透明度**，课程表的色块透过计划页的卡片能看见 ——
+     * 用户说的「闪」和「糊」正是这个。
+     *
+     * 现在进场页在 112ms（40%）时已完全不透明，之后与新页重叠的只是**出场页的残影**，
+     * 而残影本来就在往侧面移出视口，不会干扰阅读。
+     */
+    private const val TAB_ENTER_FADE_MS = 112
+
+    /**
+     * 出场页的不透明度**只降到 0.35，不降到 0**。
+     *
+     * ## 为什么保留残影
+     *
+     * 出场页如果完全淡到透明，视觉上会变成「一页凭空消失、一页凭空出现」，
+     * 位移的方向感就没了。留 35% 的残影，用户能看到它「被推走」。
+     *
+     * 35% 这个值的选择：再高（>50%）在新页背景上会明显透色；
+     * 再低（<20%）就只剩一个模糊的轮廓，反而像渲染错误。
+     */
+    private const val TAB_EXIT_MIN_ALPHA = 0.35f
+
+    /** Tab 进场的位移方向：`+1` = 从右侧进入（往左翻），`-1` = 从左侧进入（往右退回）。 */
+    fun tabEnter(fromRight: Boolean): EnterTransition =
+        slideInHorizontally(
+            animationSpec = tween(durationMillis = TAB_ENTER_MS, easing = EASE_DECELERATE),
+            initialOffsetX = { fullWidth ->
+                if (fromRight) (fullWidth * TAB_SLIDE_FRACTION).toInt()
+                else -(fullWidth * TAB_SLIDE_FRACTION).toInt()
+            },
+        ) + fadeIn(
+            // 前 TAB_ENTER_FADE_MS 就从 0 到 1，之后恒为 1
+            animationSpec = tween(
+                durationMillis = TAB_ENTER_FADE_MS,
+                easing = EASE_DECELERATE,
+            ),
+        )
+
+    /** Tab 出场：朝**与进场相反**的方向让开，并降到最后 35% 的残影。 */
+    fun tabExit(toLeft: Boolean): ExitTransition =
+        slideOutHorizontally(
+            animationSpec = tween(durationMillis = TAB_EXIT_MS, easing = EASE_STANDARD),
+            targetOffsetX = { fullWidth ->
+                if (toLeft) -(fullWidth * TAB_SLIDE_FRACTION).toInt()
+                else (fullWidth * TAB_SLIDE_FRACTION).toInt()
+            },
+        ) + fadeOut(
+            // `targetAlpha` 让残影停在这里而不是淡到 0
+            animationSpec = tween(
+                durationMillis = TAB_EXIT_MS,
+                easing = EASE_STANDARD,
+            ),
+            targetAlpha = TAB_EXIT_MIN_ALPHA,
+        )
+
+    /**
+     * Tab 进场 280ms。
+     *
+     * 比 `--duration-base`（240ms）略长：位移跨了 18% 屏宽，240ms 会让末尾显得急停；
+     * 280ms 配 `easeDecelerate` 的尾巴更平顺。
+     */
+    const val TAB_ENTER_MS: Int = 280
+
+    /** Tab 出场 220ms：比进场短 60ms，让旧页先让开、新页再落位。 */
+    const val TAB_EXIT_MS: Int = 220
 }

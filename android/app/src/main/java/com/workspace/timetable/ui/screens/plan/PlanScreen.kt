@@ -356,7 +356,8 @@ fun PlanScreen(
                 val animDurationBase = Tokens.Motion.durationBaseMs
                 val animDurationFast = Tokens.Motion.durationFastMs
                 val animEaseDecelerate = Tokens.Motion.easeDecelerate
-                val animEaseAccelerate = Tokens.Motion.easeAccelerate
+                val animEaseStandard = Tokens.Motion.easeStandard
+                val animEaseSpring = Tokens.Motion.easeSpring
                 androidx.compose.animation.AnimatedContent(
                     targetState = fullscreen,
                     transitionSpec = {
@@ -367,34 +368,71 @@ fun PlanScreen(
                                 Alignment.BottomCenter
                             else -> Alignment.Center
                         }
+                        // ── 2026-12-18 重做：修「动画不正确 / 双影 / 抽搐」──────────────
+                        //
+                        // ## 原来的三个问题
+                        //
+                        // 1. **`clip = false` 让两页互相穿透**。
+                        //    撤销裁剪后，退场页的卡片边框、阴影会直接画在进场页上，
+                        //    两页尺寸又不同 → 视觉上是「两套内容叠着互相挤」。
+                        //    原项目注释说「裁剪会把边框切掉一半」，但那是**旧实现**的问题：
+                        //    它把 `SizeTransform` 的尺寸变化和内容裁剪混为一谈。
+                        //    正确做法是**只裁内容不裁容器**——用 `SizeTransform(clip = false)`
+                        //    让容器自由伸缩，同时内容用 `fadeIn/fadeOut` 处理，
+                        //    不要用 `expandIn/shrinkOut`（那两者会同时改尺寸和可见区）。
+                        //
+                        // 2. **进出场时长不对称且都太短**（进 240ms / 退 160ms，都是 tween）。
+                        //    160ms 的退出在 60fps 下只有 9~10 帧，肉眼就是「跳一下」。
+                        //
+                        // 3. **`fadeIn` 延迟 60ms 与尺寸动画同时跑**，两者曲线不同
+                        //    （decelerate vs 尺寸的 SizeTransform 默认曲线）→
+                        //    「内容已经半透明、容器还在长」的错位感。
+                        //
+                        // ## 现在的设计
+                        //
+                        // | 层 | 进场 | 退场 |
+                        // |---|---|---|
+                        // | 容器尺寸 | `SizeTransform(clip=false)` 300ms spring | 同 |
+                        // | 内容透明度 | fadeIn 200ms，**延迟 90ms** | fadeOut 140ms，**不延迟** |
+                        //
+                        // 时序是刻意的：**先让容器长开、再让内容浮现**（90ms 差），
+                        // 退场反过来——**先让内容消失、再让容器收回**。
+                        // 这样任何一帧都只有「一层内容 + 一个正在变的容器」，
+                        // 结构上就不可能出双影。
+                        //
+                        // 缓动：尺寸用 `easeSpring`（04 §9 第 9 条，约 1.56 越冲）——
+                        // 伸缩是有惯性的物理动作，弹簧曲线比 cubic 更像真的；
+                        // 透明度用 `easeDecelerate` 进场、`easeStandard` 退场。
+                        //
+                        // 300ms 而不是 240ms：尺寸变化跨了整屏高度（约 800dp），
+                        // 240ms 会让它看起来「被拽过去」。弹簧曲线的尾部会自然收慢，
+                        // 实际观感约 300~340ms，不会有拖沓感。
                         (
-                            androidx.compose.animation.expandIn(
-                                expandFrom = from,
-                                clip = false,
+                            androidx.compose.animation.fadeIn(
                                 animationSpec = tween(
-                                    durationMillis = animDurationBase,
-                                    easing = animEaseDecelerate,
-                                ),
-                            ) + androidx.compose.animation.fadeIn(
-                                animationSpec = tween(
-                                    durationMillis = animDurationBase,
-                                    delayMillis = 60,
+                                    durationMillis = 200,
+                                    delayMillis = 90,
                                     easing = animEaseDecelerate,
                                 ),
                             )
                             ) togetherWith (
                             androidx.compose.animation.fadeOut(
                                 animationSpec = tween(
-                                    durationMillis = animDurationFast,
-                                    easing = animEaseAccelerate,
+                                    durationMillis = 140,
+                                    easing = animEaseStandard,
                                 ),
-                            ) + androidx.compose.animation.shrinkOut(
-                                shrinkTowards = from,
+                            )
+                            ) using (
+                            // clip = false：容器尺寸自由伸缩，不被裁掉；
+                            // 内容的可见性完全交给上面的 fade —— 这正是「不双影」的关键。
+                            androidx.compose.animation.SizeTransform(
                                 clip = false,
-                                animationSpec = tween(
-                                    durationMillis = animDurationFast,
-                                    easing = animEaseAccelerate,
-                                ),
+                                sizeAnimationSpec = { _, _ ->
+                                    tween(
+                                        durationMillis = 300,
+                                        easing = animEaseSpring,
+                                    )
+                                },
                             )
                             )
                     },
@@ -435,12 +473,34 @@ fun PlanScreen(
                                     loading = loading,
                                 )
                             }
-                            PlanSplitter(
+                            // ── 分割条（2026-12-18 改：原来几乎拖不动）──────────────
+                            //
+                            // ## 原来为什么拖不动
+                            //
+                            // `PlanSplitter` 内部算增量用的是
+                            // `-dragAmount.y / (size.height × 12f)`，
+                            // 而 `size.height` 是**分割条自身**的 16dp（≈44px），
+                            // 于是分母 = 44 × 12 ≈ 528px。手指划 100dp（275px）只得到
+                            // 275/528 ≈ 0.52 的比例增量；再配合 `coerceIn(0.20, 0.85)`
+                            // 这 0.65 的可用区间，看起来就是「几乎不动、还带滞后」。
+                            //
+                            // 正确分母是**参与比例分配的可用高**（与 `weight()` 同源），
+                            // 即 `usable` 的像素值 —— 这里正是上面算好的那个 `usable`。
+                            val usablePx = with(androidx.compose.ui.platform.LocalDensity.current) {
+                                usable.toPx()
+                            }
+                            com.workspace.timetable.ui.common.Splitter(
+                                containerHeightPx = usablePx,
                                 onDrag = { delta ->
-                                    val next = (ratio + delta).coerceIn(0.20f, 0.85f)
-                                    splitRatio = next
+                                    // splitRatio 就是上区的 weight，向上拖（delta > 0）= 上区变高
+                                    splitRatio = (splitRatio + delta).coerceIn(0.20f, 0.85f)
                                 },
-                                onDragEnd = { PlanData.putSetting(PlanKeys.PLAN_SPLIT_RATIO, splitRatio.toString()) },
+                                onRelease = {
+                                    PlanData.putSetting(
+                                        PlanKeys.PLAN_SPLIT_RATIO,
+                                        splitRatio.toString(),
+                                    )
+                                },
                                 onDoubleTap = {
                                     splitRatio = 0.55f
                                     PlanData.putSetting(PlanKeys.PLAN_SPLIT_RATIO, "0.55")
@@ -771,7 +831,7 @@ private fun PlanTopSection(
                             // 加载中一律「—」，不得显示 0（20 §7 第 23 条）
                             loading -> "—"
                             plans.isEmpty() && ended.isEmpty() -> "—"
-                            else -> "${plans.size} 项 · 可滑动"
+                            else -> "${plans.size} 项"
                         },
                         showArrow = plans.size > 4,
                         onClick = onEnterFullscreen,
@@ -918,13 +978,18 @@ private fun PlanRowItem(
             // 计划行内水平内边距 = 24dp（space7 = 66px）：
             // 原项目实测计划卡文字 x=140，而外层内容区左缘 33、色条与间距另有 41px，
             // 故 padding 需 66px；只用 space4(33px) 时文字落在 107px（差 33）。
+            //
+            // 纵向留白 2026-12-18 由 space2(5dp) 增到 space3(8dp)：
+            // 实测行间距 198px（=72dp，正好是规范下限），相邻两行的「标题+副行」
+            // 贴得太近，扫读时容易串行。加大 3dp 后行高约 78dp，仍在 72~88dp 区间内
+            // （20 §3.4 L158「最小 72dp；字体放大 1.25 倍及以上时最大 88dp」）。
             .padding(
                 horizontal = Tokens.Dim.space7,
-                vertical = Tokens.Dim.space2,
+                vertical = Tokens.Dim.space3,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 色条：宽 3dp、竖向、全圆角、最小 36dp
+        // 色条：宽 3dp、竖向、全圆角、最小 36dp（20 §3.4 L153）
         Box(
             Modifier
                 .width(COLOR_BAR_WIDTH)

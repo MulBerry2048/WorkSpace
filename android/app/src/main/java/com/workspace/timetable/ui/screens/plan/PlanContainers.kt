@@ -71,56 +71,6 @@ internal fun SectionFrame(modifier: Modifier = Modifier, content: @Composable ()
 }
 
 /**
- * 上下分栏的可拖拽分割条（20 §2.2）。
- *
- * 手势：拖动实时改变比例；松手写库持久化；双击复位到 0.55。
- * 视觉胶囊 32×4，手势热区高 16dp（[Tokens.Dim.splitterTouchH]）。
- */
-@Composable
-internal fun PlanSplitter(
-    onDrag: (Float) -> Unit,
-    onDragEnd: () -> Unit,
-    onDoubleTap: () -> Unit,
-) {
-    var accumulated by remember { mutableStateOf(0f) }
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(Tokens.Dim.splitterTouchH)
-            .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = { onDoubleTap() })
-            }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragEnd = {
-                        if (accumulated != 0f) onDragEnd()
-                        accumulated = 0f
-                    },
-                    onDragCancel = { accumulated = 0f },
-                ) { change, dragAmount ->
-                    change.consume()
-                    // 按可用高度换算成比例增量；向上拖 = 上区变高
-                    val delta = -dragAmount.y / (size.height.toFloat().coerceAtLeast(1f) * 12f)
-                    accumulated += delta
-                    onDrag(delta)
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .width(SPLITTER_CAPSULE_WIDTH)
-                .height(Tokens.Dim.borderWidth * 4)
-                .clip(RoundedCornerShape(Tokens.Dim.radiusFull))
-                .background(Tokens.Color.handle),
-        )
-    }
-}
-
-/** 分割条视觉胶囊宽 32dp（04 §1.2 尺寸组；令牌表无独立项，按文档值取）。 */
-private val SPLITTER_CAPSULE_WIDTH = 32.dp
-
-/**
  * 同时支持「点」与「长按」的行手势（20 §5.1）。
  *
  * 长按阈值取 [Tokens.Motion.longpressDelay]（400ms，05 §11-13 不得用系统默认 500ms）。

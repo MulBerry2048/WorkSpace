@@ -600,3 +600,83 @@ internal fun axisTextsFor(
     PeriodMath.startTimeText(indexNum, table, periodMinutes, breakMinutes),
     PeriodMath.endTimeText(indexNum, table, periodMinutes, breakMinutes),
 )
+/**
+ * 表头骨架：主表头行 + 星期表头行，两者都用灰条占位。
+ *
+ * ## 为什么需要它（2026-12-18）
+ *
+ * 加载态下表头原来照常渲染，而那时 `syncBaseWeek` 还是初值 1 ——
+ * 表头显示开学第 1 周的日期，数据回来才跳到真实周。用户看到的就是「从第一周闪到目标周」。
+ *
+ * 骨架的行高必须与真实 `WeekHeader` **完全一致**（`axisWidth` + `weekbarHeight`），
+ * 否则数据到达时整页高度会变、顶栏跟着跳一下 —— 那就把「闪」从表头挪到了布局上。
+ *
+ * @param axisWidth 节次轴宽，两行左侧的角格都用它
+ * @param columnWidth 单列宽
+ * @param columns 可见列数（5 / 6 / 7）
+ */
+@Composable
+internal fun SkeletonHeader(
+    axisWidth: Dp,
+    columnWidth: Dp,
+    columns: Int,
+) {
+    Column {
+        // ── 第一行：主表头（「第 N 周」+ 回到本周圆）──
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(Tokens.Dim.weekbarHeight),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 左角格占 axisWidth，与真实表头的月份角格同宽
+            Spacer(Modifier.width(axisWidth))
+            Spacer(
+                Modifier
+                    .width(columnWidth * 2)
+                    .height(Tokens.Dim.space4)
+                    .background(
+                        Tokens.Color.skeleton,
+                        RoundedCornerShape(Tokens.Dim.radiusXs),
+                    ),
+            )
+        }
+        // ── 第二行：星期表头（月份角格 + 七个日期格）──
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .width(axisWidth)
+                    .height(Tokens.Dim.weekbarHeight),
+                contentAlignment = Alignment.Center,
+            ) {
+                Spacer(
+                    Modifier
+                        .fillMaxWidth(0.55f)
+                        .height(Tokens.Dim.space4)
+                        .background(
+                            Tokens.Color.skeleton,
+                            RoundedCornerShape(Tokens.Dim.radiusXs),
+                        ),
+                )
+            }
+            repeat(columns) {
+                Box(
+                    modifier = Modifier
+                        .width(columnWidth)
+                        .height(Tokens.Dim.weekbarHeight),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Spacer(
+                        Modifier
+                            .width(Tokens.Dim.space5)
+                            .height(Tokens.Dim.space4)
+                            .background(
+                                Tokens.Color.skeleton.copy(alpha = 0.55f),
+                                RoundedCornerShape(Tokens.Dim.radiusXs),
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}

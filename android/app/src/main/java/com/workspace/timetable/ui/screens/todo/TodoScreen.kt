@@ -53,6 +53,7 @@ import com.workspace.timetable.ui.screens.todo.logic.TodoLayoutMath
 import com.workspace.timetable.ui.screens.todo.logic.TodoViewDate
 import com.workspace.timetable.ui.screens.todo.state.TodoLayoutState
 import com.workspace.timetable.ui.screens.todo.state.TodoUiState
+import com.workspace.timetable.ui.common.Splitter
 import com.workspace.timetable.ui.tokens.Tokens
 import com.workspace.timetable.ui.tokens.palette
 import kotlin.math.abs
@@ -561,10 +562,14 @@ private fun NarrowBody(
                 )
             }
 
-            // 分割条 A：列表与（当前卡或时间轴）之间
-            TodoSplitter(
+            // 分割条 A：列表与（当前卡或时间轴）之间。
+            //
+            // 2026-12-18：改用共享的 `Splitter` —— 原来这里按下时是
+            // `if (pressed) fillMaxWidth() else width(32.dp)` 的**硬跳**，
+            // 没有过渡，观感是「闪一下」。共享组件把它做成连续伸长。
+            Splitter(
                 containerHeightPx = availablePx,
-                onDrag = onDragSplitterA,
+                onDrag = { onDragSplitterA(it.toDouble()) },
                 onRelease = { onSplitterRelease(TodoLayoutState.SplitterKind.A) },
                 onDoubleTap = { onDoubleTapSplitter(TodoLayoutState.SplitterKind.A) },
                 onDragStart = { onSplitterDragStart(TodoLayoutState.SplitterKind.A) },
@@ -578,15 +583,14 @@ private fun NarrowBody(
                     tall = fontScaleLarge,
                 )
                 // 分割条 B：当前卡与时间轴之间。A 与 B 拖的是同一个量（时间轴占比）
-                TodoSplitter(
+                Splitter(
                     containerHeightPx = availablePx,
-                    onDrag = onDragSplitterB,
+                    onDrag = { onDragSplitterB(it.toDouble()) },
                     onRelease = { onSplitterRelease(TodoLayoutState.SplitterKind.B) },
                     onDoubleTap = { onDoubleTapSplitter(TodoLayoutState.SplitterKind.B) },
                     onDragStart = { onSplitterDragStart(TodoLayoutState.SplitterKind.B) },
                 )
             }
-
             Box(modifier = Modifier.fillMaxWidth().height(renderHeights.timelineDp.dp)) {
                 TimelineBody(
                     state = state,
@@ -595,7 +599,7 @@ private fun NarrowBody(
                     onZoom = timelineGestures.onZoom,
                     onDoubleTap = timelineGestures.onDoubleTap,
                     onSelectDate = onSelectDate,
-        onJumpToDate = onJumpToDate,
+                    onJumpToDate = onJumpToDate,
                 )
             }
         }
@@ -1107,124 +1111,6 @@ private fun AgendaList(
         }
     }
 }
-
-/**
- * 分割条（§3.3）：轨道 16dp 完全透明；胶囊 32×4dp；热区上下各扩 8dp。
- *
- * 有当前事项卡时，分割条 A **不得**做成禁用灰条（第 9 节第 22 条之后的交互表要求）。
- *
- * @param containerHeightPx 参与比例分配的可用高（px）。**必须传真实值**，
- *   它是像素→比例的唯一分母（D39：修复前写死 1000px，拖动速度约快 1.9 倍）。
- */
-@Composable
-fun TodoSplitter(
-    containerHeightPx: Float,
-    onDrag: (Double) -> Unit,
-    onRelease: () -> Unit,
-    onDoubleTap: () -> Unit,
-    onDragStart: () -> Unit = {},
-) {
-    val interaction = remember { SplitterInteractionSource() }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(Tokens.Dim.splitterHeight)
-            .background(androidx.compose.ui.graphics.Color.Transparent)
-            .pointerDrag(
-                containerHeightPx = containerHeightPx,
-                onStart = {
-                    interaction.pressed = true
-                    onDragStart()
-                },
-                onDragDelta = onDrag,
-                onEnd = {
-                    interaction.pressed = false
-                    onRelease()
-                },
-                onDoubleTap = onDoubleTap,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .height(4.dp)
-                // D12 修复：常态胶囊是**固定 32dp**，不是「屏宽的 25%」。
-                // 30 §3.3 L146/L147 逐字：「胶囊 32×4dp」，按下/拖动时才「横向铺满整条轨道」。
-                // 修复前写 `fillMaxWidth(0.25f)`，392.7dp 屏上量出 268~270px（=0.25×1080），
-                // 而文档要求 32dp≈88px（原项目实测 88px）。
-                .then(
-                    if (interaction.pressed) {
-                        Modifier.fillMaxWidth()
-                    } else {
-                        Modifier.width(32.dp)
-                    },
-                )
-                .background(
-                    if (interaction.pressed) Tokens.Color.handleActive else Tokens.Color.handle,
-                    androidx.compose.foundation.shape.RoundedCornerShape(Tokens.Dim.radiusFull),
-                ),
-        )
-    }
-}
-
-/** 分割条的按下态（按下填充与拖动是两个状态，第 9 节第 55 条）。 */
-private class SplitterInteractionSource {
-    /** 必须是 Compose 状态，否则按下态不会触发重组、胶囊不会变粗。 */
-    var pressed by mutableStateOf(false)
-}
-
-/**
- * 分割条垂直拖动手势：把**像素**位移折算成**比例**增量。
- *
- * ## D39 修复点：分母必须是容器真实高度
- *
- * 修复前这里是 `onDragDelta((dragAmount / 1000f).toDouble())`——`1000f` 是
- * 「假设容器高 1000px」的硬编码。本机实际容器高 ≈ 1900~2000px（屏 2340px
- * 减状态栏/顶栏/底栏，见 [TodoSplitter] 的 `containerHeightPx` 传参），
- * 于是拖同样的 100px：
- * - 修复前得到 `0.100` 的比例增量；
- * - 真实应为 `100 / 1900 ≈ 0.053`。
- *
- * **即拖动速度约快 1.9 倍**，且换到别的分辨率上倍数还会变——它跟屏幕高度无关，
- * 所以是一条「在小屏上更疯、在大屏上更迟钝」的缺陷。
- *
- * ## 为什么分母用「内容容器」而不是「整屏」
- *
- * 比例最终吃进 `TodoLayoutMath.threeBlock / twoBlock` 的 `availableDp`（= 屏高 −
- * 状态栏 − 顶栏区 − 底栏 − 分割条 − 当前卡），不是整屏高。用整屏高算分母，
- * 结果会**偏小**（分母大 → 增量小 → 拖到底也走不满），实测偏差约 15~20%。
- * 所以调用点传的是与 `TodoLayoutMath` 同一份 `heights.availableDp` 换算出的 px。
- *
- * @param containerHeightPx 参与比例分配的可用高（px），≤0 时丢弃本次位移
- */
-private fun Modifier.pointerDrag(
-    containerHeightPx: Float,
-    onStart: () -> Unit,
-    onDragDelta: (Double) -> Unit,
-    onEnd: () -> Unit,
-    onDoubleTap: () -> Unit,
-): Modifier = this.then(
-    // key 必须带上分母：屏幕旋转 / 字体缩放会让可用高变化，
-    // 用 pointerInput(Unit) 会一直用旧分母（原项目也踩过同类问题）。
-    Modifier.pointerInput(containerHeightPx) {
-        detectVerticalDragGestures(
-            onDragStart = { onStart() },
-            onDragEnd = { onEnd() },
-            onDragCancel = { onEnd() },
-        ) { change, dragAmount ->
-            change.consume()
-            // 分母非法时**不回调**：宁可这一帧不动，也不要写进 NaN/Infinity
-            // 污染比例（clamp 只能挡住越界，挡不住 NaN 传播）。
-            if (containerHeightPx > 0f) {
-                onDragDelta((dragAmount / containerHeightPx).toDouble())
-            }
-        }
-    },
-).then(
-    Modifier.pointerInput(Unit) {
-        detectTapGestures(onDoubleTap = { onDoubleTap() })
-    },
-)
 
 /** 列表区高度（供外部预览与调试）。 */
 fun todoListHeightOf(state: TodoUiState, screenHeightDp: Double, fontScaleLarge: Boolean): Dp {

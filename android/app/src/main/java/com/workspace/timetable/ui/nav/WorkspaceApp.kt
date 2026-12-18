@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
@@ -227,10 +228,68 @@ fun WorkspaceApp() {
                     .fillMaxSize()
                     // 主标签页主动让出底栏；二级页占满整屏（02 §1 规则 1）。
                     .navBarAwarePadding(form = form, atTabRoot = atTabRoot),
-                enterTransition = { NavTransitions.pushEnter() },
-                exitTransition = { NavTransitions.pushExit() },
-                popEnterTransition = { NavTransitions.popEnter() },
-                popExitTransition = { NavTransitions.popExit() },
+                // ── 转场：Tab 之间横移，二级页仍是竖直推入 ────────────────────
+                //
+                // ## 2026-12-18：Tab 之间加横移（用户要求，覆盖 02 §8 第 3 条）
+                //
+                // 原来四个 Tab 走的是同一条 `pushEnter`（从下往上推），
+                // 观感是「每次切 Tab 都像打开一个新页面」，与「同级页签」的语义不符。
+                //
+                // 现在按**两个 Tab 在底栏的相对顺序**决定横移方向：
+                // 目标 Tab 序号更大（往右切）→ 新页从右边进、旧页往左出；
+                // 目标序号更小（往左切）→ 反过来。这样手感和底栏的顺序一致。
+                //
+                // 判定用 `NavTab.ofRoute`：两个都是 Tab 根页面才走横移；
+                // 任一侧是二级页（`null`）就退回原来的竖直推入/弹出 ——
+                // 二级页仍然必须「从下往上推」（02 §8 第 1 条），不能跟着变横移。
+                enterTransition = {
+                    val from = tabOfDestination(initialState.destination)
+                    val to = tabOfDestination(targetState.destination)
+                    if (from != null && to != null) {
+                        NavTransitions.tabEnter(fromRight = to.ordinal > from.ordinal)
+                    } else {
+                        NavTransitions.pushEnter()
+                    }
+                },
+                exitTransition = {
+                    val from = tabOfDestination(initialState.destination)
+                    val to = tabOfDestination(targetState.destination)
+                    if (from != null && to != null) {
+                        NavTransitions.tabExit(toLeft = to.ordinal > from.ordinal)
+                    } else {
+                        NavTransitions.pushExit()
+                    }
+                },
+                popEnterTransition = {
+                    // ── 为什么 pop 也要判 Tab（2026-12-18 实测踩到）───────────────
+                    //
+                    // `navigateToTab` 用的是：
+                    //     popUpTo(graph.findStartDestination().id) { saveState = true }
+                    //     restoreState = true; launchSingleTop = true
+                    //
+                    // 也就是「先弹掉当前页、再建目标页」。NavHost 会把这种情况当成
+                    // **pop + push** 混合，从而优先用 `popEnterTransition` / `popExitTransition`
+                    // —— 只配 `enterTransition` 的话，Tab 之间仍然走竖直推入，
+                    // 我第一版就是这样：改了 enter/exit 但动画毫无变化（实测确认）。
+                    //
+                    // 所以四个 transition 都要做同一套 Tab 判定。
+                    val from = tabOfDestination(initialState.destination)
+                    val to = tabOfDestination(targetState.destination)
+                    if (from != null && to != null) {
+                        NavTransitions.tabEnter(fromRight = to.ordinal > from.ordinal)
+                    } else {
+                        NavTransitions.popEnter()
+                    }
+                },
+                popExitTransition = {
+                    val from = tabOfDestination(initialState.destination)
+                    val to = tabOfDestination(targetState.destination)
+                    if (from != null && to != null) {
+                        NavTransitions.tabExit(toLeft = to.ordinal > from.ordinal)
+                    } else {
+                        NavTransitions.popExit()
+                    }
+                },
             ) {
                 bindAllScreens(
                     navController = navController,
@@ -373,4 +432,29 @@ private fun ExitHintBar(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )
     }
+}
+/**
+ * 把 `NavDestination` 归到它所属的底栏页签；二级页返回 `null`。
+ *
+ * ## 为什么不复用 `NavTab.ofRoute(Class)`
+ *
+ * 那个函数吃的是 **`KClass`**（`RouteTable` 里的路由类），适合「已知路由类」的静态判定。
+ * 而 `NavHost` 的 `enterTransition` / `exitTransition` lambda 里拿到的是
+ * `AnimatedContentTransitionScope`，只有 `NavDestination` —— 要从它反推路由类
+ * 得先 `hasRoute<T>()` 逐个试，或者拿 `route` 字符串（不推荐，见 02 §3.1 第 2 条）。
+ *
+ * 这里直接用 `hasRoute<T>()` 探一遍：四个主标签页顺序固定（`NavTab` 枚举序），
+ * 命中即返回，都不中就 `null`（二级页）。
+ *
+ * ## 为什么放文件末尾的私有函数
+ *
+ * 只被本文件的转场 lambda 用，不外泄。放 `NavTab` 里会让那个枚举依赖
+ * `NavDestination`（navigation 库类型），而它现在只依赖路由类 + 图标，边界更干净。
+ */
+private fun tabOfDestination(destination: NavDestination): NavTab? = when {
+    destination.hasRoute<CourseTableRoute>() -> NavTab.CourseTable
+    destination.hasRoute<PlanRoute>() -> NavTab.Plan
+    destination.hasRoute<TodoRoute>() -> NavTab.Todo
+    destination.hasRoute<ProfileRoute>() -> NavTab.Profile
+    else -> null
 }

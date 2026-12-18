@@ -760,19 +760,27 @@ internal fun PlanSectionHeader(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        // 计数是**后缀式**（20 §3.3「计数后缀式」/ §3.7）：紧跟标题左对齐，
-        // 不得用 weight(1f) 把标题撑开——那样计数会被推到行尾，与原项目不符（D18）。
+        // 计数是**后缀式**（20 §3.3「计数后缀式」/ §3.7）：紧跟标题左对齐。
+        //
+        // ## 2026-12-18 修复：「+」没有贴到卡片右边
+        //
+        // 原来 trailing 用 `Modifier.weight(1f, fill = false)` —— 那个 `weight`
+        // 会**吃掉全部剩余空间**，于是它后面的箭头与「+」被推到「trailing 文字右缘」
+        // 的位置（也就是屏幕中部），而不是卡片右边缘。截图可见：
+        // 「重复计划日程 6 项 · 可滑动  ›  ＋」整串挤在左边，右侧留一大片空白。
+        //
+        // 修法：trailing 不参与分权重，改为在它**之后**插一个 `Spacer(weight(1f))`
+        // 把箭头与「+」顶到最右。这样「后缀式」的语义（紧贴标题）与
+        // 「+ 贴右边」的布局要求同时成立 —— 两者本来就不冲突，是 weight 用错了位置。
         if (trailing != null) {
             Text(
                 text = trailing,
                 style = Tokens.Type.title,
                 color = Tokens.Color.textPrimary,
                 maxLines = 1,
-                modifier = Modifier.weight(1f, fill = false),
             )
-        } else {
-            Spacer(Modifier.weight(1f))
         }
+        Spacer(Modifier.weight(1f))
         if (showArrow) {
             Spacer(Modifier.width(Tokens.Dim.space2))
             // 行尾箭头用矢量（`Glyph.ChevronRight`，默认 20dp），不再用字符 `›`：

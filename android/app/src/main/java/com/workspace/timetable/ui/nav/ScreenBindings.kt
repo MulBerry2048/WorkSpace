@@ -103,10 +103,19 @@ private fun NavGraphBuilder.bindPrimaryTabs(
 ) {
     // 主标签页没有返回箭头（02 §5.1），所以不接受 onBack。
     composable<CourseTableRoute>(
-        enterTransition = { NavTransitions.noneEnter() },
-        exitTransition = { NavTransitions.noneExit() },
-        popEnterTransition = { NavTransitions.noneEnter() },
-        popExitTransition = { NavTransitions.noneExit() },
+        // ── 2026-12-18：四处 `noneEnter/noneExit` 覆盖**已移除** ─────────────
+        //
+        // 原来这四个主标签页各自显式覆盖成 `EnterTransition.None`，
+        // 这是 02 §8 第 3 条「四个主标签页之间无转场」的实现方式。
+        //
+        // 但用户要求 Tab 之间要有横移动画。而**per-route 的 transition 会覆盖
+        // NavHost 级的 transition** —— 这是实测踩到的坑：
+        // 先改了 `NavHost(enterTransition = …)`，装机后动画毫无变化，
+        // 四个 transition lambda 里打的日志一行都没出现，
+        // 最后才发现是被这里这几行 `None` 吃掉了。
+        //
+        // 移除后由 `WorkspaceApp` 的 NavHost 统一判定：两个都是 Tab 根 → 横移，
+        // 任一侧是二级页 → 保持原竖直推入。判定逻辑只写一处，不会两边漂移。
     ) { entry: NavBackStackEntry ->
         val route = entry.toRoute<CourseTableRoute>()
         // eng-d1 的真实页面（10/11/12 号文档）。
@@ -123,10 +132,19 @@ private fun NavGraphBuilder.bindPrimaryTabs(
     }
 
     composable<PlanRoute>(
-        enterTransition = { NavTransitions.noneEnter() },
-        exitTransition = { NavTransitions.noneExit() },
-        popEnterTransition = { NavTransitions.noneEnter() },
-        popExitTransition = { NavTransitions.noneExit() },
+        // ── 2026-12-18：四处 `noneEnter/noneExit` 覆盖**已移除** ─────────────
+        //
+        // 原来这四个主标签页各自显式覆盖成 `EnterTransition.None`，
+        // 这是 02 §8 第 3 条「四个主标签页之间无转场」的实现方式。
+        //
+        // 但用户要求 Tab 之间要有横移动画。而**per-route 的 transition 会覆盖
+        // NavHost 级的 transition** —— 这是实测踩到的坑：
+        // 先改了 `NavHost(enterTransition = …)`，装机后动画毫无变化，
+        // 四个 transition lambda 里打的日志一行都没出现，
+        // 最后才发现是被这里这几行 `None` 吃掉了。
+        //
+        // 移除后由 `WorkspaceApp` 的 NavHost 统一判定：两个都是 Tab 根 → 横移，
+        // 任一侧是二级页 → 保持原竖直推入。判定逻辑只写一处，不会两边漂移。
     ) { entry: NavBackStackEntry ->
         @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<PlanRoute>() // filter 声明保留但不消费（01 §3.1）
@@ -151,10 +169,19 @@ private fun NavGraphBuilder.bindPrimaryTabs(
     }
 
     composable<TodoRoute>(
-        enterTransition = { NavTransitions.noneEnter() },
-        exitTransition = { NavTransitions.noneExit() },
-        popEnterTransition = { NavTransitions.noneEnter() },
-        popExitTransition = { NavTransitions.noneExit() },
+        // ── 2026-12-18：四处 `noneEnter/noneExit` 覆盖**已移除** ─────────────
+        //
+        // 原来这四个主标签页各自显式覆盖成 `EnterTransition.None`，
+        // 这是 02 §8 第 3 条「四个主标签页之间无转场」的实现方式。
+        //
+        // 但用户要求 Tab 之间要有横移动画。而**per-route 的 transition 会覆盖
+        // NavHost 级的 transition** —— 这是实测踩到的坑：
+        // 先改了 `NavHost(enterTransition = …)`，装机后动画毫无变化，
+        // 四个 transition lambda 里打的日志一行都没出现，
+        // 最后才发现是被这里这几行 `None` 吃掉了。
+        //
+        // 移除后由 `WorkspaceApp` 的 NavHost 统一判定：两个都是 Tab 根 → 横移，
+        // 任一侧是二级页 → 保持原竖直推入。判定逻辑只写一处，不会两边漂移。
     ) { entry: NavBackStackEntry ->
         val route = entry.toRoute<TodoRoute>()
         // 已接线 eng-f 的路由级入口（30 号文档）。
@@ -188,10 +215,19 @@ private fun NavGraphBuilder.bindPrimaryTabs(
     }
 
     composable<ProfileRoute>(
-        enterTransition = { NavTransitions.noneEnter() },
-        exitTransition = { NavTransitions.noneExit() },
-        popEnterTransition = { NavTransitions.noneEnter() },
-        popExitTransition = { NavTransitions.noneExit() },
+        // ── 2026-12-18：四处 `noneEnter/noneExit` 覆盖**已移除** ─────────────
+        //
+        // 原来这四个主标签页各自显式覆盖成 `EnterTransition.None`，
+        // 这是 02 §8 第 3 条「四个主标签页之间无转场」的实现方式。
+        //
+        // 但用户要求 Tab 之间要有横移动画。而**per-route 的 transition 会覆盖
+        // NavHost 级的 transition** —— 这是实测踩到的坑：
+        // 先改了 `NavHost(enterTransition = …)`，装机后动画毫无变化，
+        // 四个 transition lambda 里打的日志一行都没出现，
+        // 最后才发现是被这里这几行 `None` 吃掉了。
+        //
+        // 移除后由 `WorkspaceApp` 的 NavHost 统一判定：两个都是 Tab 根 → 横移，
+        // 任一侧是二级页 → 保持原竖直推入。判定逻辑只写一处，不会两边漂移。
     ) { entry: NavBackStackEntry ->
         @Suppress("UNUSED_VARIABLE")
         val route = entry.toRoute<ProfileRoute>()

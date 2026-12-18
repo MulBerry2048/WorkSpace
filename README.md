@@ -139,9 +139,9 @@ ASCII 副本再跑。当 `subst` 不可用时（例如受限沙箱、或 `subst`
 
 | 项 | 值 |
 |---|---|
-| 测试类 | **32 个** |
+| 测试类 | **34 个** |
 | 用例数 | **277 个** |
-| 通过情况 | **277 / 277，0 失败**（`failures=0 errors=0 skipped=0`） |
+| 通过情况 | **286 / 286，0 失败**（`failures=0 errors=0 skipped=0`） |
 | 验证时刻 | 2026-12-18 |
 | 凭证 | `TEST-com.workspace.timetable.*.xml` × 29（`android/app/build/test-results/testDebugUnitTest/`） |
 
@@ -161,24 +161,26 @@ ASCII 副本再跑。当 `subst` 不可用时（例如受限沙箱、或 `subst`
 | 12 | `EduImportRepositoryTest` | 21 |
 | 13 | `EduMergeSegmentsTest` | 11 |
 | 14 | `EventBusTest` | 10 |
-| 15 | `GlyphBackSizeTest` | 1 |
-| 16 | `ImportExpandAreaTest` | 5 |
-| 17 | `ImportPageMetricsTest` | 5 |
-| 18 | `ListStickyHeaderTest` | 5 |
-| 19 | `NoCharGlyphTest` | 2 |
-| 20 | `PlanInstanceDeleteContractTest` | 7 |
-| 21 | `PlanOverrideGroupingTest` | 7 |
-| 22 | `SettingsSliderStepTest` | 4 |
-| 23 | `ThemeEvaluationTest` | 10 |
-| 24 | `ThisWeekExceptionPlanTest` | 7 |
-| 25 | `TimelineDayLabelHitTest` | 14 |
-| 26 | `TimetableAppearanceTest` | 7 |
-| 27 | `TopBarBackIconTest` | 3 |
-| 28 | `WeekAnimATest` | 8 |
-| 29 | `WeekPickerTest` | 4 |
-| 30 | `WeekScrubHeaderTest` | 14 |
-| 31 | `ZfEncodeInpTest` | 4 |
-| 32 | `ZfKbParserTest` | 7 |
+| 15 | `GhostWeekCoverageTest` | 4 |
+| 16 | `GlyphBackSizeTest` | 1 |
+| 17 | `ImportExpandAreaTest` | 5 |
+| 18 | `ImportPageMetricsTest` | 5 |
+| 19 | `ListStickyHeaderTest` | 5 |
+| 20 | `NoCharGlyphTest` | 2 |
+| 21 | `PlanInstanceDeleteContractTest` | 7 |
+| 22 | `PlanOverrideGroupingTest` | 7 |
+| 23 | `SettingsSliderStepTest` | 4 |
+| 24 | `SplitterDragMathTest` | 5 |
+| 25 | `ThemeEvaluationTest` | 10 |
+| 26 | `ThisWeekExceptionPlanTest` | 7 |
+| 27 | `TimelineDayLabelHitTest` | 14 |
+| 28 | `TimetableAppearanceTest` | 7 |
+| 29 | `TopBarBackIconTest` | 3 |
+| 30 | `WeekAnimATest` | 8 |
+| 31 | `WeekPickerTest` | 4 |
+| 32 | `WeekScrubHeaderTest` | 14 |
+| 33 | `ZfEncodeInpTest` | 4 |
+| 34 | `ZfKbParserTest` | 7 |
 
 复现：
 
@@ -285,7 +287,7 @@ sdk.dir=/path/to/Android/Sdk
 > 脚本在做两件事：①把工程目录临时 `subst` 成纯 ASCII 盘符再跑；②在执行数为 0 时退 `2`，
 > 不让「没跑」被当成「通过」（退出码：`0` 通过 / `1` 有失败 / `2` 零执行 / `3` 环境不成立）。
 >
-> **当前基线：32 个测试类 / 277 个用例，277/277 通过，0 失败**
+> **当前基线：34 个测试类 / 286 个用例，286/286 通过，0 失败**
 > 〔2026-12-18 实测，凭证 `TEST-com.workspace.timetable.*.xml` × 29〕。
 >
 > ```powershell
@@ -294,7 +296,7 @@ sdk.dir=/path/to/Android/Sdk
 >
 > > **历史结论的处置**：本条依次写过「47/57 全绿」「9 类 / 70 用例」「12 类 / 88 用例」，
 > > **三者均已作废**。用例规模随 D22~D32、P1~P4、D33~D44、D59~D80 各轮修复持续增长，
-> > 旧数字既非当前规模、也无当日执行凭证。**以 277/277 为准**；`build/` 不入库，
+> > 旧数字既非当前规模、也无当日执行凭证。**以 286/286 为准**；`build/` 不入库，
 > > 凭证 XML 不随仓库提供，请在本地按上述命令复跑后采信。
 >
 > > 〔2026-12-18 说明〕本条同时更新了**规模**与**取证时刻**。此前三个数字（47/57、70、88）
