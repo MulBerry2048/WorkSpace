@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import com.workspace.timetable.system.haptic.haptics
 import com.workspace.timetable.ui.common.HapticTier
@@ -132,13 +134,32 @@ internal fun WeekHeaderModule(
         totalWeeks = state.semesterWeeks,
     )
 
-    // ── 「回到本周」显隐：本周占视口 < 50% 时显示（2026-12-18 改判据）──
+    // ── 「回到本周」可见性：本周占视口 < 50% 时**直接出现**，否则**直接消失** ──
     //
-    // 用户原话：「假设说本周是 15 周，那么在显示 14 周半格的时候，就要出现
-    // 回到本周按钮……也就是在 15 周占比小于 50% 的时候，就要出现回到本周按钮。」
+    // 用户原话（两段，必须一起满足）：
+    // > 「假设说本周是 15 周，那么在显示 14 周半格的时候，就要出现回到本周按钮……
+    // >   也就是在 15 周占比小于 50% 的时候，就要出现回到本周按钮。」
+    // > 「回到本周的消失不是减淡，我需要的是直接消失。」
     //
-    // 旧判据是「本周与视口有任何 1px 交集就算可见 → 隐藏按钮」，
-    // 于是拖到 14 周半格（第 15 周仍占半屏）时按钮反而消失 —— 与直觉相反。
+    // ## 为什么改回硬切（上一轮我做成了渐变，是错的）
+    //
+    // 上一轮用 `animateFloatAsState` 在 1.0 与 0.45 之间渐变，理由是「别硬切闪烁」。
+    // 但用户要的语义是**在/不在**，不是**深/浅**：
+    // 圆淡到 0.45 时仍然是一块可见的蓝盘，被「第 14 周」压着 ——
+    // 观感既不是「有按钮」也不是「没按钮」，是第三种含糊状态。
+    //
+    // 现在的规则很硬：
+    // - 本周占比 **< 50%** → `backCircleVisible = true`，实心圆（alpha 1.0）
+    // - 本周占比 **≥ 50%** → `backCircleVisible = false`，**完全不画**
+    //
+    // 没有中间值，所以不存在「半透明幽灵」。跨过 50% 那一刻是瞬时的。
+    //
+    // ## 「即使消失，正方形背景也在层级之上」
+    //
+    // 这是**层级**问题而不是可见性问题：外层 Box 恒定占 `axisWidth × axisWidth`
+    // 且 `zIndex = 1f`（标题层是 0），所以即使圆不画，
+    // 邻周标题也不会画进这个正方形区域。
+    // 见那个 Box 上的注释。
     val systemWeekCoverage = HeaderSlotMath.systemWeekCoverage(
         systemWeek = state.systemWeek,
         baseWeek = state.syncBaseWeek,
@@ -146,15 +167,8 @@ internal fun WeekHeaderModule(
         translationPx = state.translationPx,
         axisPx = axisPx,
     )
-    val backCircleAlpha by animateFloatAsState(
-        targetValue = HeaderSlotMath.backButtonTargetAlpha(systemWeekCoverage),
-        // 160ms 渐变而不是硬切：跨过 50% 边界时不能「啪」一下（原项目同一理由）
-        animationSpec = tween(
-            durationMillis = Tokens.Motion.durationFastMs,
-            easing = Tokens.Motion.easeStandard,
-        ),
-        label = "back-to-current-week-alpha",
-    )
+    val backCircleVisible =
+        HeaderSlotMath.backButtonVisibleOnCoverage(systemWeekCoverage)
 
     // ── D33：滑条淡入淡出（240ms 进 / 160ms 出，10 §2.5 L157）──
     val scrubBarAlpha by animateFloatAsState(
@@ -297,7 +311,7 @@ internal fun WeekHeaderModule(
     ) {
         // ── 七列区：三个按周定位的槽位（`-1 / 0 / +1`，与原项目 `:2092` 一致）──
         //
-        // 容器宽度 = 七列区整宽（不是一周宽），且**不 clip**。
+        // 容器宽度 = 七列区整宽（不是一周宽）。
         //
         // 依据：原项目 `CourseTableScreen.kt:2119-2120` 注释
         // > 返回值**相对七列区左缘**（下面那个 Box 已在 `weight(1f)` 的七列区里），
@@ -305,25 +319,72 @@ internal fun WeekHeaderModule(
         //
         // 上一版这里是 `.width(weekPxDp).clipToBounds()`（只一周宽）。那会把
         // `anchorLeft` 钉在左缘的基准周标题之外的部分裁掉，且邻周标题一进入就被裁。
-        // 现在改成整宽、不裁，由最外层 Box 的 `clipToBounds` 负责挡住屏幕外内容。
+        // 所以宽度必须整宽。
         //
         // ⚠ 不要因为「横滑时标题看起来不动」就改 [HeaderSlotMath.anchorLeft] 的钉紧逻辑 ——
         // 原项目就是钉紧的（`HeaderLabelLayout.kt:106` 逐字相同），那是设计而非缺陷。
+        //
+        // ── 2026-12-18：加**左侧裁剪**，标题不许画进节次轴 ────────────────
+        //
+        // 用户要求：「给标题层加左边界裁剪，不让它画进轴列」。
+        //
+        // ## 为什么需要
+        //
+        // 标题层用 `.offset(x = axisWidth)` 从轴右侧起排，但**没有裁剪**。
+        // 当 `anchorLeft` 把某个邻周标题钉到左缘（`insetPx` 位置）时，
+        // 文字会画到 `x < axisWidth` 的区域 —— 那正是「回到本周」圆所在的方形。
+        //
+        // 圆按用户要求 `zIndex = 1` 压在标题之上，于是标题被圆盖住半个字：
+        // 实测截图里「第 15 周」只剩「5 周」。
+        //
+        // 圆盖住标题**是用户要的**（「正方形背景在层级之上」），
+        // 但标题本来就不该出现在那个位置 —— 那是两个问题的叠加：
+        // 层级是对的，**布局越界是错的**。
+        //
+        // ## 做法：外层限位到轴右侧 + 内层保留原坐标
+        //
+        // 外层 Box 用 **`padding(start = axisWidth)`** 把可用区域推到轴右侧，
+        // 再 `clipToBounds()`。这样裁剪边界正好在 `x = axisWidth`
+        // —— 标题任何越过这条线的部分都被切掉。
+        //
+        // ⚠ 第一版错在只加了 `clipToBounds()` 而没有 `padding`：
+        // 外层 Box 从屏幕 `x = 0` 开始，裁剪边界落在**屏幕左缘**，
+        // 于是轴列里那半个「第 15 周」还是露出来（实测残字「第…周」）。
+        // 裁剪必须裁在**轴右侧那条线**上，不是屏幕边缘。
+        //
+        // ## 第二轮试错：裁剪线推到 `+inset` 仍有残字
+        //
+        // 把裁剪线推到 `axisWidth + headerLabelInset` 之后，仍能看到一个孤立的「周」字。
+        // 原因是 `anchorLeft` 会把邻周标题**钉在 `insetPx` 处**，
+        // 于是它的起始位置正好落在裁剪线上 —— 无论裁剪线推到哪里，
+        // 邻周标题都会精确地贴在线上开始显示。
+        //
+        // 所以**裁剪这条路走不通**（它是「切掉右边」，而问题是「左边有东西」）。
+        //
+        // 最终改用**遮盖**：保留按轴右缘裁剪（挡住大部分溢出），
+        // 同时给「回到本周」那个正方形加**不透明背景色**并置于最高层。
+        // 邻周标题的尾巴被这块方形整片盖住，观感干净。
+        // 这正是用户要的：「这个按钮所在的**正方形背景**都在第 N 周的层级之上」。
         Box(
             modifier = Modifier
-                .offset {
-                    // 滑条态整行上移 4dp（`scrubOffsetAnim`）；用 `offset{}` 的 lambda 版
-                    // 是为了走**放置阶段**而非重组：每帧只改布局位置，不触发重新组合，
-                    // 与原项目 `:2295` 的 `.offset { IntOffset(0, scrubOffsetAnim.roundToPx()) }` 同款。
-                    androidx.compose.ui.unit.IntOffset(
-                        0,
-                        scrubOffsetAnim.roundToPx(),
-                    )
-                }
-                .offset(x = axisWidth)
                 .fillMaxWidth()
-                .height(axisWidth),
+                .height(axisWidth)
+                .padding(start = axisWidth)
+                .clipToBounds(),
         ) {
+            Box(
+                modifier = Modifier
+                    .offset {
+                        androidx.compose.ui.unit.IntOffset(
+                            0,
+                            scrubOffsetAnim.roundToPx(),
+                        )
+                    }
+                    // zIndex = 0：标题在「回到本周」圆之下（见下方圆的 zIndex = 1）
+                    .zIndex(0f)
+                    .fillMaxWidth()
+                    .height(axisWidth),
+            ) {
             slots.forEach { slot ->
                 val delta = slot.weekNo - state.syncBaseWeek
                 Text(
@@ -356,6 +417,7 @@ internal fun WeekHeaderModule(
                         },
                 )
             }
+            }
         }
 
         // ── 第一格：回到本周圆（独立一层，不参与任何标题位移）──
@@ -385,10 +447,53 @@ internal fun WeekHeaderModule(
             modifier = Modifier
                 .width(axisWidth)
                 .height(axisWidth)
-                .graphicsLayer { alpha = backCircleAlpha },
+                // ── 不透明背景：遮住邻周标题的尾巴（2026-12-18 最终方案）──
+                //
+                // 用户原话：
+                // > 「这个回到本周的按钮应该在层级之上，并且即使回到本周消失，
+                // > 这个地方也是在层级之上。也就是回到本周按钮和这个按钮所在的
+                // > 正方形背景都在第 N 周的层级之上。」
+                //
+                // 前两轮我用**裁剪**去处理标题溢出（裁在屏幕左缘、裁在轴右缘、
+                // 裁在轴右缘 +12dp），三次都留下残字 —— 因为 `anchorLeft`
+                // 会把邻周标题精确钉在 `insetPx` 处，它总会贴着裁剪线开始显示。
+                // 裁剪是「切掉右边」，而问题是「左边有东西」，方向就不对。
+                //
+                // 现在按用户的原话做**遮盖**：这块正方形自己画一个不透明底色，
+                // 加上 `zIndex = 1f` 压住标题层（0）。邻周标题伸进这个方形的部分
+                // 被整片盖掉，看不到任何残字。
+                //
+                // 颜色取 `bgSubtle`（与表头条带同一底色），所以视觉上它不像
+                // 一块补丁，而是表头本身的背景延申。
+                //
+                // ## 为什么背景色不能和内圆共用同一个 alpha
+                //
+                // 修这一处时踩了个 Modifier 链序的坑（与 D40 待办呼吸色条同类）：
+                //
+                // ```kotlin
+                // Modifier.background(bg).graphicsLayer { alpha = 0f }  // ← 背景也被抹掉
+                // ```
+                // `graphicsLayer` 作用于**它之后的整层绘制**，写在 `background` 后面
+                // 连底色一起变透明，那这层遮盖就白做了。
+                //
+                // 现在拆成两层：
+                // - **外层 Box**：只负责底色 + zIndex，alpha 恒为 1，永远遮住标题；
+                // - **内层 Box**：只负责圆（含它的 alpha 硬切）。
+                //
+                // 这正是用户要的「即使回到本周消失，这个地方也在层级之上」——
+                // 圆消失，但方形底色照旧盖着。
+                .background(Tokens.Color.bgSubtle)
+                .zIndex(1f),
             contentAlignment = Alignment.Center,
         ) {
-            if (backCircleAlpha > 0.01f) {
+            // ── 内层：圆（可见性硬切，不影响外层底色）──
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = if (backCircleVisible) 1f else 0f },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (backCircleVisible) {
                 // 直径 = 40dp × 0.78 = 31.2dp（10 §2.5 L151）
                 val circle = axisWidth * 0.78f
                 Box(
@@ -413,6 +518,7 @@ internal fun WeekHeaderModule(
                         Text("回到", style = lineStyle, color = Tokens.Color.onAccent, maxLines = 1)
                         Text("本周", style = lineStyle, color = Tokens.Color.onAccent, maxLines = 1)
                     }
+                }
                 }
             }
         }

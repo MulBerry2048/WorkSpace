@@ -157,11 +157,10 @@ class WeekScrubHeaderTest {
         // 占一周宽 970 的 50% → 恰好一半 → 按「占多数」弱化，但不是 0。
         val coverageValue = HeaderSlotMath.systemWeekCoverage(6, 5, page, -485f, axis)
         assertEquals(0.5f, coverageValue, 0.01f, "半格时本周恰好占一半")
-        assertEquals(
-            HeaderSlotMath.BACK_ALPHA_WHILE_SYSTEM_WEEK_DOMINANT,
-            HeaderSlotMath.backButtonTargetAlpha(coverageValue),
-            0.001f,
-            "占一半时是弱化，不是消失（旧实现的 0 已被用户否决）",
+        // 2026-12-18：恰好 50% 按「占多数」处理 → 按钮**直接消失**
+        assertFalse(
+            HeaderSlotMath.backButtonVisibleOnCoverage(coverageValue),
+            "占一半时按钮消失（用户要求硬切，不要减淡）",
         )
 
         // 同一个输入下，**离散判据**是 false（这就是修复前的错误判据）。
@@ -186,11 +185,11 @@ class WeekScrubHeaderTest {
         val visible = HeaderSlotMath.systemWeekVisible(6, 5, page, 0f, axis)
         // 贴着右缘（left == axis+page）**不算**可见：一点都没露出来
         assertFalse(visible, "第 6 周左缘正好在视口右缘、一像素都没露出 → 圆应显示")
-        assertEquals(
-            1f,
-            HeaderSlotMath.backButtonTargetAlpha(HeaderSlotMath.systemWeekCoverage(6, 5, page, 0f, axis)),
-            0.001f,
-            "覆盖率 0 → 目标 alpha 必须是 1（实心圆，原项目 :2467 无 alpha 折减）",
+        assertTrue(
+            HeaderSlotMath.backButtonVisibleOnCoverage(
+                HeaderSlotMath.systemWeekCoverage(6, 5, page, 0f, axis),
+            ),
+            "覆盖率 0 → 按钮必须出现（实心圆）",
         )
     }
 
@@ -207,11 +206,9 @@ class WeekScrubHeaderTest {
         // 但覆盖率只有 1/970 ≈ 0.1%，远低于 50% → 按钮必须**全亮**
         val coverageValue = HeaderSlotMath.systemWeekCoverage(6, 5, page, -1f, axis)
         assertTrue(coverageValue < 0.01f, "只露 1px 时覆盖率接近 0")
-        assertEquals(
-            1f,
-            HeaderSlotMath.backButtonTargetAlpha(coverageValue),
-            0.001f,
-            "只露 1px 属于「基本不在本周」→ 按钮全亮（这是 2026-12-18 的新行为）",
+        assertTrue(
+            HeaderSlotMath.backButtonVisibleOnCoverage(coverageValue),
+            "只露 1px 属于「基本不在本周」→ 按钮出现（2026-12-18 新行为）",
         )
     }
 
@@ -221,11 +218,11 @@ class WeekScrubHeaderTest {
         // 就在本周、位移 0 → 本周槽位 = [110, 1080] 与视口完全重合 → 覆盖率 1
         assertTrue(HeaderSlotMath.systemWeekVisible(7, 7, page, 0f, axis))
         // 2026-12-18：用户要求「按钮要一直存在」，所以是弱化而不是 0
-        assertEquals(
-            HeaderSlotMath.BACK_ALPHA_WHILE_SYSTEM_WEEK_DOMINANT,
-            HeaderSlotMath.backButtonTargetAlpha(HeaderSlotMath.systemWeekCoverage(7, 7, page, 0f, axis)),
-            0.001f,
-            "本周占满时弱化到 0.45，不得为 0（用户明确要求常驻）",
+        assertFalse(
+            HeaderSlotMath.backButtonVisibleOnCoverage(
+                HeaderSlotMath.systemWeekCoverage(7, 7, page, 0f, axis),
+            ),
+            "本周占满时按钮直接消失（用户：「不是减淡，是直接消失」）",
         )
     }
 

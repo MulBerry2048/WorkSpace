@@ -87,7 +87,10 @@ class BackToWeekVisibilityTest {
         // 稍微再滑一点点就该出现：
         val justPastHalf = coverage(systemWeek = 15, baseWeek = 15, translationPx = -520f)
         assertTrue(justPastHalf < 0.5f, "滑过一半后本周占比不足 50%")
-        assertEquals(1f, HeaderSlotMath.backButtonTargetAlpha(justPastHalf), "此时按钮应完全不透明")
+        assertTrue(
+            HeaderSlotMath.backButtonVisibleOnCoverage(justPastHalf),
+            "此时按钮应**直接出现**（不是淡入）",
+        )
     }
 
     @Test
@@ -95,31 +98,42 @@ class BackToWeekVisibilityTest {
     fun at16HalfWeekButtonAppears() {
         val coverageValue = coverage(systemWeek = 15, baseWeek = 15, translationPx = 520f)
         assertTrue(coverageValue < 0.5f)
-        assertEquals(1f, HeaderSlotMath.backButtonTargetAlpha(coverageValue))
+        assertTrue(HeaderSlotMath.backButtonVisibleOnCoverage(coverageValue))
     }
 
     @Test
-    @DisplayName("本周占多数时按钮**不隐藏到 0**，而是弱化到 0.45（用户要求常驻）")
-    fun buttonStaysVisibleButDimmedWhenSystemWeekDominant() {
-        // 用户原话：「回到本周那个地方要一直存在以完成第 X 周的流畅显示。」
-        val alpha = HeaderSlotMath.backButtonTargetAlpha(1f)
-        assertEquals(HeaderSlotMath.BACK_ALPHA_WHILE_SYSTEM_WEEK_DOMINANT, alpha)
-        assertTrue(alpha > 0f, "绝不能是 0 —— 那就是旧实现「按钮消失」的缺陷")
-        assertTrue(alpha < 1f, "但要比在看邻周时弱，否则抢注意力")
+    @DisplayName("本周占多数时按钮**直接消失**（用户：「不是减淡，是直接消失」）")
+    fun buttonDisappearsEntirelyWhenSystemWeekDominant() {
+        // 用户原话：「回到本周的消失不是减淡，我需要的是直接消失。」
+        assertFalse(
+            HeaderSlotMath.backButtonVisibleOnCoverage(1f),
+            "本周占满时按钮必须不可见",
+        )
+        assertFalse(HeaderSlotMath.backButtonVisibleOnCoverage(0.9f))
+        assertFalse(HeaderSlotMath.backButtonVisibleOnCoverage(0.5f))
+        // 关键：不存在「半透明」这个中间态 —— 布尔值只有两种取值
+        assertTrue(HeaderSlotMath.backButtonVisibleOnCoverage(0.4999f))
     }
 
     @Test
-    @DisplayName("50% 是分界线本身：≥0.5 弱化，<0.5 全亮")
+    @DisplayName("50% 是分界线本身：≥0.5 消失，<0.5 出现")
     fun boundaryAtExactlyFiftyPercent() {
-        assertEquals(1f, HeaderSlotMath.backButtonTargetAlpha(0.4999f), "不足一半 → 全亮")
-        assertEquals(
-            HeaderSlotMath.BACK_ALPHA_WHILE_SYSTEM_WEEK_DOMINANT,
-            HeaderSlotMath.backButtonTargetAlpha(0.5f),
+        assertTrue(HeaderSlotMath.backButtonVisibleOnCoverage(0.4999f), "不足一半 → 出现")
+        assertFalse(
+            HeaderSlotMath.backButtonVisibleOnCoverage(0.5f),
             "恰好一半按「占多数」处理，与 roundHalfTowardZero 同一条线",
         )
+        assertFalse(HeaderSlotMath.backButtonVisibleOnCoverage(0.5001f))
+    }
+
+    @Test
+    @DisplayName("旧的 alpha 函数保留但不再是渲染依据（记录 0.45 这个历史决策）")
+    fun legacyAlphaStillDocumentsDimmingChoice() {
+        // 渲染层已改用 backButtonVisibleOnCoverage；这个函数只为兼容/记录
+        assertEquals(1f, HeaderSlotMath.backButtonTargetAlpha(0.3f))
         assertEquals(
             HeaderSlotMath.BACK_ALPHA_WHILE_SYSTEM_WEEK_DOMINANT,
-            HeaderSlotMath.backButtonTargetAlpha(0.5001f),
+            HeaderSlotMath.backButtonTargetAlpha(0.8f),
         )
     }
 

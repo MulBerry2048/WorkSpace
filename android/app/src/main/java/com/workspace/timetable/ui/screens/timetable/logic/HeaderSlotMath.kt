@@ -270,32 +270,47 @@ object HeaderSlotMath {
     ): Boolean = systemWeekCoverage(systemWeek, baseWeek, weekPx, translationPx, axisPx) > 0f
 
     /**
-     * 「回到本周」圆的**不透明度**。
+     * 「回到本周」圆**是否可见**（二值，无中间态）。
      *
-     * ## 2026-12-18 改为 50% 占比判据 + 常驻（两处修正）
+     * ## 2026-12-18：从「alpha 渐变」改为「布尔可见」
      *
-     * ### 修正一：判据从「有任何交集」换成「占比 ≥ 50%」
+     * 用户原话：
+     * > 「假设说本周是 15 周，那么在显示 14 周半格的时候，就要出现回到本周按钮，
+     * >   在开始显示 16 周半格的时候就要出现回到本周按钮，也就是在 15 周占比
+     * >   小于 50% 的时候，就要出现回到本周按钮。」
+     * > 「回到本周的消失不是减淡，我需要的是直接消失。」
      *
-     * 旧版是 `if (systemWeekVisible) 0f else 1f` —— 本周露出 1px 就隐藏按钮。
-     * 用户要的是「本周占比 < 50% 就出现」（原话见 [systemWeekCoverage]）。
+     * 上一轮用 `backButtonTargetAlpha` 返回 1.0 / 0.45 并配 160ms 渐变。
+     * 那是**深浅**语义，不是用户要的**在/不在**：0.45 的蓝盘仍是可见的，
+     * 被「第 14 周」的字压着，观感既不是「有按钮」也不是「没按钮」。
      *
-     * ### 修正二：不再完全隐藏，改为两级 alpha
+     * 现在只有两个状态：
+     * - 本周占比 `< 50%` → `true`（画实心圆）
+     * - 本周占比 `>= 50%` → `false`（完全不画）
      *
-     * 旧版在本周可见时把 alpha 降到 **0**，按钮位置虽然被 `width(axisWidth)` 占着、
-     * 不会推挤标题，但**视觉上彻底消失**。用户明确要求：
-     * > 「回到本周那个地方要一直存在以完成第 X 周的流畅显示。」
+     * 硬切。跨过 50% 那一刻瞬时变化，没有半透明过渡。
      *
-     * 所以现在：
-     * | 状态 | alpha | 观感 |
-     * |---|---|---|
-     * | 本周占比 < 50%（在看邻周） | 1.0 | 实心蓝圆，明确提示「点我回去」 |
-     * | 本周占比 ≥ 50%（基本在看本周） | 0.45 | 弱化，仍可点，但不抢注意力 |
+     * ## 「消失后正方形仍在层级之上」
      *
-     * 为什么不再用 0：它从不省空间（槽位恒定占 `axisWidth`），
-     * 隐藏只制造「跨过半屏时按钮啪地消失」的闪烁 ——
-     * 而这条边界正好是用户拖动时最常停留的地方。
+     * 那是**层级**问题，不在这里处理：调用点的外层 Box 恒定占
+     * `axisWidth × axisWidth` 且 `zIndex = 1f`（标题层 0），
+     * 所以圆不画时，邻周标题也画不进那个方形区域。
      *
      * @param systemWeekCoverage 本周那一屏占视口的比例（0..1），见 [systemWeekCoverage]
+     */
+    fun backButtonVisibleOnCoverage(systemWeekCoverage: Float): Boolean =
+        systemWeekCoverage < BACK_BUTTON_HIDE_COVERAGE
+
+    /**
+     * 「回到本周」圆的不透明度（**保留给兼容/测试，渲染层已改用布尔可见**）。
+     *
+     * 渲染层现在读 [backButtonVisibleOnCoverage]，不再读这个函数 ——
+     * 因为用户明确要求「直接消失，不要减淡」。
+     *
+     * 留着它是因为它记录了「如果将来又要渐变，深浅怎么分」这个决策：
+     * 占比 ≥ 50% 时 0.45（弱化但不是 0，避免看起来像禁用态）。
+     *
+     * @param systemWeekCoverage 本周那一屏占视口的比例（0..1）
      */
     fun backButtonTargetAlpha(systemWeekCoverage: Float): Float =
         if (systemWeekCoverage >= BACK_BUTTON_HIDE_COVERAGE) {
@@ -304,9 +319,9 @@ object HeaderSlotMath {
             1f
         }
 
-    /** 本周占视口达到这个比例时按钮弱化（用户原话「占比小于 50% 就出现」）。 */
+    /** 本周占视口达到这个比例时按钮消失（用户原话「占比小于 50% 就出现」）。 */
     const val BACK_BUTTON_HIDE_COVERAGE: Float = 0.5f
 
-    /** 本周占多数时圆的 alpha：弱化但仍可辨、仍可点。 */
+    /** 本周占多数时圆的 alpha（仅 [backButtonTargetAlpha] 使用；渲染层已改用布尔）。 */
     const val BACK_ALPHA_WHILE_SYSTEM_WEEK_DOMINANT: Float = 0.45f
 }
