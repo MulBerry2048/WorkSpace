@@ -15,8 +15,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -400,12 +400,19 @@ private fun MonthCalendarDialog(
             ) {
                 Box(
                     modifier = Modifier
-                        .widthIn(CAL_ARROW_HIT)
-                        .heightIn(min = Tokens.Dim.touchMin)
+                        // 热区 44dp（`--calendar-arrow-hit`，04 §六 L185），**圆形**。
+                        // 原来写 `.widthIn(44.dp).heightIn(min = touchMin=48dp)`：
+                        // 宽度被 44 卡住、高度被 48 撑开，实测 132×132px ÷ 2.75 = 48dp 见方，
+                        // 不是正方形也不是圆形。原项目 `PickerComponents.kt:974` 是 `.size(44.dp)`
+                        // 配 `.clip(CircleShape)`，照抄即可。
+                        .size(CAL_ARROW_HIT)
+                        .clip(CircleShape)
                         .clickable(onClick = onPrevMonth),
+                    // 图标 24dp 居中（`Glyph.Back` 的枚举默认是 28dp，必须显式传）。
                     contentAlignment = Alignment.Center,
                 ) {
                     GlyphIcon(
+                        size = Tokens.Dim.iconMd,
                         glyph = Glyph.Back,
                         tint = Tokens.Color.icon,
                         contentDescription = "上一月",
@@ -420,15 +427,17 @@ private fun MonthCalendarDialog(
                 )
                 Box(
                     modifier = Modifier
-                        .widthIn(CAL_ARROW_HIT)
-                        .heightIn(min = Tokens.Dim.touchMin)
+                        .size(CAL_ARROW_HIT)
+                        .clip(CircleShape)
                         .clickable(onClick = onNextMonth),
                     contentAlignment = Alignment.Center,
                 ) {
-                    GlyphIcon(glyph = Glyph.ChevronRight, size = 16.dp, tint = Tokens.Color.icon, contentDescription = null)
+                    // 与左侧箭头同尺寸，理由见上（04 L185 / 原项目 :1004）。
+                    // 原来这里写死 16.dp，与左侧的 28dp 摆在一起，一眼可见左右不对称。
+                    GlyphIcon(glyph = Glyph.ChevronRight, size = Tokens.Dim.iconMd, tint = Tokens.Color.icon, contentDescription = null)
+
                 }
             }
-
             // 星期表头
             Row(modifier = Modifier.fillMaxWidth()) {
                 listOf("一", "二", "三", "四", "五", "六", "日").forEach { label ->
