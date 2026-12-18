@@ -213,19 +213,27 @@ fun SecTopBar(
     }
 }
 
-/** 白卡：底 surface + 1dp 描边 + 圆角 md。 */
+/** 白卡：底 surface + 1dp 描边 + 圆角（默认 md）。 */
 @Composable
 fun SecCard(
     modifier: Modifier = Modifier,
     padding: androidx.compose.ui.unit.Dp = Tokens.Dim.space5,
+    /**
+     * 圆角，默认 `radiusMd`（12dp）。
+     *
+     * 需要单独指定的场合：导入页的「来源组卡」按 `17 §2.1` L76 是 **16dp**
+     * （`radiusLg`），比一般白卡大一档。整组只有一张卡，首行圆上两角、
+     * 末行圆下两角 —— 由整卡裁剪达成，内部行不需要各自圆角。
+     */
+    radius: androidx.compose.ui.unit.Dp = Tokens.Dim.radiusMd,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
+            .clip(RoundedCornerShape(radius))
             .background(Tokens.Color.bgSurface)
-            .border(Tokens.Dim.borderWidth, Tokens.Color.divider, RoundedCornerShape(Tokens.Dim.radiusMd))
+            .border(Tokens.Dim.borderWidth, Tokens.Color.divider, RoundedCornerShape(radius))
             .padding(padding),
         content = content,
     )

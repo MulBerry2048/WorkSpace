@@ -292,7 +292,8 @@ fun ImportScreen(
             SecGroupLabel("选择一种导入方式")
 
             // 来源组卡：四行，行高 72，行间分割线，展开区在所属行下方
-            SecCard(padding = Tokens.Dim.space0) {
+            // 圆角 16dp（17 §2.1 L76：整组圆角 16dp）。一般白卡是 12dp，这里大一档。
+            SecCard(padding = Tokens.Dim.space0, radius = Tokens.Dim.radiusLg) {
                 ImportSource.entries.forEachIndexed { index, source ->
                     if (index > 0) SecDivider(inset = Tokens.Dim.space0)
                     ImportSourceRow(
@@ -460,10 +461,18 @@ fun ImportScreen(
                 }
             }
 
-            // 说明卡
+            // 说明卡：与上方间距 24dp（`17 §2.1` L77）。
+            //
+            // 外层 Column 是 `spacedBy(space4 = 12dp)`，它会在**每一对相邻子项**之间
+            // 插 12dp —— 包括插在 `Spacer` 两侧。所以「先 spacedBy 12dp、再放一个
+            // 12dp 的 Spacer」实测是 **36dp**（12 + 12 + 12），不是 24dp。
+            //
+            // 用 `padding(top = 12dp)` 承担差额：padding 属于元素自身，不会再被
+            // spacedBy 包一层，于是 12(spacedBy) + 12(padding) = 24dp 正好。
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(top = Tokens.Dim.space4)
                     .clip(RoundedCornerShape(Tokens.Dim.radiusMd))
                     .background(Tokens.Color.bgSubtle)
                     .padding(Tokens.Dim.space5),
@@ -478,7 +487,9 @@ fun ImportScreen(
                     tint = Tokens.Color.textSecondary,
                     contentDescription = null,
                 )
-                Spacer(Modifier.width(Tokens.Dim.space3))
+                // 间距 4dp（`space2`）：原工程 `AdapterNoteCard` 用的是 `t.space2`，
+                // 图标与文字贴得比较近；原来这里是 `space3`（8dp），宽了一倍。
+                Spacer(Modifier.width(Tokens.Dim.space2))
                 Text(
                     text = "其他高校暂不适配",
                     style = Tokens.Type.caption.copy(fontWeight = FontWeight.Medium),
