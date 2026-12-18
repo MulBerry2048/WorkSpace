@@ -375,6 +375,17 @@ private fun WeekHeader(
             // 拖动中课程块与日期格都不接受点击（10 §3 L447 / 原项目 `L2582` 第 27 轮）：
             // 「手势进行中表头日期格也不可选」。由 `translationAnimating` 统一判定。
             val cellsClickable = !state.translationAnimating
+            // 当日高亮底色：必须在 @Composable 上下文取成局部值 ——
+            // 下面日期格的 `drawBehind` lambda 不是 @Composable，
+            // 直接写 `Tokens.Color.primarySoft` 会报
+            // 「@Composable invocations can only happen from the context of a @Composable function」。
+            // 用 `primarySoft`（语义就是「选中底 / 胶囊选中底」）而不是 primary + alpha：
+            // 它已按明暗主题分别定义（浅色淡蓝、暗色淡蓝加深），手写 alpha 会在暗色主题下发灰。
+            val todayFillColor = Tokens.Color.primarySoft
+            // 下面 `drawBehind` 的 lambda 拿不到 Density 作用域，`Dp.toPx()` 必须在这里算好。
+            // （`Tokens.Dim.*` 的属性读取本身是 @Composable 的，更不能写进绘制 lambda。）
+            val todayInsetPx = with(density) { Tokens.Dim.space1.toPx() }
+            val todayRadiusPx = with(density) { Tokens.Dim.radiusXs.toPx() }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -405,15 +416,60 @@ private fun WeekHeader(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             columns.forEachIndexed { index, day ->
+                                val isTodayCell = day == state.systemWeekday &&
+                                    stripWeek == state.systemWeek
                                 WeekDayCell(
                                     dayOfWeek = day,
                                     dayNumber = dayNumberForWeekOffset(state, index, delta),
-                                    isToday = day == state.systemWeekday &&
-                                        stripWeek == state.systemWeek,
+                                    isToday = isTodayCell,
                                     sameWeekdayMarker = false,
                                     dimmed = false,
                                     modifier = Modifier
                                         .width(columnWidth)
+                                        // ── 当日：淡蓝圆角方框（2026-12-18 替代原下划线）──
+                                        //
+                                        // 用户原话：「如果是当日，那么在周次那里也需要
+                                        // 淡蓝方框强调当日，当日的天数下面的那个下横线就不要了。」
+                                        //
+                                        // 「周次那里」指的就是这个日期格。原来用一条
+                                        // 16dp × 3dp 的短横挂在数字下方（已在
+                                        // `WeekDayCell` 里删掉），现在改成**整个格子一块淡蓝底**。
+                                        //
+                                        // 为什么用 `drawBehind` 而不是 `.background()`：
+                                        // - `background` 会画在**格子内容之下但在父级之上**，
+                                        //   与相邻格子的周交替底色叠在一起时边界会硬；
+                                        // - `drawBehind` 同理，但它允许**内缩**（padding 式），
+                                        //   让方框四周留出 3dp 间隙，看起来是「一块浮起的高亮」
+                                        //   而不是「一个填满的格子」。
+                                        //
+                                        // 内缩量取 `space1`(2dp)：再大（4dp+）会让 24dp 宽的格子
+                                        // 只剩中间一条，读起来像选中框而非高亮块。
+                                        .then(
+                                            if (isTodayCell) {
+                                                Modifier.drawBehind {
+                                                    drawRoundRect(
+                                                        color = todayFillColor,
+                                                        topLeft = androidx.compose.ui.geometry.Offset(
+                                                            todayInsetPx,
+                                                            todayInsetPx,
+                                                        ),
+                                                        size = androidx.compose.ui.geometry.Size(
+                                                            width = size.width - todayInsetPx * 2,
+                                                            height = size.height - todayInsetPx * 2,
+                                                        ),
+                                                        // radiusXs(4dp) 而不是 radiusSm(8dp)：
+                                                        // 格子只有 24dp 宽，8dp 圆角会吃掉三分之一，
+                                                        // 看起来像胶囊而不是「方框」。
+                                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(
+                                                            x = todayRadiusPx,
+                                                            y = todayRadiusPx,
+                                                        ),
+                                                    )
+                                                }
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
                                         .then(
                                             if (cellsClickable) {
                                                 Modifier.clickable {

@@ -174,17 +174,18 @@ internal fun WeekDayCell(    dayOfWeek: Int,
             color = dayColor.copy(alpha = alpha),
             maxLines = 1,
         )
-        if (isToday) {
-            // 今日短横：`space5`(16dp) × 3dp、两端全圆角、主色，距日期下沿 2dp（10 §2.6）
-            // 3dp 不属于间距阶梯，用 `borderWidth`（1dp）× 3 会引入魔法数，故取 space1 的高度档
-            Spacer(Modifier.height(Tokens.Dim.space1))
-            Spacer(
-                Modifier
-                    .width(Tokens.Dim.space5)
-                    .height(Tokens.Dim.space1 + Tokens.Dim.borderWidth)
-                    .background(Tokens.Color.primary, RoundedCornerShape(Tokens.Dim.radiusFull)),
-            )
-        }
+        // ── 今日强调：**已从「下方短横」改为「日期格背景块」**（2026-12-18）──
+        //
+        // 用户原话：
+        // > 「如果是当日，那么在周次那里也需要淡蓝方框强调当日，
+        // >   当日的天数下面的那个下横线就不要了。」
+        //
+        // 原来这里画的是 `space5`(16dp) × 3dp 的短横线，挂在日期数字下方。
+        // 用户要求换成「淡蓝方框」——所以强调从**下划线**改成**背景块**，
+        // 两者只能留一个，否则同一天会有两套强调叠在一起。
+        //
+        // 背景块画在 [WeekDayCell] 的调用方（那里有完整的格子尺寸），
+        // 这里不再画任何装饰。
     }
 }
 

@@ -141,7 +141,7 @@ ASCII 副本再跑。当 `subst` 不可用时（例如受限沙箱、或 `subst`
 |---|---|
 | 测试类 | **38 个** |
 | 用例数 | **277 个** |
-| 通过情况 | **317 / 317，0 失败**（`failures=0 errors=0 skipped=0`） |
+| 通过情况 | **318 / 318，0 失败**（`failures=0 errors=0 skipped=0`） |
 | 验证时刻 | 2026-12-18 |
 | 凭证 | `TEST-com.workspace.timetable.*.xml` × 29（`android/app/build/test-results/testDebugUnitTest/`） |
 
@@ -150,7 +150,7 @@ ASCII 副本再跑。当 `subst` 不可用时（例如受限沙箱、或 `subst`
 | 1 | `AgendaRowKeyTest` | 6 |
 | 2 | `AppDatabaseVersionTest` | 10 |
 | 3 | `AppInfoVersionTest` | 9 |
-| 4 | `BackToWeekVisibilityTest` | 12 |
+| 4 | `BackToWeekVisibilityTest` | 13 |
 | 5 | `CourseDragMathTest` | 41 |
 | 6 | `CourseScopeAlignmentTest` | 6 |
 | 7 | `CourseTableInitialWeekTest` | 4 |
@@ -291,7 +291,7 @@ sdk.dir=/path/to/Android/Sdk
 > 脚本在做两件事：①把工程目录临时 `subst` 成纯 ASCII 盘符再跑；②在执行数为 0 时退 `2`，
 > 不让「没跑」被当成「通过」（退出码：`0` 通过 / `1` 有失败 / `2` 零执行 / `3` 环境不成立）。
 >
-> **当前基线：38 个测试类 / 317 个用例，317/317 通过，0 失败**
+> **当前基线：38 个测试类 / 318 个用例，318/318 通过，0 失败**
 > 〔2026-12-18 实测，凭证 `TEST-com.workspace.timetable.*.xml` × 29〕。
 >
 > ```powershell
@@ -300,7 +300,7 @@ sdk.dir=/path/to/Android/Sdk
 >
 > > **历史结论的处置**：本条依次写过「47/57 全绿」「9 类 / 70 用例」「12 类 / 88 用例」，
 > > **三者均已作废**。用例规模随 D22~D32、P1~P4、D33~D44、D59~D80 各轮修复持续增长，
-> > 旧数字既非当前规模、也无当日执行凭证。**以 317/317 为准**；`build/` 不入库，
+> > 旧数字既非当前规模、也无当日执行凭证。**以 318/318 为准**；`build/` 不入库，
 > > 凭证 XML 不随仓库提供，请在本地按上述命令复跑后采信。
 >
 > > 〔2026-12-18 说明〕本条同时更新了**规模**与**取证时刻**。此前三个数字（47/57、70、88）

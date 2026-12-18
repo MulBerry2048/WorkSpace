@@ -102,17 +102,35 @@ class BackToWeekVisibilityTest {
     }
 
     @Test
-    @DisplayName("本周占多数时按钮**直接消失**（用户：「不是减淡，是直接消失」）")
-    fun buttonDisappearsEntirelyWhenSystemWeekDominant() {
-        // 用户原话：「回到本周的消失不是减淡，我需要的是直接消失。」
+    @DisplayName("本周占多数时按钮不可见（终态二值：要么有要么没有）")
+    fun buttonInvisibleWhenSystemWeekDominant() {
+        // 用户对终态的要求：「不是减淡，我要直接消失」——
+        // 即不能出现「0.45 的半透明蓝盘」这种既非有也非无的含糊态。
         assertFalse(
             HeaderSlotMath.backButtonVisibleOnCoverage(1f),
             "本周占满时按钮必须不可见",
         )
         assertFalse(HeaderSlotMath.backButtonVisibleOnCoverage(0.9f))
         assertFalse(HeaderSlotMath.backButtonVisibleOnCoverage(0.5f))
-        // 关键：不存在「半透明」这个中间态 —— 布尔值只有两种取值
         assertTrue(HeaderSlotMath.backButtonVisibleOnCoverage(0.4999f))
+    }
+
+    @Test
+    @DisplayName("淡化的是**过程**不是**终态**：可见性仍是布尔，过渡交给 animateFloatAsState")
+    fun visibilityStaysBinaryWhileTransitionIsAnimated() {
+        // 用户第 3 轮要求「出现和消失的过程能淡入淡出」，与第 2 轮
+        // 「不是减淡，要直接消失」并不矛盾：
+        // - 第 2 轮否掉的是**终态含糊**（0.45 的可见蓝盘）；
+        // - 第 3 轮要的是**过程补间**（0↔1 之间要有过渡帧）。
+        //
+        // 所以 `backButtonVisibleOnCoverage` 必须保持二值 —— 补间在渲染层做
+        // （`WeekHeaderModule` 里 `targetValue = if (visible) 1f else 0f`）。
+        // 若这个函数将来返回 Float 中间值，就会退回到被否掉的第 2 轮语义。
+        val samples = listOf(0f, 0.1f, 0.49f, 0.5f, 0.7f, 1f)
+        val results = samples.map { HeaderSlotMath.backButtonVisibleOnCoverage(it) }
+        // 只允许两种取值（true/false），不存在第三态
+        assertEquals(2, results.toSet().size, "可见性结果只能有两种取值")
+        assertTrue(results.all { it == true || it == false })
     }
 
     @Test

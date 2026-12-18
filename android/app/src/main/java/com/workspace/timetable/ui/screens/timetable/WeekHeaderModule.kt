@@ -1,5 +1,13 @@
 package com.workspace.timetable.ui.screens.timetable
 
+import androidx.compose.ui.draw.shadow
+
+import androidx.compose.foundation.border
+
+import androidx.compose.ui.graphics.Brush
+
+import androidx.compose.ui.draw.drawBehind
+
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -134,32 +142,32 @@ internal fun WeekHeaderModule(
         totalWeeks = state.semesterWeeks,
     )
 
-    // ── 「回到本周」可见性：本周占视口 < 50% 时**直接出现**，否则**直接消失** ──
+    // ── 「回到本周」可见性：占比 < 50% 时**淡入**，≥ 50% 时**淡出** ──
     //
-    // 用户原话（两段，必须一起满足）：
-    // > 「假设说本周是 15 周，那么在显示 14 周半格的时候，就要出现回到本周按钮……
-    // >   也就是在 15 周占比小于 50% 的时候，就要出现回到本周按钮。」
-    // > 「回到本周的消失不是减淡，我需要的是直接消失。」
+    // ## 三轮语义收敛（每一轮都是用户明确否掉上一版）
     //
-    // ## 为什么改回硬切（上一轮我做成了渐变，是错的）
+    // | 轮次 | 做法 | 用户反馈 |
+    // |---|---|---|
+    // | 1 | `if (有任何1px交集) alpha = 0` | 「14 周和 15 周都没显示」—— 判据反了 |
+    // | 2 | 判据改 50%，占比大时弱化到 0.45 常驻 | 「不是减淡，我要直接消失」 |
+    // | 3 | 布尔硬切（0 或 1） | 「出现和消失的过程能淡入淡出」 |
     //
-    // 上一轮用 `animateFloatAsState` 在 1.0 与 0.45 之间渐变，理由是「别硬切闪烁」。
-    // 但用户要的语义是**在/不在**，不是**深/浅**：
-    // 圆淡到 0.45 时仍然是一块可见的蓝盘，被「第 14 周」压着 ——
-    // 观感既不是「有按钮」也不是「没按钮」，是第三种含糊状态。
+    // ## 最终语义（本轮）
     //
-    // 现在的规则很硬：
-    // - 本周占比 **< 50%** → `backCircleVisible = true`，实心圆（alpha 1.0）
-    // - 本周占比 **≥ 50%** → `backCircleVisible = false`，**完全不画**
+    // **两端是确定的（有 / 没有），中间过程加补间。** 这与第 2 轮要的
+    // 「直接消失」并不矛盾：
+    // - 「直接消失」否掉的是**终态含糊**（0.45 的可见蓝盘，既非有也非无）；
+    // - 「淡入淡出」说的是**过程过渡**（0↔1 之间要有补间，不要啪地跳）。
     //
-    // 没有中间值，所以不存在「半透明幽灵」。跨过 50% 那一刻是瞬时的。
+    // 所以现在：状态二值 + 过渡补间。终态只有 0 与 1，中途才有中间值。
     //
-    // ## 「即使消失，正方形背景也在层级之上」
+    // 时长取 `durationFastMs`（160ms）：
+    // - 更短（<120ms）在 60fps 下不足 8 帧，观感仍是硬切；
+    // - 更长（>240ms）会让「我刚滑过半屏，按钮怎么还没出来」产生迟滞感。
+    //   160ms ≈ 10 帧，是「看得出在淡入」与「不觉得等」的平衡点。
     //
-    // 这是**层级**问题而不是可见性问题：外层 Box 恒定占 `axisWidth × axisWidth`
-    // 且 `zIndex = 1f`（标题层是 0），所以即使圆不画，
-    // 邻周标题也不会画进这个正方形区域。
-    // 见那个 Box 上的注释。
+    // 判据用**几何覆盖率**（本周那一屏与视口的重叠宽度 / 视口宽），
+    // 不用 `visualWeek == systemWeek` 那种离散相等 —— 见 `HeaderSlotMath.systemWeekCoverage`。
     val systemWeekCoverage = HeaderSlotMath.systemWeekCoverage(
         systemWeek = state.systemWeek,
         baseWeek = state.syncBaseWeek,
@@ -169,6 +177,16 @@ internal fun WeekHeaderModule(
     )
     val backCircleVisible =
         HeaderSlotMath.backButtonVisibleOnCoverage(systemWeekCoverage)
+    // 滑条态强制淡出：用户在长按拖滑条时，视线与手指都在滑条上，
+    // 左上角还留一个可点的圆只会分散注意（用户本轮要求「触发滑块时淡出」）。
+    val backCircleAlpha by animateFloatAsState(
+        targetValue = if (backCircleVisible && !state.weekScrubMode) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = Tokens.Motion.durationFastMs,
+            easing = Tokens.Motion.easeStandard,
+        ),
+        label = "back-to-current-week-alpha",
+    )
 
     // ── D33：滑条淡入淡出（240ms 进 / 160ms 出，10 §2.5 L157）──
     val scrubBarAlpha by animateFloatAsState(
@@ -304,7 +322,29 @@ internal fun WeekHeaderModule(
                         // 查槽位命中区间；没命中（点在两个文字之间的空白）→ 退化为
                         // 「视口里最接近的一周」，即可预测的兜底。
                         val hit = hitRects.entries.firstOrNull { downX in it.value }?.key
-                        state.jumpToWeek(hit ?: state.visualWeek)
+                        val dest = hit ?: state.visualWeek
+                        // ── 2026-12-18：从「瞬跳」改为**平滑滑动对齐** ────────────
+                        //
+                        // 用户原话：
+                        // > 「点击第 N 周的时候（包括对应的第 N 周的背景表头……）
+                        // >   要平滑滑动对齐，类似于按下回到本周按钮之后滑动到那一周的对齐动画，
+                        // >   但在这里是对齐按下的第 N 周。」
+                        //
+                        // 原来是 `jumpToWeek(dest)`：同帧写 `syncBaseWeek` + `translationPx = 0`，
+                        // 画面瞬移。现在复用 A 动画（`startGlideTo`）——
+                        // 它正是「回到本周」用的那条曲线，所以两者观感一致，
+                        // 满足用户说的「类似于按下回到本周按钮之后的对齐动画」。
+                        //
+                        // 宽度取 `weekPx`（= 七列区宽 = 一周的步距），与
+                        // `backToSystemWeek()` 里传 `pagePx(...)` 是同一个量，
+                        // 保证「点标题」与「点圆按钮」两处的滑动速度完全一致。
+                        //
+                        // 兜底：`weekPx <= 0`（首帧未测量完）或已经在目标周时，
+                        // `startGlideTo` 返回 false —— 此时退化为瞬时对齐，
+                        // 避免「点了没反应」（首帧点击是可能的）。
+                        if (!state.startGlideTo(dest, weekPx)) {
+                            state.jumpToWeek(dest)
+                        }
                     }
                 }
             },
@@ -387,6 +427,29 @@ internal fun WeekHeaderModule(
             ) {
             slots.forEach { slot ->
                 val delta = slot.weekNo - state.syncBaseWeek
+                // ── 周标题块的强调底（2026-12-18 新增）──────────────────────
+                //
+                // 用户原话：
+                // > 「如果周次是本周，那么那个第 N 周的对应的那个本周的背景颜色是淡蓝强调。」
+                //
+                // **术语**（用户要求给一个表述，便于以后描述）：
+                // 这块「第 N 周」所在的长方形，本文档统一叫 **周标题块**。
+                // 它不等于「周次表头」（那指右上的星期栏），也不等于「吸顶线」。
+                //
+                // 判据：这一槽位的周号 == 系统本周。
+                // 注意**不能**用 `delta == 0`：`delta` 是相对 `syncBaseWeek` 的偏移，
+                // 横滑到第 16 周时 `delta == 0` 但那一周并不是系统本周。
+                //
+                // 底色与日期格的当日高亮用同一个 token（`primarySoft`），
+                // 这样「本周标题块」与「当日日期格」是同一种淡蓝，视觉上成一套。
+                val isSystemWeekSlot = slot.weekNo == state.systemWeek
+                val titleBlockColor = Tokens.Color.primarySoft
+                val titleBlockRadius = Tokens.Dim.radiusXs
+                // `Dp.toPx()` 需要 Density 作用域，而 `drawBehind` 的 lambda 不在
+                // @Composable 上下文里、也拿不到 `LocalDensity` —— 必须在这里先算好。
+                // （同一坑：`Tokens.*` 的属性读取本身是 @Composable 的，见第 641 行注释。）
+                val titlePadH = with(density) { Tokens.Dim.space1.toPx() }
+                val titleRadiusPx = with(density) { titleBlockRadius.toPx() }
                 Text(
                     text = TimetableTexts.weekTitle(slot.weekNo),
                     // 10 §2.5 L136 逐字：fontTitle 16sp / 600 / 不指定行高 / 单行
@@ -414,7 +477,35 @@ internal fun WeekHeaderModule(
                                     y = (constraints.maxHeight - placeable.height) / 2,
                                 )
                             }
-                        },
+                        }
+                        // 强调底画在文字**之下**：`drawBehind` 在同一个绘制阶段里先画背景再画文字，
+                        // 不需要额外的层级容器，也不会影响测量与命中区（它不改布局）。
+                        .then(
+                            if (isSystemWeekSlot) {
+                                Modifier.drawBehind {
+                                    // 左右各外扩 `space1`(2dp)，上下**不外扩**（直接贴文字高度）：
+                                    // - 左右外扩：让淡蓝块比文字宽一点点，读起来是「给这块文字加了底」
+                                    //   而不是「文字恰好填满一个框」；
+                                    // - 上下不外扩：表头总高只有 40dp（= axisWidth），
+                                    //   上下各加 2dp 会让块在视觉上贴到表头上下边缘，
+                                    //   与「吸顶线」和「星期栏」挤在一起。
+                                    drawRoundRect(
+                                        color = titleBlockColor,
+                                        topLeft = androidx.compose.ui.geometry.Offset(-titlePadH, 0f),
+                                        size = androidx.compose.ui.geometry.Size(
+                                            width = size.width + titlePadH * 2,
+                                            height = size.height,
+                                        ),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(
+                                            x = titleRadiusPx,
+                                            y = titleRadiusPx,
+                                        ),
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
             }
             }
@@ -482,18 +573,27 @@ internal fun WeekHeaderModule(
                 //
                 // 这正是用户要的「即使回到本周消失，这个地方也在层级之上」——
                 // 圆消失，但方形底色照旧盖着。
-                .background(Tokens.Color.bgSubtle)
+                // 颜色必须用 `bgPage`（= 主表头自身的底色，见 `TimetableBody` 里
+                // `Modifier.background(Tokens.Color.bgPage)`），**不能用 `bgSubtle`**。
+                //
+                // 实测踩过：第一版写了 `bgSubtle`（243,245,249），而表头是
+                // `bgPage`（247,248,251）—— 两个值差了 4/3/2，肉眼能看出
+                // 左上角多出一块**浅灰补丁**，与「第 15 周」的淡蓝块拼在一起像断层。
+                //
+                // 「遮盖」要成立的前提是**与被打断的那一层完全同色**，
+                // 差一个色阶就会从「看不见的遮罩」变成「一块贴上去的方块」。
+                .background(Tokens.Color.bgPage)
                 .zIndex(1f),
             contentAlignment = Alignment.Center,
         ) {
-            // ── 内层：圆（可见性硬切，不影响外层底色）──
+            // ── 内层：圆（alpha 淡入淡出，不影响外层底色）──
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = if (backCircleVisible) 1f else 0f },
+                    .graphicsLayer { alpha = backCircleAlpha },
                 contentAlignment = Alignment.Center,
             ) {
-                if (backCircleVisible) {
+                if (backCircleAlpha > 0.01f) {
                 // 直径 = 40dp × 0.78 = 31.2dp（10 §2.5 L151）
                 val circle = axisWidth * 0.78f
                 Box(
@@ -527,11 +627,34 @@ internal fun WeekHeaderModule(
         //
         // 10 §2.5 L158：区高 = 40dp × 0.20、纵向偏移 = 40dp × 0.80。
         // 模块高恒 40dp，所以滑条叠在模块内部、**不撑高布局**（原项目第 82 轮的纠错）。
+        //
+        // ## 2026-12-18 重做外观（用户：「滑块要设计的更美观一点」）
+        //
+        // 原来是一根 6dp 灰轨 + 同高蓝填充 + 14dp 实心圆点。三个问题：
+        //
+        // 1. **6dp 的轨太粗**，在 40dp 高的表头里像一根管子，压住了标题下的呼吸空间。
+        //    收到 4dp 之后它与 16sp 标题的视觉重量接近，不再抢主导。
+        // 2. **填充与圆点同色同高**，右端圆点贴着填充末端，看不出「这是滑块头」。
+        //    现在圆点是 12dp（不再是一坨 14dp），加 2dp 白描边把它从轨道上「抠」出来，
+        //    并给它一层柔和阴影 —— 一眼可辨「这是一个可以推的把手」。
+        // 3. **整条轨道纯灰**，没有纵深。现在轨道底色用 `bgSubtle` 的 60% 透明版，
+        //    填充用主色 12% → 100% 的横向渐变，越靠滑块越饱和，
+        //    视觉上形成「能量向把手汇聚」的指向感。
+        //
+        // ## 为什么渐变端点取 12% 而不是 0
+        //
+        // 0% 会让轨道左侧完全空白，与右侧的灰轨断成两截；
+        // 12% 仍能看出「这里是已走过的区间」，但不会与未走过的灰轨混淆。
         if (scrubBarAlpha > 0.01f) {
             val progress = WeekScrub.progressOf(
                 week = WeekScrub.shownWeek(state.scrubWeek, state.syncBaseWeek),
                 maxWeek = state.semesterWeeks,
             )
+            // 令牌必须在 @Composable 上下文取成局部值：
+            // `drawBehind` / `Brush` 的 lambda 不是 @Composable，直接读 Tokens 会编译失败。
+            val primaryColor = Tokens.Color.primary
+            val trackColor = Tokens.Color.bgSubtle
+            val handleRingColor = Tokens.Color.bgSurface
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -541,33 +664,57 @@ internal fun WeekHeaderModule(
                     .graphicsLayer { alpha = scrubBarAlpha },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    // 轨道：6dp / 圆角 3dp / bgSubtle
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    // ① 轨道：4dp / 圆角 2dp / 灰底 60%（比原来细 2dp）
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Tokens.Color.bgSubtle),
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(trackColor.copy(alpha = 0.60f)),
                     )
-                    // 已填充：同尺寸 / primary
+                    // ② 已填充段：横向渐变（12% → 100% 主色），越靠把手越饱和
                     Box(
                         Modifier
                             .fillMaxWidth(progress)
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Tokens.Color.primary),
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        primaryColor.copy(alpha = 0.12f),
+                                        primaryColor,
+                                    ),
+                                ),
+                            ),
                     )
-                    // 右端圆点：14dp 正圆 / primary
+                    // ③ 把手：12dp 主色圆 + 2dp 外壳色描边 + 柔和阴影
+                    //
+                    // 描边用 `bgSurface`（表头底色）而不是白色：
+                    // 白色在浅色主题下会与背景融为一体，看不出「抠出来」的效果；
+                    // 用与背景同色的环，等价于在轨道上「挖」出一个缺口，把手才有浮起感。
                     Box(
                         Modifier.fillMaxWidth(progress),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
                         Box(
                             Modifier
-                                .size(14.dp)
+                                .size(12.dp)
+                                .shadow(
+                                    elevation = 2.dp,
+                                    shape = CircleShape,
+                                    clip = false,
+                                )
                                 .clip(CircleShape)
-                                .background(Tokens.Color.primary),
+                                .background(primaryColor)
+                                .border(
+                                    width = Tokens.Dim.borderWidth * 2,
+                                    color = handleRingColor,
+                                    shape = CircleShape,
+                                ),
                         )
                     }
                 }
