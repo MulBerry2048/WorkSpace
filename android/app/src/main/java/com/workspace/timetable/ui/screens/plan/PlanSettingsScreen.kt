@@ -139,7 +139,7 @@ fun PlanSettingsScreen(
                     .padding(horizontal = Tokens.Dim.space3),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PlanRoundIcon(glyph = "‹", onClick = onBack)
+                PlanRoundIcon(glyph = Glyph.Back, contentDescription = "返回", onClick = onBack)
                 Text(
                     text = "计划日程设置",
                     style = Tokens.Type.title,

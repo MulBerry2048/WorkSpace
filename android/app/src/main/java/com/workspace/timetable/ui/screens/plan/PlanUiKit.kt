@@ -41,6 +41,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.workspace.timetable.ui.common.Glyph
+import com.workspace.timetable.ui.common.GlyphIcon
 import com.workspace.timetable.ui.tokens.Course
 import com.workspace.timetable.ui.tokens.Tokens
 
@@ -574,14 +576,25 @@ internal fun PlanToast(
 }
 
 /**
- * 圆形图标热区（顶栏 48dp 圆热区，20 §3.1 / 21 §2.4 / 23 §3.1）。
+ * 圆形图标按钮（顶栏与分区头共用；48dp 圆热区，20 §3.1 / 21 §2.4 / 23 §3.1）。
  *
- * 用文字字形而不是图标库：`material-icons-extended` 在版本目录里已声明但 app 未依赖，
- * 引它需要改 `build.gradle.kts`（属工程根，不在我的可写路径）。字形方案见回报「ui/common 缺口清单」。
+ * ## 为什么收 [Glyph] 而不是 String
+ *
+ * 本函数原先收 `glyph: String`，调用点传的全是**字符冒充图标**：
+ * `‹` `›` `⚙` `＋` `✕`。字符的笔画粗细、基线、字面宽度都随系统字体变，
+ * 与工程里真正的矢量图标（[GlyphIcon]，线宽 = 尺寸 × 0.09）并排就会出现
+ * 「同一个顶栏里，有的图标 2dp 粗、有的 1dp 粗」的观感不一致。
+ *
+ * 更早的注释理由是「`material-icons-extended` 未依赖，引它要改 `build.gradle.kts`」——
+ * 那个前提已经不成立了：本工程自带 `ui/common/Icons.kt` 的 `Glyph` 矢量集，
+ * 不依赖任何图标库，改造成本只是把参数类型从 `String` 换成 `Glyph`。
+ *
+ * `NoCharGlyphTest` 已把 course 域钉死为 0 处字符；plan 域此前只打印清单不判失败，
+ * 本次一并清完（版本说明 §13.9 记的「plan 域 12 处字符图标」即此项）。
  */
 @Composable
 internal fun PlanRoundIcon(
-    glyph: String,
+    glyph: Glyph,
     enabled: Boolean = true,
     contentDescription: String? = null,
     onClick: () -> Unit,
@@ -593,10 +606,11 @@ internal fun PlanRoundIcon(
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = glyph,
-            style = Tokens.Type.title,
-            color = if (enabled) Tokens.Color.icon else Tokens.Color.textDisabled,
+        GlyphIcon(
+            glyph = glyph,
+            size = Tokens.Dim.iconMd,
+            tint = if (enabled) Tokens.Color.icon else Tokens.Color.textDisabled,
+            contentDescription = contentDescription,
         )
     }
 }
@@ -755,11 +769,17 @@ internal fun PlanSectionHeader(
         }
         if (showArrow) {
             Spacer(Modifier.width(Tokens.Dim.space2))
-            Text(text = "›", style = Tokens.Type.title, color = Tokens.Color.iconSecondary)
+            // 行尾箭头用矢量（`Glyph.ChevronRight`，默认 20dp），不再用字符 `›`：
+            // 04 §8 定的次图标色与线宽由 GlyphIcon 统一下发。
+            GlyphIcon(
+                glyph = Glyph.ChevronRight,
+                tint = Tokens.Color.iconSecondary,
+                contentDescription = null,
+            )
         }
         if (onPlus != null) {
             Spacer(Modifier.width(Tokens.Dim.space2))
-            PlanRoundIcon(glyph = "＋", enabled = enabled, onClick = onPlus)
+            PlanRoundIcon(glyph = Glyph.Plus, enabled = enabled, onClick = onPlus)
         }
     }
 }

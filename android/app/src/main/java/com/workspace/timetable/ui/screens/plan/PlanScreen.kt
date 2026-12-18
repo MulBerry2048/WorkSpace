@@ -656,8 +656,8 @@ private fun PlanTopBar(
             maxLines = 1,
         )
         Spacer(Modifier.weight(1f))
-        PlanRoundIcon(glyph = "⚙", onClick = onSettings)
-        PlanRoundIcon(glyph = "＋", onClick = onCreate)
+        PlanRoundIcon(glyph = Glyph.Settings, contentDescription = "设置", onClick = onSettings)
+        PlanRoundIcon(glyph = Glyph.Plus, contentDescription = "新建", onClick = onCreate)
     }
 }
 
@@ -739,14 +739,14 @@ private fun PlanTopSection(
                     .heightIn(min = Tokens.Dim.touchMin),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PlanRoundIcon(glyph = "‹", onClick = onExitFullscreen)
+                PlanRoundIcon(glyph = Glyph.Back, contentDescription = "退出全屏", onClick = onExitFullscreen)
                 Text(
                     text = "重复计划日程",
                     style = Tokens.Type.title,
                     color = Tokens.Color.textPrimary,
                     modifier = Modifier.weight(1f),
                 )
-                PlanRoundIcon(glyph = "＋", onClick = onPlus)
+                PlanRoundIcon(glyph = Glyph.Plus, contentDescription = "新建", onClick = onPlus)
             }
         }
         // 分栏态的分区标题栏已移入下方 SectionFrame 内部（D18），此处不再重复渲染。
@@ -851,10 +851,13 @@ private fun EndedGroupHeader(count: Int, expanded: Boolean, onClick: () -> Unit)
             modifier = Modifier.weight(1f),
         )
         // 展开与折叠只切换箭头朝向，不得换成 ›（20 §3.3）
-        Text(
-            text = if (expanded) "⌃" else "⌄",
-            style = Tokens.Type.title,
-            color = Tokens.Color.iconSecondary,
+        // 两态做进同一个图标（`Glyph.ChevronDown` 的 `expanded` 管朝上/朝下），
+        // 不再用字符 `⌃` / `⌄`。
+        GlyphIcon(
+            glyph = Glyph.ChevronDown,
+            tint = Tokens.Color.iconSecondary,
+            contentDescription = if (expanded) "折叠" else "展开",
+            expanded = expanded,
         )
     }
 }
@@ -1013,14 +1016,14 @@ private fun PlanBottomSection(
                     .heightIn(min = Tokens.Dim.touchMin),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PlanRoundIcon(glyph = "‹", onClick = onExitFullscreen)
+                PlanRoundIcon(glyph = Glyph.Back, contentDescription = "退出全屏", onClick = onExitFullscreen)
                 Text(
                     text = "长期工程",
                     style = Tokens.Type.title,
                     color = Tokens.Color.textPrimary,
                     modifier = Modifier.weight(1f),
                 )
-                PlanRoundIcon(glyph = "＋", onClick = onPlus)
+                PlanRoundIcon(glyph = Glyph.Plus, contentDescription = "新建", onClick = onPlus)
             }
         }
         // 分栏态的分区标题栏已移入下方 SectionFrame 内部（D18），此处不再重复渲染。

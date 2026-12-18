@@ -91,35 +91,35 @@ class NoCharGlyphTest {
     }
 
     /**
-     * 计划域暂不强制（记录在案）。
+     * 计划域：与课表域同一口径，**硬断言**。
      *
-     * ## 为什么把它从断言降级为「只打印」
+     * ## 这条用例此前是「只打印不判失败」，为什么现在打开
      *
-     * 扩展判据后，`plan` 域一下扫出 12 处，例如：
+     * 原注释的理由是：扩展判据后 `plan` 域扫出 12 处，其中一部分不是
+     * 「改一行 `GlyphIcon`」能了结的 —— `PlanRoundIcon` 的字形参数是 `String`，
+     * 要连同 6 个调用文件一起改成 `Glyph`。当时判定为「计划模块自己的收口工作」，
+     * 保留用例作为可执行清单，等收口时把 `assertTrue` 打开。
      *
-     *     PlanRoundIcon(glyph = "‹", …)      ← 组件 API 本身收字符串字形
-     *     text = if (expanded) "⌃" else "⌄"  ← 三元表达式按状态换字形
+     * 本次就是那次收口：
+     * - `PlanRoundIcon(glyph: String)` → `PlanRoundIcon(glyph: Glyph)`，内部改画 `GlyphIcon`；
+     * - 6 个调用文件的 12 处字面量全部换成 `Glyph.*`；
+     * - 3 处 `Text(text = "›")` 换成 `GlyphIcon(Glyph.ChevronRight)`。
      *
-     * 这些不是「改一行 `GlyphIcon`」能了结的：要把 `PlanRoundIcon` / `PlanPickers` 的
-     * 字形参数从 `String` 改成 `Glyph`，牵动 6 个文件。属于计划模块自己的收口工作。
-     *
-     * 若在这里硬断言，课堂这一轮的测试会长期是红的 —— 红的不是我的改动，
-     * 而是别人的未完成项。测试失去信号价值，比没有测试更糟。
-     *
-     * 所以保留这条用例作为**可执行的清单**：它不判失败，但把待办逐条打印出来，
-     * 等计划模块收口时把 `assertTrue` 打开。
+     * 因此这条用例恢复成硬断言。它一旦变红，说明有人又在 plan 域写了字符图标。
      */
     @Test
-    @DisplayName("计划域字符图标现状（仅记录，不判失败）")
-    fun planDomainCharGlyphInventory() {
+    @DisplayName("计划域 UI 不得用字符冒充图标（✓ ✕ ‹ › ▾ ★ 等）")
+    fun planDomainHasNoCharGlyphs() {
         val dir = File(root, "plan")
         assertTrue(dir.isDirectory, "找不到目录：${dir.absolutePath}")
         val hits = dir.walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .flatMap { offendersIn(it).asSequence() }
             .toList()
-        println("=== plan 域字符图标待改清单（${hits.size} 处）===")
-        hits.forEach { println("  $it") }
-        // 待计划模块收口时改为 assertTrue(hits.isEmpty(), …)
+        assertTrue(
+            hits.isEmpty(),
+            "以下位置用字符冒充图标，应改用 GlyphIcon + Glyph：\n" +
+                hits.joinToString("\n") { "  $it" },
+        )
     }
 }

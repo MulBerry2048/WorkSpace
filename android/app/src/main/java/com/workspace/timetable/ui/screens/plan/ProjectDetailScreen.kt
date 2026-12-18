@@ -263,7 +263,7 @@ fun ProjectDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PlanRoundIcon(
-                    glyph = "‹",
+                    glyph = Glyph.Back,
                     onClick = {
                         if (renaming) renaming = false else onBack()
                     },
@@ -323,7 +323,7 @@ fun ProjectDetailScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     // 改名态禁用 ＋（23 §3.1）
-                    PlanRoundIcon(glyph = "＋", enabled = true, onClick = { plusSheetOpen = true })
+                    PlanRoundIcon(glyph = Glyph.Plus, enabled = true, onClick = { plusSheetOpen = true })
                 }
             }
             PlanFullDivider()
@@ -844,18 +844,20 @@ private fun ProjectSectionBlock(
             )
             if (onPlus != null) {
                 PlanRoundIcon(
-                    glyph = "＋",
+                    glyph = Glyph.Plus,
                     onClick = {
                         // ＋ 只执行新建，不触发折叠（23 §3.7）
                         onPlus()
                     },
                 )
             }
-            // 展开朝下、折叠旋转 180°（用字符表达朝向，不换成 ›）
-            Text(
-                text = if (collapsed) "⌃" else "⌄",
-                style = Tokens.Type.title,
-                color = Tokens.Color.iconSecondary,
+            // 展开朝下、折叠朝上：两态做进同一个图标（`Glyph.ChevronDown` 的 `expanded`），
+            // 不再用字符 `⌃` / `⌄` 表达朝向。
+            GlyphIcon(
+                glyph = Glyph.ChevronDown,
+                tint = Tokens.Color.iconSecondary,
+                contentDescription = if (collapsed) "展开" else "折叠",
+                expanded = !collapsed,
             )
         }
         // 折叠态：组内内容整段不渲染，标题头常驻（23 §3.4）
@@ -1047,7 +1049,7 @@ private fun ProjectPlanRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(text = "›", style = Tokens.Type.title, color = Tokens.Color.iconSecondary)
+        GlyphIcon(glyph = Glyph.ChevronRight, tint = Tokens.Color.iconSecondary, contentDescription = null)
         Text(
             text = "移除",
             style = Tokens.Type.caption,

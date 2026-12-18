@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
+import com.workspace.timetable.ui.common.Glyph
 import com.workspace.timetable.ui.tokens.Tokens
 import java.time.LocalDate
 import java.time.YearMonth
@@ -171,7 +172,7 @@ internal fun PlanDatePickerDialog(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PlanRoundIcon(glyph = "‹", onClick = { monthState.value = month.minusMonths(1) })
+                PlanRoundIcon(glyph = Glyph.Back, contentDescription = "上一个月", onClick = { monthState.value = month.minusMonths(1) })
                 Text(
                     text = "${month.year}年${month.monthValue}月",
                     style = Tokens.Type.title,
@@ -179,7 +180,7 @@ internal fun PlanDatePickerDialog(
                     modifier = Modifier.weight(1f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
-                PlanRoundIcon(glyph = "›", onClick = { monthState.value = month.plusMonths(1) })
+                PlanRoundIcon(glyph = Glyph.ChevronRight, contentDescription = "下一个月", onClick = { monthState.value = month.plusMonths(1) })
             }
             // 星期表头
             Row(Modifier.fillMaxWidth()) {

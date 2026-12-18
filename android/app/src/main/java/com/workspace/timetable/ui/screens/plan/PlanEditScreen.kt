@@ -373,7 +373,7 @@ fun PlanEditScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PlanRoundIcon(
-                    glyph = "✕",
+                    glyph = Glyph.Close,
                     onClick = {
                         if (meta.dirty) meta = meta.copy(discardDialog = true) else onClose()
                     },
@@ -1102,7 +1102,7 @@ private fun RemindCard(
                     modifier = Modifier.weight(1f),
                 )
                 Text(text = remind.aheadLabel, style = Tokens.Type.body, color = Tokens.Color.textSecondary)
-                Text(text = "›", style = Tokens.Type.body, color = Tokens.Color.iconSecondary)
+                GlyphIcon(glyph = Glyph.ChevronRight, tint = Tokens.Color.iconSecondary, contentDescription = null)
             }
             PlanDivider(inset = Tokens.Dim.space5)
             SwitchRow(
