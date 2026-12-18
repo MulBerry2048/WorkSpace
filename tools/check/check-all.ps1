@@ -104,7 +104,12 @@ $items = @(
     @{ Name = '23/23 路由接线';   Script = 'placeholder-check.ps1';      Args = @(); Kind = 'BLOCK';    Note = '占位页已全部替换为真实页' }
     @{ Name = '生产假数据=0';     Script = 'fake-data-check.ps1';        Args = @(); Kind = 'BLOCK';    Note = 'A 段必须 0；B 段为已下线等保留' }
     @{ Name = '外键真在拦';       Script = 'fk-check.ps1';               Args = @(); Kind = 'BLOCK';    Note = 'CASCADE / SET_NULL 行为实证'; Device = $true }
-    @{ Name = '19/19 单测';       Script = 'run-tests-ascii.ps1';        Args = @(); Kind = 'BLOCK';    Note = 'ASCII 副本跑 testDebugUnitTest'; Slow = $true }
+    @{ Name = '单测全绿';         Script = 'run-tests-ascii.ps1';        Args = @(); Kind = 'BLOCK';    Note = 'ASCII 副本跑 testDebugUnitTest'; Slow = $true }
+    # 【为什么需要这一项】「用例数」会随每次新增测试变化，而它被写死在三份文档里
+    # （README / 交付说明 / 版本说明）。实测已连续过期三次：19 → 70 → 88 → 267。
+    # run-tests 只能证明「测试跑过了」，证明不了「文档里写的那个数是对的」。
+    # 本项把两者对起来。它读 run-tests 留下的 XML，所以放它后面。
+    @{ Name = '文档单测规模同步';  Script = 'doc-test-baseline-check.ps1'; Args = @(); Kind = 'BLOCK';   Note = '三份文档写的用例数/类数 == 实测' }
     @{ Name = '14表/10DAO';       Script = 'dao-call-check.ps1';         Args = @(); Kind = 'BLOCK';    Note = '表数与 DAO 访问器数' }
     @{ Name = '深链 4 例';        Script = 'deeplink-check.ps1';         Args = @(); Kind = 'BLOCK';    Note = '三合法 + 一非法（unparsed）' }
     @{ Name = 'DI 图完整';        Script = 'di-check.ps1';               Args = @(); Kind = 'BLOCK';    Note = 'Hilt 绑定与注入点' }

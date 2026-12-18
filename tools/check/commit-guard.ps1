@@ -36,15 +36,21 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File commit-guard.ps1 `
 #       -RepoRoot "E:\...\仓库" -OwnPath "android/app/src/main/java/com/workspace/timetable/ui/nav/"
 #
-#   -OwnPath may be repeated / comma-separated; default is "ui/nav".
+#   -OwnPath may be repeated / comma-separated; default is unrestricted (空串 = 不限).
 
 param(
     [Parameter(Mandatory = $false)]
     [string]$RepoRoot = "",
 
     # Path fragments that belong to me. Anything staged outside them is flagged.
+    #
+    # 【默认值为什么是全仓】本工程早期是多代理并行开发（组长 > 成员），
+    # 这个参数的默认值当时是某一个成员的路径 `ui/nav`。现在已改为单代理串行，
+    # 一次提交会合法地涉及 android/、tools/、输出/ 多个目录 ——
+    # 沿用 `ui/nav` 会把**自己的文件**全报成「别人的文件」，检查变成噪声。
+    # 真正需要收紧时（多代理又回来了）用 -OwnPath 显式传。
     [Parameter(Mandatory = $false)]
-    [string[]]$OwnPath = @("ui/nav"),
+    [string[]]$OwnPath = @(""),   # 单个空串 = 匹配一切 = 不限制
 
     # Skip the network round-trip for the HEAD-vs-origin check.
     [Parameter(Mandatory = $false)]
@@ -82,26 +88,29 @@ try {
     Write-Host "ownPath = $($OwnPath -join ", ")"
 
     # ---- Staged file set ---------------------------------------------------
-    $staged = @(& git diff --cached --name-only)
+    # 【core.quotepath=false 是必需的】本仓库有中文文件名（输出/交付说明.md 等）。
+    # git 默认把非 ASCII 路径输出成 "\350\276\223\345\207\272/..." 的八进制转义，
+    # 于是 -OwnPath '输出' 永远匹配不上，会把**自己暂存的中文文件**报成「别人的文件」。
+    $staged = @(& git -c core.quotepath=false diff --cached --name-only)
     if ($LASTEXITCODE -ne 0) {
         Write-Host "ERROR: git diff --cached failed" -ForegroundColor Red
         exit 2
     }
 
     $warnings = New-Object System.Collections.Generic.List[string]
-
     # ---- Own-path regexes (shared by Guard 1 and Guard 3.5) -----------------
     # Build a tolerant regex per path: on Windows both \ and / appear, so collapse
     # separators to a character class. This is the exact bug that made an earlier
     # `-notmatch 'ui/nav/'` silently match nothing.
+    # 空串 = 不限制：编成「匹配一切」的正则（'' 在 -match 下恒真）。
+    # 这样 -OwnPath 留空时，Guard 1 / 3.5 只报真正的索引异常，不报「路径不是我的」。
     $ownRes = @()
     foreach ($p in $OwnPath) {
         $frag = ($p -replace '[\\/]+', '/').Trim('/')
-        if ($frag -eq "") { continue }
-        $pattern = ($frag -replace '/', '[\\/]')
-        $ownRes += $pattern
+        if ($frag -eq "") { $ownRes += ''; continue }
+        $ownRes += ($frag -replace '/', '[\\/]')
     }
-
+    if ($ownRes.Count -eq 0) { $ownRes = @('') }
     if ($staged.Count -eq 0) {
         Write-Host ""
         Write-Host "staged index is EMPTY - no commit-shaped diff to guard." -ForegroundColor Yellow
@@ -129,7 +138,7 @@ try {
     }
 
     # ---- Guard 2: pure deletion --------------------------------------------
-    $numstat = @(& git diff --cached --numstat)
+    $numstat = @(& git -c core.quotepath=false diff --cached --numstat)
     foreach ($line in $numstat) {
         $parts = $line -split "`t"
         if ($parts.Count -lt 3) { continue }
@@ -145,7 +154,7 @@ try {
 
     # ---- Guard 3: resurrecting a deleted file ------------------------------
     # `--diff-filter=A` on the staged diff = files being ADDED in this commit.
-    $addedPaths = @(& git diff --cached --diff-filter=A --name-only)
+    $addedPaths = @(& git -c core.quotepath=false diff --cached --diff-filter=A --name-only)
     foreach ($path in $addedPaths) {
         # Did this exact path ever exist (as an add) anywhere in history?
         $everExisted = @(& git log --all --oneline --diff-filter=A -- $path 2>$null | Select-Object -First 1)
@@ -162,7 +171,7 @@ try {
     # the shared standard index. Anyone running a bare `git commit` (no pathspec) at that
     # moment would have committed that deletion under their own name. The temporary-index
     # workflow avoids it, but a bare `git add -A` + `git commit` still can.
-    $statusLines = @(& git status --short 2>$null)
+    $statusLines = @(& git -c core.quotepath=false status --short 2>$null)
     $pollution = New-Object System.Collections.Generic.List[string]
     foreach ($line in $statusLines) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }

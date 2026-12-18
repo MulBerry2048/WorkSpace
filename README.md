@@ -122,36 +122,60 @@ JVM 会**一个测试类都装载不到**，但 Gradle 仍会打印 `BUILD SUCCE
 跑完自动 `subst /D`。它还会**强制打印实际执行的测试数**——执行数为 0 时直接退 `2`，
 不会让你把「没跑」当成「通过」。
 
+**备选：`run-tests-ascii.ps1`** —— 不依赖 `subst`，改用 `robocopy` 复制到系统临时目录的
+ASCII 副本再跑。当 `subst` 不可用时（例如受限沙箱、或 `subst` 服务被禁用）用它。
+两者跑的是同一套用例、同一份判定逻辑。
+
 | 退出码 | 含义 |
 |---|---|
 | `0` | 全部通过，且确实执行了测试 |
 | `1` | 有测试失败 |
 | `2` | **一个测试都没执行**（装载失败，通常是没走本脚本） |
-| `3` | 环境/定位失败（找不到 gradlew、无空闲盘符等） |
+| `3` | 环境/定位失败（找不到 gradlew、无空闲盘符、robocopy 不可用等） |
 
-脚本参数：`-Tests *Core*` 只跑匹配的类、`-DriveLetter Y` 指定盘符。
+脚本参数：`run-tests.ps1` 支持 `-Tests *Core*` 只跑匹配的类、`-DriveLetter Y` 指定盘符。
 
 ### 当前测试规模与真实结果
 
 | 项 | 值 |
 |---|---|
-| 测试类 | **9 个** |
-| 用例数 | **70 个** |
-| 通过情况 | **70 / 70，0 失败**（`executed=70 failures=0 errors=0 skipped=0`） |
-| 验证时刻 | 2026-12-15 |
-| 凭证 | `TEST-com.workspace.timetable.*.xml` × 9（`android/app/build/test-results/testDebugUnitTest/`） |
+| 测试类 | **29 个** |
+| 用例数 | **267 个** |
+| 通过情况 | **267 / 267，0 失败**（`failures=0 errors=0 skipped=0`） |
+| 验证时刻 | 2026-12-18 |
+| 凭证 | `TEST-com.workspace.timetable.*.xml` × 29（`android/app/build/test-results/testDebugUnitTest/`） |
 
 | # | 测试类 | 用例 |
 |---|---|---|
 | 1 | `AgendaRowKeyTest` | 6 |
 | 2 | `AppDatabaseVersionTest` | 10 |
 | 3 | `AppInfoVersionTest` | 9 |
-| 4 | `CourseScopeAlignmentTest` | 6 |
-| 5 | `CourseWeekFilterTest` | 5 |
-| 6 | `EventBusTest` | 10 |
-| 7 | `PlanOverrideGroupingTest` | 7 |
-| 8 | `ThemeEvaluationTest` | 10 |
-| 9 | `ThisWeekExceptionPlanTest` | 7 |
+| 4 | `CourseDragMathTest` | 41 |
+| 5 | `CourseScopeAlignmentTest` | 6 |
+| 6 | `CourseWeekFilterTest` | 5 |
+| 7 | `CsvImportTest` | 15 |
+| 8 | `DebugHookIsolationTest` | 3 |
+| 9 | `EduImportDedupTest` | 17 |
+| 10 | `EduImportRepositoryTest` | 21 |
+| 11 | `EduMergeSegmentsTest` | 11 |
+| 12 | `EventBusTest` | 10 |
+| 13 | `ImportExpandAreaTest` | 5 |
+| 14 | `ImportPageMetricsTest` | 5 |
+| 15 | `ListStickyHeaderTest` | 5 |
+| 16 | `NoCharGlyphTest` | 2 |
+| 17 | `PlanInstanceDeleteContractTest` | 7 |
+| 18 | `PlanOverrideGroupingTest` | 7 |
+| 19 | `SettingsSliderStepTest` | 4 |
+| 20 | `ThemeEvaluationTest` | 10 |
+| 21 | `ThisWeekExceptionPlanTest` | 7 |
+| 22 | `TimelineDayLabelHitTest` | 14 |
+| 23 | `TimetableAppearanceTest` | 7 |
+| 24 | `TopBarBackIconTest` | 3 |
+| 25 | `WeekAnimATest` | 8 |
+| 26 | `WeekPickerTest` | 4 |
+| 27 | `WeekScrubHeaderTest` | 14 |
+| 28 | `ZfEncodeInpTest` | 4 |
+| 29 | `ZfKbParserTest` | 7 |
 
 复现：
 
@@ -159,7 +183,12 @@ JVM 会**一个测试类都装载不到**，但 Gradle 仍会打印 `BUILD SUCCE
 powershell -NoProfile -ExecutionPolicy Bypass -File "tools\check\run-tests.ps1"
 ```
 
-> **不要**直接跑 `gradlew.bat :app:testDebugUnitTest` —— 会零执行却显示成功（原因见上一节）。
+> 验证时刻 **2026-12-18 12:36**：`TOTAL tests=267 executed=267 failures=0 errors=0 skipped=0`，
+> `gradle exit = 0`。日志在 `.superpowers/sdd/logs/run-tests-20261218-123604.log`。
+>
+> 若 `subst` 不可用（受限沙箱、服务被禁用），改用 `tools\check\run-tests-ascii.ps1`：
+> 它用 `robocopy` 复制到系统临时目录的 ASCII 副本再跑，不依赖盘符映射，用例与判定逻辑相同。
+>
 
 ### 安装到设备
 
@@ -243,31 +272,31 @@ sdk.dir=/path/to/Android/Sdk
 | 23 个路由全部接真实页面 | 无占位骨架页残留 |
 | 数据库 | 14 张业务表、schema v8、外键约束在运行期生效 |
 
-> **单元测试的正确跑法与当前基线**（2026-12-15 21:05 更新）
+> **单元测试的正确跑法与当前基线**（2026-12-18 更新）
 >
 > **必须用 `tools\check\run-tests.ps1`**，不要直接跑 `gradlew.bat :app:testDebugUnitTest`：
 > 在含中文的工程路径下，Gradle 按 UTF-8 写 test worker 的 argfile，Windows JVM 按系统
 > ANSI/GBK 读它，classpath 里的中文目录名变乱码，**一个 class 都装载不到，但 Gradle 仍打印
-> `BUILD SUCCESSFUL`** —— 即「零执行却显示成功」。`-Dsun.jnu.encoding=UTF-8` 对此无效；
-> `run-tests.ps1` 把工程目录临时 `subst` 成纯 ASCII 盘符，并在执行数为 0 时直接退 `2`，
+> `BUILD SUCCESSFUL`** —— 即「零执行却显示成功」。`-Dsun.jnu.encoding=UTF-8` 对此无效。
+>
+> 脚本在做两件事：①把工程目录临时 `subst` 成纯 ASCII 盘符再跑；②在执行数为 0 时退 `2`，
 > 不让「没跑」被当成「通过」（退出码：`0` 通过 / `1` 有失败 / `2` 零执行 / `3` 环境不成立）。
 >
-> **当前基线：12 个测试类 / 88 个用例，88/88 通过，0 失败**
-> 〔2026-12-15 21:05 实测，凭证 `TEST-com.workspace.timetable.*.xml` × 12〕。
+> **当前基线：29 个测试类 / 267 个用例，267/267 通过，0 失败**
+> 〔2026-12-18 实测，凭证 `TEST-com.workspace.timetable.*.xml` × 29〕。
 >
 > ```powershell
 > powershell -NoProfile -ExecutionPolicy Bypass -File "tools\check\run-tests.ps1"
 > ```
 >
-> > **历史结论的处置**：本条曾写「9 个测试类 / 70 个用例 / 70 通过」，更早还出现过「47/57 全绿」。
-> > 两者均**已作废**——用例数随 D22~D32、P1~P4 等修复增至 88（期间新增
-> > `SettingsSliderStepTest`、`PlanInstanceDeleteContractTest` 等类），旧数字既非当前规模、
-> > 也无本次执行凭证。**以 88/88 为准**；`build/` 不入库，凭证 XML 不随仓库提供，
-> > 请在本地按上述命令复跑后采信。
+> > **历史结论的处置**：本条依次写过「47/57 全绿」「9 类 / 70 用例」「12 类 / 88 用例」，
+> > **三者均已作废**。用例规模随 D22~D32、P1~P4、D33~D44、D59~D80 各轮修复持续增长，
+> > 旧数字既非当前规模、也无当日执行凭证。**以 267/267 为准**；`build/` 不入库，
+> > 凭证 XML 不随仓库提供，请在本地按上述命令复跑后采信。
 >
-> > 〔2026-12-15 21:10 理由说明〕此条订正与本轮 APK 重建同时进行：重建前输出目录里的 APK 停留在
-> > 2026-12-14，落后代码 74 个提交，而文档里的测试数字同样停留在更早的规模。
-> > 两者是同一类问题——**文档结论没有跟随代码演进**，故一并回写。
+> > 〔2026-12-18 说明〕本条同时更新了**规模**与**取证时刻**。此前三个数字（47/57、70、88）
+> > 都已作废，且此前引用的脚本名与参数也需要按上一节核对。
+> > `run-tests-ascii.ps1` 是不依赖 `subst` 的备选（受限环境下用它）。
 
 ### 已知的「非零退出」有两种，含义不同
 
