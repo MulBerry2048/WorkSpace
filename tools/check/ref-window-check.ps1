@@ -79,15 +79,44 @@ try {
     }
 
     # ═══════════════════════════════════════════ 2) 收集三类文件集
+    #
+    # ⚠️ 这里**不能**写成 `& git ... 2>$null | Where-Object ...`。
+    #
+    # 本脚本顶部是 `$ErrorActionPreference = "Stop"`。PowerShell 5.1 里，
+    # 原生命令往 stderr 写的**任何**内容（哪怕只是 git 的
+    # "CRLF will be replaced by LF" 警告）都会先被包成一个 ErrorRecord；
+    # Stop 模式随即把它当致命错误抛出，`2>$null` 根本拦不住
+    # （重定向发生在包装之后）。
+    #
+    # 实测后果（2026-12-19）：只要工作区**有已修改的 .kt**，git diff 就会
+    # 对它们发 CRLF 警告 → 本检查无条件 exit 1，报「破窗」，
+    # 但它其实一个文件都没分析到。HEAD 干净时反而正常通过 ——
+    # 于是这条检查变成「一改代码就红」，属于纯误报。
+    #
+    # 解法：把这些 git 调用包进一个局部把 ErrorActionPreference 降为
+    # Continue 的函数里，只取 stdout。判据只依赖 stdout 的文件名列表，
+    # stderr 上的警告与本次检查无关。
+    function Invoke-GitLines([string[]]$GitArgs) {
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $out = & git @GitArgs 2>$null
+            if ($null -eq $out) { return @() }
+            return @($out | Where-Object { $_ -match '\.kt$' })
+        } catch {
+            Write-Host "[EXIT 3] git $($GitArgs -join ' ') 失败：$($_.Exception.Message)" -ForegroundColor Red
+            exit 3
+        } finally {
+            $ErrorActionPreference = $prev
+        }
+    }
+
     # ① 未跟踪文件（git ls-files --others --exclude-standard）
-    $untracked = @(& git ls-files --others --exclude-standard 2>$null |
-                   Where-Object { $_ -match '\.kt$' })
+    $untracked = @(Invoke-GitLines @('ls-files', '--others', '--exclude-standard'))
     # ② 暂存区文件（git diff --cached --name-only）
-    $staged = @(& git diff --cached --name-only 2>$null |
-                Where-Object { $_ -match '\.kt$' })
+    $staged = @(Invoke-GitLines @('diff', '--cached', '--name-only'))
     # ③ 工作区已修改但未暂存的文件（git diff --name-only）
-    $modified = @(& git diff --name-only 2>$null |
-                  Where-Object { $_ -match '\.kt$' })
+    $modified = @(Invoke-GitLines @('diff', '--name-only'))
 
     if (-not $Quiet) {
         Write-Host ("未跟踪 .kt : {0} 个" -f $untracked.Count)

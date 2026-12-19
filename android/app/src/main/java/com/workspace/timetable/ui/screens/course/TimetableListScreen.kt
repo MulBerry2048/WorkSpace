@@ -262,6 +262,17 @@ fun TimetableListScreen(
     }
 
     // ── 新建对话框（名称经路由带到编辑页，本页不建库）─────────────────────
+    //
+    // ── 2026-12-19 修：与「重命名」「课表名称」同一个 bug —— 没有输入框 ────
+    //
+    // 这三处是全工程同一个错误模式的三个实例：调用 `SecDialog` 传了
+    // `draft` 做校验，但 `SecDialog` 没有输入控件，`draft` 从打开到关闭
+    // 一直等于初始值。结果「空名报错」「重名报错」都是死代码，
+    // 而用户看到的是一个只有标题和两个按钮的空白对话框。
+    //
+    // 排查方法（值得留档）：把所有 `SecDialog(` 调用块扫一遍，
+    // 找「块里有 Draft/draft 但既没有 SecTextField 也没有 extraContent」的。
+    // 纯确认框（删除、放弃修改）不该出现 draft，出现就是漏了输入框。
     state.createDraft?.let { draft ->
         SecDialog(
             title = "新建时间表",
@@ -269,6 +280,20 @@ fun TimetableListScreen(
             leftText = "取消",
             onLeft = { state = state.copy(createDraft = null, createError = null) },
             rightText = "下一步",
+            extraContent = {
+                SecTextField(
+                    label = "名称",
+                    value = draft,
+                    onValueChange = {
+                        state = state.copy(
+                            createDraft = it.take(TIMETABLE_NAME_MAX),
+                            createError = null,
+                        )
+                    },
+                    placeholder = "如：2027 春季学期",
+                    maxLength = TIMETABLE_NAME_MAX,
+                )
+            },
             onRight = {
                 val trimmed = draft.trim()
                 val existing = state.rows.map { it.name }.toSet()
@@ -293,6 +318,15 @@ fun TimetableListScreen(
     }
 
     // ── 重命名对话框 ────────────────────────────────────────────────────────
+    //
+    // ── 2026-12-19 修：与「课表名称」同一个 bug —— 对话框里没有输入框 ──────
+    //
+    // 真机复现：点重命名只弹出标题「重命名」和「取消 / 确定」，
+    // 中间空白，用户无法输入新名字。下面的 `trimmed.isEmpty()` /
+    // `length > 24` 两条校验因此永远走不到（`draft` 恒等于原名）。
+    //
+    // 修法与 `CourseSettingsScreen` 的改名对话框一致：用 `SecDialog`
+    // 已有的 `extraContent` 插槽放 `SecTextField`。
     state.renameDraft?.let { draft ->
         SecDialog(
             title = "重命名",
@@ -300,11 +334,26 @@ fun TimetableListScreen(
             leftText = "取消",
             onLeft = { state = state.copy(renameDraft = null, renameError = null, renameTargetId = 0L) },
             rightText = "确定",
+            extraContent = {
+                SecTextField(
+                    label = "名称",
+                    value = draft,
+                    onValueChange = {
+                        state = state.copy(
+                            renameDraft = it.take(TIMETABLE_NAME_MAX),
+                            renameError = null,
+                        )
+                    },
+                    placeholder = "如：2026 秋季学期",
+                    maxLength = TIMETABLE_NAME_MAX,
+                )
+            },
             onRight = {
                 val trimmed = draft.trim()
                 when {
                     trimmed.isEmpty() -> state = state.copy(renameError = "请填写名称")
-                    trimmed.length > 24 -> state = state.copy(renameError = "名称最长 24 个字")
+                    trimmed.length > TIMETABLE_NAME_MAX ->
+                        state = state.copy(renameError = "名称最长 $TIMETABLE_NAME_MAX 个字")
                     else -> {
                         scope.launch {
                             val ok = data.rename(state.renameTargetId, trimmed)
@@ -492,3 +541,12 @@ private fun Modifier.combinedClickableCompat(onClick: () -> Unit, onLongClick: (
     this.combinedClickable(onClick = onClick, onLongClick = onLongClick)
 
 private val USING_MARK_SIZE = 20.dp
+
+/**
+ * 时间表名称上限（原工程硬编码 24，这里提出来给输入框与校验共用）。
+ *
+ * 必须**同一个值**：`SecTextField(maxLength = TIMETABLE_NAME_MAX)` 截到 24，
+ * 而校验分支写 `length > 24` 报错，两处写死的数字一旦漂移，
+ * 输入框就永远截不到能触发报错的长度（或反过来，用户还没打满就报错）。
+ */
+private const val TIMETABLE_NAME_MAX = 24

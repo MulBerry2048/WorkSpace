@@ -595,6 +595,18 @@ fun CourseSettingsScreen(
     }
 
     // 改名对话框：空名红字、上限 20 字、写 schedule.name 与 timetable.name
+    //
+    // ── 2026-12-19 修：这个对话框原来**没有输入框** ─────────────────
+    //
+    // 真机复现：点「课表名称」弹出对话框，里面只有标题「课表名称」和
+    // 「取消 / 保存」两个按钮，**中间是空白** —— 用户根本没法改名。
+    //
+    // 根因：只调了 `SecDialog(title, body, ...)`，而它的 `body` 是**只读文本**；
+    // 下面 `onRight` 里的 `draft.trim()` 校验（空名报错、超长报错）也就成了
+    // 永远走不到的死代码 —— `draft` 从打开到关闭一直等于原名。
+    //
+    // `SecDialog` 本来就有 `extraContent` 插槽（D73 为周次胶囊网格加的），
+    // 输入框该塞在那里。参照同文件第 1091 行 `RenameLikeDateDialog` 的正确写法。
     state.renameDraft?.let { draft ->
         SecDialog(
             title = "课表名称",
@@ -602,6 +614,22 @@ fun CourseSettingsScreen(
             leftText = "取消",
             onLeft = { state = state.copy(renameDraft = null, renameError = null) },
             rightText = "保存",
+            extraContent = {
+                SecTextField(
+                    label = "名称",
+                    value = draft,
+                    onValueChange = {
+                        state = state.copy(
+                            renameDraft = it.take(CourseSecDefaults.SCHEDULE_NAME_MAX),
+                            // 用户一开始打字就清掉上一次的红字，
+                            // 否则「请填写课表名称」会一直挂在那里
+                            renameError = null,
+                        )
+                    },
+                    placeholder = "如：主课表",
+                    maxLength = CourseSecDefaults.SCHEDULE_NAME_MAX,
+                )
+            },
             onRight = {
                 val trimmed = draft.trim()
                 if (trimmed.isEmpty()) {
