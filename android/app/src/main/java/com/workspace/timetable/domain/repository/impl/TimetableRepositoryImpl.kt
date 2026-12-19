@@ -218,6 +218,97 @@ class TimetableRepositoryImpl @Inject constructor(
     override suspend fun countCourses(scheduleId: Long): Int = timetableDao.countCourses(scheduleId)
 
     /**
+     * 物理清空某课表的全部课程（教务「覆盖整表」导入用，2026-12-19）。
+     *
+     * 走 DAO 的 `deleteCoursesBySchedule`：只删这一张课表的课，不碰别的课表。
+     * 用硬删而非软删的理由见接口 KDoc（软删行会被判重规则忽略，越积越多）。
+     */
+    override suspend fun deleteCoursesBySchedule(scheduleId: Long): Int {
+        // DAO 的删除方法不返回行数（Room @Query DELETE 默认 Unit），
+        // 先数一遍再删，让调用方能报告「清掉了多少门」。
+        val before = timetableDao.countCoursesIncludingDeleted(scheduleId)
+        timetableDao.deleteCoursesBySchedule(scheduleId)
+        return before
+    }
+
+    /**
+     * 新建一张课表（教务「新建课表导入」用，2026-12-19）。
+     *
+     * ## 为什么不复用 [ensureWritableSchedule]
+     *
+     * 那个方法的语义是「保证有一张可写的」，它会在已有课表时**直接返回旧的**。
+     * 而这里用户明确要「新建一张」，必须无条件建。
+     *
+     * ## 建两张表的顺序
+     *
+     * 先 timetable（父）再 schedule（子）—— 反了会外键失败。
+     * 节次配置照抄当前时间表（同一学校作息相同），周数用参数传。
+     *
+     * ## 失败时不要留下半张表
+     *
+     * 整段包在 `tx.inTransaction` 里：建 timetable 成功、建 schedule 失败时一起回滚，
+     * 否则库里会多出一张没有任何课表的空时间表，用户切换到它只会看到空白页。
+     */
+    override suspend fun createTimetableWithSchedule(semesterWeeks: Int): Long = tx.inTransaction {
+        // 照抄当前时间表的节次配置；没有当前表就用默认值（全新安装的情形）
+        val currentId = settings.currentTimetableId()
+        val src = timetableDao.getTimetable(currentId)
+            ?: timetableDao.getAllTimetablesSnapshot().firstOrNull()
+
+        val timetable = TimetableEntity(
+            name = NEW_TIMETABLE_NAME,
+            // 新表**不抢**默认标记：用户已有默认表时，抢了会让「新建课表」看起来像换了主体
+            isDefault = false,
+            periodCount = src?.periodCount ?: DEFAULT_PERIOD_COUNT,
+            periodDurationMin = src?.periodDurationMin ?: DEFAULT_PERIOD_DURATION_MIN,
+            breakMin = src?.breakMin ?: DEFAULT_BREAK_MIN,
+            createdAt = clock(),
+        )
+        val timetableId = timetableDao.upsertTimetable(timetable)
+
+        // 节次：优先照抄源时间表的逐节时刻（用户可能手工排过）；
+        // 源表没有节次行时按默认公式生成一套。
+        val srcPeriods = src?.let { periodDao.getPeriods(it.id) }.orEmpty()
+        val periods = if (srcPeriods.isNotEmpty()) {
+            srcPeriods.map {
+                PeriodEntity(
+                    timetableId = timetableId,
+                    indexNum = it.indexNum,
+                    startTime = it.startTime,
+                    endTime = it.endTime,
+                )
+            }
+        } else {
+            val step = DEFAULT_PERIOD_DURATION_MIN + DEFAULT_BREAK_MIN
+            var start = DEFAULT_FIRST_START_MINUTE
+            (1..DEFAULT_PERIOD_COUNT).map { idx ->
+                val row = PeriodEntity(
+                    timetableId = timetableId,
+                    indexNum = idx,
+                    startTime = formatHhMm(start),
+                    endTime = formatHhMm(start + DEFAULT_PERIOD_DURATION_MIN),
+                )
+                start += step
+                row
+            }
+        }
+        if (periods.isNotEmpty()) periodDao.upsertAll(periods)
+
+        val schedule = ScheduleEntity(
+            name = NEW_SCHEDULE_NAME,
+            timetableId = timetableId,
+            // 教务侧实际周数，夹进 1..30（与 WeekParser.MAX_WEEK 一致）
+            semesterWeeks = semesterWeeks.coerceIn(1, MAX_SEMESTER_WEEKS),
+            weekStartDay = DEFAULT_WEEK_START_DAY,
+            createdAt = clock(),
+        )
+        val scheduleId = timetableDao.upsertSchedule(schedule)
+        // 切到新表：导入完成后用户看到的就是这张新课表
+        settings.setCurrentTimetableId(timetableId)
+        scheduleId
+    }
+
+    /**
      * 依据 03 §5.4 / 50 §6.1 / 15 号文档：按日期取当天实际要上的课。
      *
      * 换算链逐条对应接口 KDoc 的六步；边界三态（无开学日 / 周次小于 1 / 学期周数非正）按
@@ -523,6 +614,25 @@ class TimetableRepositoryImpl @Inject constructor(
     companion object {
         /** 03 §7.3 第 1 步：默认时间表名。 */
         const val DEFAULT_TIMETABLE_NAME: String = "默认时间表"
+
+        /**
+         * 教务「新建课表导入」建出来的时间表名（2026-12-19）。
+         *
+         * 带月份而不是序号：用户可能连导两次，两张都叫「新建时间表」会分不清哪张是哪学期。
+         * 用「导入」二字也说明来源，与手动建的表区分开。
+         */
+        const val NEW_TIMETABLE_NAME: String = "导入的时间表"
+
+        /** 教务「新建课表导入」建出来的课表名。 */
+        const val NEW_SCHEDULE_NAME: String = "导入的课表"
+
+        /**
+         * 学期周数上限。
+         *
+         * 30 与 `WeekParser.MAX_WEEK`（教务解析侧）一致：内部 `weekBits` 是 Int 位掩码，
+         * 第 30 周对应 `1 shl 29`，不溢出符号位。再大就会在第 32 周翻负。
+         */
+        const val MAX_SEMESTER_WEEKS: Int = 30
 
         /** 03 §7.3 第 1 步：默认课表名。 */
         const val DEFAULT_SCHEDULE_NAME: String = "我的课表"

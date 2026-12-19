@@ -47,6 +47,37 @@ class EduImportRepository(
 
         /** 软删一门课（覆盖模式用）。 */
         suspend fun softDelete(courseId: Long, deletedAt: Long)
+
+        /**
+         * 更新一门课的**地点与教师**（键命中但字段变了时用，见 [EduImportMode.MERGE_REPLACE]）。
+         *
+         * 为什么单独一个方法而不是复用 `insertAll`：
+         * 这是「改已有行」，主键不变、颜色不变、单周例外不变。
+         * 走插入路径会生成新主键，等于删一条加一条，那些关联数据全断。
+         */
+        suspend fun updateLocationAndTeacher(courseId: Long, location: String, teacher: String)
+
+        /**
+         * 清空某课表的**全部课程**（覆盖整表用）。
+         *
+         * 硬删还是软删由实现决定：编排层只要求「清空后这张表里看不到旧课」。
+         * 实现应当用**硬删**（`deleteCoursesBySchedule`）而不是逐条软删 ——
+         * 软删行会留着占主键、也会被 `getCoursesIncludingDeleted` 读出来，
+         * 而下一次导入的判重规则 1 会忽略软删行，于是「清空」看起来成功、
+         * 实际上库里堆着几千条死行。用户已确认覆盖时不保留手动改动。
+         */
+        suspend fun clearCourses(scheduleId: Long)
+
+        /**
+         * 新建一张课表（课表 + 时间表），返回可写的 scheduleId（[EduImportMode] 之外的
+         * 「新建课表导入」用）。
+         *
+         * 实现要负责：建 timetable（沿用当前时间表的节次配置）+ 建 schedule
+         * （学期周数按教务的 [semesterWeeks]）+ 把 `app.currentTimetableId` 切到新的这张。
+         *
+         * @param semesterWeeks 教务侧实际出现过的最大周次
+         */
+        suspend fun createNewSchedule(semesterWeeks: Int): Long
     }
 
     /** 读出来的本地课（只带判重与占格需要的字段）。 */
@@ -58,6 +89,10 @@ class EduImportRepository(
         val endPeriod: Int,
         val weekBits: Int,
         val deleted: Boolean,
+        /** 地点。不进判重键，但「键命中、地点变了」要更新（见 [EduImportMode.MERGE_REPLACE]）。 */
+        val location: String = "",
+        /** 教师。同 [location]。 */
+        val teacher: String = "",
     )
 
     /** 要写进去的新课。 */
@@ -142,6 +177,15 @@ class EduImportRepository(
         var preview: EduPreview? = null,
         /** 冲突处置为覆盖时用。 */
         var overwriteConflicts: Boolean = false,
+        /**
+         * 键命中但地点/教师变了的待更新项（[EduImportDedup.classifyDetailed] 产出）。
+         *
+         * 放在会话里而不是塞进 [EduPreview]：预览是**展示**用的，
+         * 里面每条候选只有三个状态（新/已存在/冲突），
+         * 而「已存在但地点变了」在 UI 上仍然显示为「已存在」（用户不需要理解这个差别），
+         * 只有写库时才按模式决定要不要更新。两者粒度不同，混在一起会让 UI 多背一个概念。
+         */
+        var pendingUpdates: List<EduImportDedup.CourseUpdate> = emptyList(),
     )
 
     // ── 连续失败冷却 ─────────────────────────────────────────────────
@@ -324,6 +368,9 @@ class EduImportRepository(
                 startPeriod = seg.startPeriod,
                 endPeriod = seg.endPeriod,
                 weekBits = bitsOf(capped),
+                // 地点/教师不参与判重键，但要参与「键命中后字段变没变」的判断
+                location = seg.location,
+                teacher = seg.teacher,
             )
         }
 
@@ -339,6 +386,9 @@ class EduImportRepository(
                     // 内部判重用 Long：toLong() 是非负扩展，不会有符号位污染
                     weekBits = it.weekBits.toLong(),
                     deleted = it.deleted,
+                    courseId = it.id,
+                    location = it.location,
+                    teacher = it.teacher,
                 )
             }
         } catch (t: Throwable) {
@@ -346,8 +396,10 @@ class EduImportRepository(
             return PreviewResult.Failed(EduFailure.ParseFailed)
         }
 
-        // ⑥ 分类
-        val statuses = EduImportDedup.classify(incoming, local)
+        // ⑥ 分类（同时算出「键命中但地点/教师变了」的待更新项）
+        val classification = EduImportDedup.classifyDetailed(incoming, local)
+        val statuses = classification.statuses
+        holder.pendingUpdates = classification.updates
 
         val candidates = merged.zip(statuses).map { (seg, status) ->
             val capped = seg.weeks.filter { it in 1..capWeeks }
@@ -378,56 +430,136 @@ class EduImportRepository(
     /**
      * 把预览里的候选写入数据库。
      *
-     * @param overwriteConflicts 冲突处置：false = 跳过冲突（默认）；true = 先软删占格的旧课再写
-     * @return 实际写入条数
+     * ## 2026-12-19：三种导入模式（用户需求）
+     *
+     * 原来是布尔 `overwriteConflicts`（只处理「冲突占格」的局部替换）。
+     * 现在扩展成 [EduImportMode] 三档，详见该枚举 KDoc。
+     *
+     * 关键差别在**键命中（Existing）**的候选：
+     * - 旧布尔参数下：一律跳过 → 教务换过的教室永远学不到；
+     * - [EduImportMode.MERGE_REPLACE]：更新旧行的地点/教师（主键不变）。
+     *
+     * ## 为什么 OVERWRITE_ALL 不依赖 preview 的分类
+     *
+     * `preview` 是在**清空之前**算的。清空后本地一门课都没有，
+     * 按旧分类「已有」的那些候选本应全部写成新课 —— 但 preview 里它们被标成
+     * `Existing`，照它写就会漏掉。所以覆盖模式**直接把全部候选写进去**。
+     *
+     * @param mode 导入模式
+     * @param targetScheduleId `null` = 写回传入的 [scheduleId]；
+     *   非 null = 写到这张（新建课表流程预先建好的 schedule）
+     * @return 写入/更新/跳过条数与生效的 scheduleId
      */
     suspend fun commit(
         sessionId: Int,
         scheduleId: Long,
-        overwriteConflicts: Boolean,
+        mode: EduImportMode,
         nowMs: Long,
+        targetScheduleId: Long? = null,
+        overwriteConflicts: Boolean = false,
     ): CommitResult {
         val holder = sessions[sessionId] ?: return CommitResult.Failed(EduFailure.SchoolNotSupported)
         val preview = holder.preview ?: return CommitResult.Failed(EduFailure.ParseFailed)
-
-        val toWrite = preview.candidates.filter {
-            it.status == EduCandidateStatus.New ||
-                (overwriteConflicts && it.status == EduCandidateStatus.Conflict)
-        }
-        if (toWrite.isEmpty()) return CommitResult.Ok(0, preview.candidates.size)
+        val dest = targetScheduleId ?: scheduleId
+        holder.overwriteConflicts = overwriteConflicts
 
         try {
-            // 覆盖模式：先软删「冲突」对应的本地占格课。
-            //
-            // 用软删而不是硬删：硬删会连带删掉该课的单周例外（FK 级联），
-            // 且用户撤销删除就接不上了（`52 §3.3` 第 8 步明确要求软删）。
-            if (overwriteConflicts) {
-                softDeleteOccupied(scheduleId, toWrite.filter { it.status == EduCandidateStatus.Conflict }, nowMs)
-            }
-
-            val rows = toWrite.map { c ->
-                NewCourseRow(
-                    name = c.name,
-                    location = c.location,
-                    teacher = c.teacher,
-                    dayOfWeek = c.dayOfWeek,
-                    startPeriod = c.startPeriod,
-                    endPeriod = c.endPeriod,
-                    // 反向转换：内部 Long → 实体 Int。30 周内不会溢出
-                    weekBits = c.weekBits.toInt(),
+            // ── 覆盖整表：清空 + 全量写 ───────────────────────────────
+            if (mode == EduImportMode.OVERWRITE_ALL) {
+                store.clearCourses(dest)
+                val rows = preview.candidates.map { it.toNewCourseRow() }
+                if (rows.isNotEmpty()) store.insertAll(dest, rows)
+                return CommitResult.Ok(
+                    written = rows.size,
+                    updated = 0,
+                    skipped = preview.candidates.size - rows.size,
+                    scheduleId = dest,
                 )
             }
-            store.insertAll(scheduleId, rows)
-            return CommitResult.Ok(rows.size, preview.candidates.size)
+
+            // ── 增量两档 ─────────────────────────────────────────────
+            //
+            // 写哪些：
+            // - New：一定要写；
+            // - Conflict：由会话内的 `overwriteConflicts` 决定，**与旧行为一致**。
+            //
+            // ## 为什么冲突处置没并进 EduImportMode
+            //
+            // 「冲突」与「重复」是两件事：
+            // - 重复（Existing）= 同一个键已经存在 → 模式决定跳过/更新；
+            // - 冲突（Conflict）= 键不同，但占了同一个格子 → 是**破坏性**操作。
+            //
+            // 用户这次要求的是前者（增量导入的口径），没有要求改后者。
+            // 把破坏性操作固定成「总是覆盖」会踩到「我只是想加两门选修课，
+            // 结果把高数从格子里挤掉了」。所以它是独立勾选框。
+            val writing = preview.candidates.filter {
+                it.status == EduCandidateStatus.New ||
+                    (holder.overwriteConflicts && it.status == EduCandidateStatus.Conflict)
+            }
+
+            // 更新哪些：只有 MERGE_REPLACE 才更新键命中但字段变了的行
+            val updates = if (mode.updatesChangedFields) holder.pendingUpdates else emptyList()
+
+            if (writing.isNotEmpty()) {
+                // 冲突占格的旧课先软删（同旧实现：软删而非硬删，
+                // 硬删会连带删掉该课的单周例外，且撤销接不上）
+                softDeleteOccupied(dest, writing.filter { it.status == EduCandidateStatus.Conflict }, nowMs)
+                store.insertAll(dest, writing.map { it.toNewCourseRow() })
+            }
+            for (u in updates) {
+                store.updateLocationAndTeacher(u.localCourseId, u.location, u.teacher)
+            }
+
+            return CommitResult.Ok(
+                written = writing.size,
+                updated = updates.size,
+                skipped = preview.candidates.size - writing.size - updates.size,
+                scheduleId = dest,
+            )
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
             return CommitResult.Failed(EduFailure.ParseFailed)
         }
     }
 
+    /** 候选 → 可写入的新行（两处调用共用，避免字段漏填）。 */
+    private fun EduCandidate.toNewCourseRow(): NewCourseRow = NewCourseRow(
+        name = name,
+        location = location,
+        teacher = teacher,
+        dayOfWeek = dayOfWeek,
+        startPeriod = startPeriod,
+        endPeriod = endPeriod,
+        // 反向转换：内部 Long → 实体 Int。30 周内不会溢出
+        weekBits = weekBits.toInt(),
+    )
+
+    /**
+     * 新建一张课表（供「新建课表导入」用）。
+     *
+     * 只是把 [EduCourseStore.createNewSchedule] 转出来：
+     * `store` 是 private，UI 层的 `DaoEduImportRepo` 拿不到它。
+     * 不在编排层做更多事，因为「建表」是存储细节，本层只关心导入流程。
+     *
+     * @param semesterWeeks 教务侧实际周数
+     * @return 新 schedule 主键
+     */
+    suspend fun createNewSchedule(semesterWeeks: Int): Long =
+        store.createNewSchedule(semesterWeeks)
+
     sealed interface CommitResult {
-        /** @param written 实际写入条数；@param total 预览总数（用于算跳过数） */
-        data class Ok(val written: Int, val total: Int) : CommitResult
+        /**
+         * @param written 新增条数
+         * @param updated 更新条数（键命中且地点/教师变了的）
+         * @param skipped 跳过条数（真重复，或 MERGE_SKIP 下字段变了的）
+         * @param scheduleId 实际写入的课表（新建课表时与传入的不同）
+         */
+        data class Ok(
+            val written: Int,
+            val updated: Int,
+            val skipped: Int,
+            val scheduleId: Long,
+        ) : CommitResult
         data class Failed(val failure: EduFailure) : CommitResult
     }
 

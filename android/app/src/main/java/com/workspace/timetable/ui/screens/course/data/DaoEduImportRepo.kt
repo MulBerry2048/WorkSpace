@@ -113,32 +113,73 @@ class DaoEduImportRepo(
 
     // ── 能力 5：确认导入 ────────────────────────────────────────────
 
-    override suspend fun commit(sessionId: Int, overwriteConflicts: Boolean): ImportOutcome {
+    override suspend fun commit(
+        sessionId: Int,
+        mode: com.workspace.timetable.system.edu.EduImportMode,
+        createNewTimetable: Boolean,
+        semesterWeeks: Int,
+        overwriteConflicts: Boolean,
+    ): ImportOutcome {
+        // 新建课表：先建目标课表，再把候选写进去。
+        // 建表失败就直接报错 —— 不能退化成「写回原课表」，
+        // 那会把用户明确要求的「不要动原课表」变成「原课表被覆盖」。
+        val targetScheduleId = if (createNewTimetable) {
+            runCatching { engine.createNewSchedule(semesterWeeks) }.getOrNull()
+                ?: return ImportOutcome.Failed("新建课表失败，请重试")
+        } else {
+            null
+        }
+
         val r = engine.commit(
             sessionId = sessionId,
             scheduleId = scheduleId,
-            overwriteConflicts = overwriteConflicts,
+            mode = mode,
             nowMs = System.currentTimeMillis(),
+            targetScheduleId = targetScheduleId,
+            overwriteConflicts = overwriteConflicts,
         )
         return when (r) {
             is EduImportRepository.CommitResult.Failed ->
                 ImportOutcome.Failed(r.failure.reason)
             is EduImportRepository.CommitResult.Ok -> {
-                val skipped = r.total - r.written
-                // 「有跳过」与「全成功」两套文案（`17 §2.6` 状态说明条）
                 ImportOutcome.Done(
                     ImportResult(
-                        successCount = r.written,
+                        successCount = r.written + r.updated,
                         failures = emptyList(),
-                        titleOverride = if (skipped > 0) {
-                            "已导入 ${r.written} 门课程，$skipped 门已存在已跳过"
-                        } else {
-                            "已导入 ${r.written} 门课程"
-                        },
+                        titleOverride = importTitle(r.written, r.updated, r.skipped, createNewTimetable),
                     ),
                 )
             }
         }
+    }
+
+    /**
+     * 导入结果文案。
+     *
+     * ## 为什么要把「更新」单独说出来
+     *
+     * 增量·替换模式下，一条「教室从 201 换成 305」的课**不会**计入新增，
+     * 但它确实改动了课表。若只报「已导入 3 门」，用户会以为另外那些教室没更新，
+     * 又去手动改一遍 —— 而它们其实已经改好了。
+     *
+     * 三种数各说各的，用户才能判断「我这次操作到底动了什么」。
+     */
+    private fun importTitle(
+        written: Int,
+        updated: Int,
+        skipped: Int,
+        newTable: Boolean,
+    ): String {
+        val prefix = if (newTable) "已新建课表并导入" else "已导入"
+        // 只有新增时保持旧文案（少一层括号噪音），有更新或跳过时才展开
+        if (updated == 0 && skipped == 0) return "$prefix $written 门课程"
+
+        val parts = buildList {
+            if (written > 0) add("新增 $written 门")
+            if (updated > 0) add("更新 $updated 门")
+            if (skipped > 0) add("跳过 $skipped 门")
+        }
+        return "$prefix：${parts.joinToString("，")}"
     }
 
     // ── 能力 6：释放会话 ────────────────────────────────────────────
@@ -169,6 +210,10 @@ class DaoEduImportRepo(
                     endPeriod = it.endPeriod,
                     weekBits = it.weekBits,
                     deleted = it.deletedAt != null,
+                    // 地点/教师可能为 null（未填），统一成空串参与比较：
+                    // 两边都是空串 = 没变，不会误判成「需要更新」
+                    location = it.location.orEmpty(),
+                    teacher = it.teacher.orEmpty(),
                 )
             }
 
@@ -196,5 +241,32 @@ class DaoEduImportRepo(
         override suspend fun softDelete(courseId: Long, deletedAt: Long) {
             repo.softDeleteCourse(courseId, deletedAt)
         }
+
+        override suspend fun updateLocationAndTeacher(
+            courseId: Long,
+            location: String,
+            teacher: String,
+        ) {
+            // 只改这两列，其余原样写回：
+            // `upsertCourse` 是整行写入，所以必须先把旧行读出来再 copy，
+            // 否则颜色、周次、单周例外关联全会被默认值覆盖掉。
+            val old = repo.getCourse(courseId) ?: return
+            repo.upsertCourse(
+                old.copy(
+                    location = location.takeIf { it.isNotBlank() }
+                        ?.take(CourseEntity.MAX_LOCATION_LENGTH),
+                    teacher = teacher.takeIf { it.isNotBlank() }
+                        ?.take(CourseEntity.MAX_TEACHER_LENGTH),
+                ),
+            )
+        }
+
+        override suspend fun clearCourses(scheduleId: Long) {
+            // 覆盖整表用。走 Repository 的「清空该 schedule 全部课程」。
+            repo.deleteCoursesBySchedule(scheduleId)
+        }
+
+        override suspend fun createNewSchedule(semesterWeeks: Int): Long =
+            repo.createTimetableWithSchedule(semesterWeeks = semesterWeeks)
     }
 }

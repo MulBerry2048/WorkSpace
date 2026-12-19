@@ -51,9 +51,26 @@ interface EduImportData {
     /**
      * 确认导入。
      *
-     * @param overwriteConflicts false = 跳过冲突（默认）；true = 先软删占格旧课再写
+     * ## 2026-12-19 用户需求：三种模式 + 新建课表
+     *
+     * 用户原话：
+     * > 「是否能选择覆盖原课表还是新建课表导入？」
+     * > 「我能否选择增量导入……跳过原课表相同课程的课程不导入，
+     * >   但是原课表不相同的课程（包括地点，上课时间不相同也算）的才导入」
+     *
+     * @param mode 写入语义（见 `EduImportMode`）
+     * @param createNewTimetable true = 新建一张课表再写（写进新表，原课表不动）；
+     *   false = 写回当前课表
+     * @param semesterWeeks 新建课表时用的学期周数（教务侧实际周数）；不新建时忽略
      */
-    suspend fun commit(sessionId: Int, overwriteConflicts: Boolean): ImportOutcome
+    suspend fun commit(
+        sessionId: Int,
+        mode: com.workspace.timetable.system.edu.EduImportMode,
+        createNewTimetable: Boolean,
+        semesterWeeks: Int,
+        /** 冲突占格的旧课是否先软删（独立的破坏性开关，与 [mode] 正交）。 */
+        overwriteConflicts: Boolean = false,
+    ): ImportOutcome
 
     /** 离开页面时释放会话（`52 §2.3`）。 */
     fun releaseSession(sessionId: Int)

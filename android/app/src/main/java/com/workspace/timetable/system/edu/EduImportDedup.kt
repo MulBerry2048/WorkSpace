@@ -42,6 +42,17 @@ object EduImportDedup {
          * 两处分别过滤迟早漏一个。
          */
         val deleted: Boolean = false,
+        /**
+         * 主键。键命中且字段有变时要更新这一行（见 [diffOf]）。
+         *
+         * 默认 0：旧的调用点（`classify` 只做分类、不写库）不需要它，
+         * 加上默认值可以不改那些已经写好的测试。
+         */
+        val courseId: Long = 0L,
+        /** 地点。**不进判重键**，但「键相同、地点变了」要替换（用户口径）。 */
+        val location: String = "",
+        /** 教师。同 [location]，不进判重键但要参与差异判断。 */
+        val teacher: String = "",
     )
 
     /**
@@ -70,7 +81,37 @@ object EduImportDedup {
     fun classify(
         candidates: List<Incoming>,
         local: List<LocalCourse>,
-    ): List<EduCandidateStatus> {
+    ): List<EduCandidateStatus> = classifyDetailed(candidates, local).statuses
+
+    /**
+     * 分类的**完整结果**：每条的类别 + 「哪些键相同的行需要更新地点/教师」。
+     *
+     * @param candidates 候选（顺序会保留）
+     * @param local 本地课程（**含**软删行，内部自行按规则 1 过滤）
+     */
+    data class Classification(
+        /** 与 candidates 等长、顺序一致。 */
+        val statuses: List<EduCandidateStatus>,
+        /**
+         * 键命中但地点/教师不同的那些候选 → 对应要更新的本地行。
+         *
+         * **与 [EduImportMode] 无关**：这里只算出「差异」，要不要写由编排层按模式决定。
+         * 放在这里是因为只有本类知道「哪条本地行与哪条候选同键」——
+         * 编排层再算一次就要重复实现消耗计数那套逻辑，容易两边不一致。
+         */
+        val updates: List<CourseUpdate>,
+    )
+
+    /**
+     * 分类并算出待更新项。
+     *
+     * 与 [classify] 的唯一区别是多返回 [Classification.updates]。
+     * 分类规则完全一致（[classify] 就是本函数的薄包装）。
+     */
+    fun classifyDetailed(
+        candidates: List<Incoming>,
+        local: List<LocalCourse>,
+    ): Classification {
         val alive = local.filter { !it.deleted }
 
         // ── 规则 4：命中即「消耗」一个本地同键课 ────────────────────
@@ -84,25 +125,29 @@ object EduImportDedup {
         // 现象是「明明库里已有两门一样的课，导入时却提示 1 处冲突」。
         //
         // 用计数器：命中一次减一，减到 0 才算用完。
-        val existingCounts = HashMap<String, Int>()
+        //
+        // 2026-12-19：值从 `Int` 改成 `ArrayDeque<LocalCourse>`，
+        // 因为算出「需要更新哪一行」必须知道**具体是哪一行**（主键、旧地点、旧教师），
+        // 只留计数就拿不到这些。
+        val existingQueues = HashMap<String, ArrayDeque<LocalCourse>>()
         for (c in alive) {
             val k = keyOf(c.name, c.dayOfWeek, c.startPeriod, c.endPeriod, c.weekBits)
-            existingCounts[k] = (existingCounts[k] ?: 0) + 1
+            existingQueues.getOrPut(k) { ArrayDeque() }.addLast(c)
         }
 
         // 本批已出现过的键（规则 3）
         val seenInBatch = HashSet<String>()
 
         val out = ArrayList<EduCandidateStatus>(candidates.size)
+        val updates = ArrayList<CourseUpdate>()
         for (c in candidates) {
             val k = keyOf(c.name, c.dayOfWeek, c.startPeriod, c.endPeriod, c.weekBits)
 
             // 已存在：命中本地（消耗一个），或本批里已经出现过
-            val left = existingCounts[k] ?: 0
-            val consumedLocal = left > 0
-            if (consumedLocal) {
-                if (left == 1) existingCounts.remove(k) else existingCounts[k] = left - 1
-            }
+            val queue = existingQueues[k]
+            val matchedLocal = queue?.removeFirstOrNull()
+            val consumedLocal = matchedLocal != null
+            if (queue != null && queue.isEmpty()) existingQueues.remove(k)
             // 两个判断都必须求值，**不能短路**：
             // 若写成 `consumedLocal || !seenInBatch.add(k)`，命中本地时右边不求值，
             // 这个键就永远进不了 seenInBatch，于是同批的第 2 条会被当成「第一次出现」
@@ -110,6 +155,10 @@ object EduImportDedup {
             val seenBefore = !seenInBatch.add(k)
             if (consumedLocal || seenBefore) {
                 out += EduCandidateStatus.Existing
+                // 命中本地时顺便算差异：地点/教师变了就记一笔待更新
+                if (consumedLocal && matchedLocal != null) {
+                    diffOf(matchedLocal, c)?.let { updates += it }
+                }
                 continue
             }
 
@@ -117,7 +166,7 @@ object EduImportDedup {
             val conflicts = alive.any { it.occupies(c) }
             out += if (conflicts) EduCandidateStatus.Conflict else EduCandidateStatus.New
         }
-        return out
+        return Classification(statuses = out, updates = updates)
     }
 
     /** 待分类的候选（判重只需要这几个字段）。 */
@@ -127,6 +176,10 @@ object EduImportDedup {
         val startPeriod: Int,
         val endPeriod: Int,
         val weekBits: Long,
+        /** 地点。不进判重键，但「键相同、地点变了」要替换（见 [diffOf]）。 */
+        val location: String = "",
+        /** 教师。同 [location]。 */
+        val teacher: String = "",
     )
 
     /**
@@ -143,4 +196,46 @@ object EduImportDedup {
         if (!overlapPeriods) return false
         return (weekBits and other.weekBits) != 0L
     }
+
+    /**
+     * 判重键命中之后，「这条候选相对本地那一行**变没变**」。
+     *
+     * ## 为什么需要这个（2026-12-19 用户需求）
+     *
+     * 用户原话：
+     * > 「跳过原课表相同课程的课程不导入，但是原课表不相同的课程
+     * >  （包括地点，上课时间不相同也算）的才导入」
+     *
+     * 注意「包括地点」这句 —— 判重键**不含**地点（`keyOf` 只拼课名/星期/节次/周次），
+     * 所以「键相同但地点不同」在旧实现里会被判成 `Existing` 而**静默跳过**，
+     * 新课表就永远学不到教务换过的教室。
+     *
+     * 现在把「键相同」再细分成两种：
+     * - **完全一样**（地点与教师也相同）→ 真重复，跳过；
+     * - **键相同但有字段变了**（换教室 / 换老师）→ 不是新课程，而是**同一条要更新**。
+     *
+     * 这与用户确认的口径一致：
+     * - 只换地点/教师 → 替换旧那条（不并存）
+     * - 换了星期或节次（键就不同了）→ 算新课程，与旧的并存
+     *
+     * @return 需要更新的字段（地点、教师）。两者都与本地相同时返回 null（真重复）
+     */
+    fun diffOf(local: LocalCourse, incoming: Incoming): CourseUpdate? {
+        val locationChanged = local.location != incoming.location
+        val teacherChanged = local.teacher != incoming.teacher
+        if (!locationChanged && !teacherChanged) return null
+        return CourseUpdate(
+            localCourseId = local.courseId,
+            location = incoming.location,
+            teacher = incoming.teacher,
+        )
+    }
+
+    /** 键命中且字段有变时，要写回旧行的一组新值。 */
+    data class CourseUpdate(
+        /** 本地那一行的主键（要更新的目标）。 */
+        val localCourseId: Long,
+        val location: String,
+        val teacher: String,
+    )
 }

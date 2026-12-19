@@ -6,6 +6,7 @@ import com.workspace.timetable.system.edu.EduImportRepository.EduCourseStore
 import com.workspace.timetable.system.edu.EduImportRepository.LocalCourseRow
 import com.workspace.timetable.system.edu.EduImportRepository.NewCourseRow
 import com.workspace.timetable.system.edu.EduFailure
+import com.workspace.timetable.system.edu.EduImportMode
 import com.workspace.timetable.system.edu.EduImportRepository
 import com.workspace.timetable.system.edu.EduSemesterOption
 import com.workspace.timetable.system.edu.ZfKbParser
@@ -79,6 +80,10 @@ class EduImportRepositoryTest {
     ) : EduCourseStore {
         var inserted: List<NewCourseRow> = emptyList()
         val softDeleted = mutableListOf<Long>()
+        /** 记录「键命中且字段变了」被更新的那些行（2026-12-19 新模式）。 */
+        val updatedFields = mutableListOf<Triple<Long, String, String>>()
+        /** 记录覆盖整表时清空过几次。 */
+        var clearedCount = 0
         private val rows = initial.toMutableList()
         private var nextId = 1000L
 
@@ -98,6 +103,8 @@ class EduImportRepositoryTest {
                     endPeriod = r.endPeriod,
                     weekBits = r.weekBits,
                     deleted = false,
+                    location = r.location,
+                    teacher = r.teacher,
                 )
             }
         }
@@ -105,6 +112,30 @@ class EduImportRepositoryTest {
         override suspend fun softDelete(courseId: Long, deletedAt: Long) {
             softDeleted += courseId
         }
+
+        override suspend fun updateLocationAndTeacher(
+            courseId: Long,
+            location: String,
+            teacher: String,
+        ) {
+            updatedFields += Triple(courseId, location, teacher)
+            // 同步改内存表：否则同一测试里再预览时会拿旧地点判重
+            val i = rows.indexOfFirst { it.id == courseId }
+            if (i >= 0) rows[i] = rows[i].copy(location = location, teacher = teacher)
+        }
+
+        override suspend fun clearCourses(scheduleId: Long) {
+            clearedCount++
+            rows.clear()
+        }
+
+        override suspend fun createNewSchedule(semesterWeeks: Int): Long {
+            newScheduleWeeks = semesterWeeks
+            return 777L
+        }
+
+        /** 新建课表时收到的学期周数。 */
+        var newScheduleWeeks: Int? = null
     }
 
     // ── 真实课程样本（gzpyp 2026-2027-1 抓取）──────────────────────
@@ -322,7 +353,7 @@ class EduImportRepositoryTest {
 
         val login = sut.login("gzpyp", "u", "p", "x", nowMs = 0) as EduImportRepository.LoginResult.Ok
         sut.preview(login.sessionId, "s", 1, 0)
-        val r = sut.commit(login.sessionId, scheduleId = 1, overwriteConflicts = false, nowMs = 0)
+        val r = sut.commit(login.sessionId, scheduleId = 1, mode = EduImportMode.MERGE_SKIP, nowMs = 0)
 
         val ok = r as EduImportRepository.CommitResult.Ok
         assertEquals(3, ok.written, "3 条新课应全部写入")
@@ -347,7 +378,7 @@ class EduImportRepositoryTest {
 
         val login = sut.login("gzpyp", "u", "p", "x", nowMs = 0) as EduImportRepository.LoginResult.Ok
         sut.preview(login.sessionId, "s", 1, 0)
-        val r = sut.commit(login.sessionId, 1, overwriteConflicts = false, nowMs = 0)
+        val r = sut.commit(login.sessionId, 1, mode = EduImportMode.MERGE_SKIP, nowMs = 0)
 
         assertEquals(0, (r as EduImportRepository.CommitResult.Ok).written, "已存在的不该重复写")
         assertTrue(store.inserted.isEmpty())
@@ -373,7 +404,7 @@ class EduImportRepositoryTest {
         val p = (sut.preview(login.sessionId, "s", 1, 0) as EduImportRepository.PreviewResult.Ok).preview
         assertEquals(1, p.conflicts, "周次有交集应判冲突")
 
-        val r = sut.commit(login.sessionId, 1, overwriteConflicts = true, nowMs = 100)
+        val r = sut.commit(login.sessionId, 1, mode = EduImportMode.MERGE_SKIP, nowMs = 100, overwriteConflicts = true)
         assertEquals(1, (r as EduImportRepository.CommitResult.Ok).written)
         assertEquals(listOf(42L), store.softDeleted, "覆盖模式必须软删占格的旧课")
     }
@@ -394,7 +425,7 @@ class EduImportRepositoryTest {
 
         val login = sut.login("gzpyp", "u", "p", "x", nowMs = 0) as EduImportRepository.LoginResult.Ok
         sut.preview(login.sessionId, "s", 1, 0)
-        val r = sut.commit(login.sessionId, 1, overwriteConflicts = false, nowMs = 100)
+        val r = sut.commit(login.sessionId, 1, mode = EduImportMode.MERGE_SKIP, nowMs = 100)
 
         assertEquals(0, (r as EduImportRepository.CommitResult.Ok).written)
         assertTrue(store.softDeleted.isEmpty(), "跳过模式绝不软删")
@@ -406,7 +437,7 @@ class EduImportRepositoryTest {
         val store = FakeStore()
         val sut = repo(FakeAdapter(), store)
         val login = sut.login("gzpyp", "u", "p", "x", nowMs = 0) as EduImportRepository.LoginResult.Ok
-        val r = sut.commit(login.sessionId, 1, overwriteConflicts = false, nowMs = 0)
+        val r = sut.commit(login.sessionId, 1, mode = EduImportMode.MERGE_SKIP, nowMs = 0)
         assertTrue(r is EduImportRepository.CommitResult.Failed)
         assertTrue(store.inserted.isEmpty())
     }

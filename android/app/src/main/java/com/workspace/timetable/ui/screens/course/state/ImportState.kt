@@ -47,6 +47,27 @@ data class ImportState(
     val eduCooldownSec: Int = 0,
     /** 冲突处置：false = 跳过（默认），true = 覆盖。 */
     val eduOverwriteConflicts: Boolean = false,
+
+    /**
+     * 导入模式（2026-12-19 用户需求：覆盖整表 / 增量跳过 / 增量替换）。
+     *
+     * 默认 [EduImportMode.MERGE_REPLACE]：用户要的「地点不同也算不同、
+     * 才导入」在语义上就是「替换重复项」。
+     * 选 [EduImportMode.MERGE_SKIP] 则是旧行为（完全相同的跳过、教室变了也跳过）。
+     */
+    val eduImportMode: com.workspace.timetable.system.edu.EduImportMode =
+        com.workspace.timetable.system.edu.EduImportMode.MERGE_REPLACE,
+
+    /**
+     * 是否「新建课表导入」（true = 写进一张新课表，原课表不动）。
+     *
+     * 只在**当前课表已有课程**时才有意义 —— 首次导入建新表等于凭空多一张空表。
+     * 所以 UI 上这个选项只在「已存在课程」时出现。
+     */
+    val eduCreateNewTimetable: Boolean = false,
+
+    /** 当前课表是否已有课程（决定要不要显示「新建课表」与「覆盖整表」选项）。 */
+    val eduHasExistingCourses: Boolean = false,
     /** 实际写入条数（完成态）。 */
     val eduWritten: Int = 0,
     /** 跳过条数（完成态）。 */

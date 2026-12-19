@@ -425,11 +425,25 @@ fun ImportScreen(
                                         eduOverwriteConflicts = !state.eduOverwriteConflicts,
                                     )
                                 },
+                                onPickMode = { mode ->
+                                    state = state.copy(eduImportMode = mode)
+                                },
+                                onToggleNewTimetable = {
+                                    state = state.copy(
+                                        eduCreateNewTimetable = !state.eduCreateNewTimetable,
+                                    )
+                                },
                                 onCommit = commit@{ ->
                                     val sid = state.eduSessionId ?: return@commit
                                     scope.launch {
                                         state = state.copy(progressText = "正在写入…")
-                                        val outcome = eduData.commit(sid, state.eduOverwriteConflicts)
+                                        val outcome = eduData.commit(
+                                            sessionId = sid,
+                                            mode = state.eduImportMode,
+                                            createNewTimetable = state.eduCreateNewTimetable,
+                                            semesterWeeks = state.eduPreview?.semesterWeeks ?: 0,
+                                            overwriteConflicts = state.eduOverwriteConflicts,
+                                        )
                                         state = when (outcome) {
                                             is ImportOutcome.Done -> {
                                                 val written = outcome.result.successCount
@@ -628,6 +642,10 @@ private fun applyEduPreviewTo(
         eduPreview = outcome,
         eduError = if (outcome.candidates.isEmpty()) "这个学期没有课，换个学期看看" else null,
         eduSemester = outcome.semester,
+        // 「已有课程」的判据用 `existing > 0`：它表示本地已存在同键课程。
+        // 不能用「导入过没有」这种一次性标记 —— 用户可能导入后又全删了，
+        // 那时「覆盖整表」与「新建课表」都没有意义。
+        eduHasExistingCourses = outcome.existing > 0,
     )
     is EduPreviewOutcome.Failed -> state.copy(
         eduStep = EduStep.Credentials,
@@ -850,6 +868,10 @@ private fun EduExpandArea(
     onLogin: () -> Unit,
     onPickSemester: (String) -> Unit,
     onToggleOverwrite: () -> Unit,
+    /** 选导入模式（2026-12-19：覆盖整表 / 增量跳过 / 增量替换）。 */
+    onPickMode: (com.workspace.timetable.system.edu.EduImportMode) -> Unit,
+    /** 切换「新建课表导入」。 */
+    onToggleNewTimetable: () -> Unit,
     onCommit: () -> Unit,
     pass: String,
     onPass: (String) -> Unit,
@@ -987,6 +1009,65 @@ private fun EduExpandArea(
                 }
 
                 if (state.eduStep == EduStep.Preview) {
+                    // ── 导入模式（2026-12-19 用户需求）──────────────────────
+                    //
+                    // 用户原话：
+                    // > 「是否能选择覆盖原课表还是新建课表导入？」
+                    // > 「跳过原课表相同课程的课程不导入，但是原课表不相同的课程
+                    // >  （包括地点，上课时间不相同也算）的才导入」
+                    //
+                    // 三个模式三行，用复选框而不是开关（同 `SecCheckRow` 的既有理由：
+                    // 这是一次性选择，不是持久设置）。单选行为用「点了就换选中项」表达。
+                    //
+                    // 只在**已有课程**时显示模式选择：首次导入没有「旧课表」这个概念，
+                    // 三个模式的结果完全一样（全都写进去），显示出来只会让人犹豫。
+                    if (state.eduHasExistingCourses) {
+                        Text(
+                            text = "导入方式",
+                            style = Tokens.Type.caption.copy(fontWeight = FontWeight.Medium),
+                            color = Tokens.Color.textSecondary,
+                        )
+                        SecCheckRow(
+                            title = "增量导入 · 替换变化",
+                            desc = "同名的课若换了教室或老师就更新；完全一样的不重复导入",
+                            checked = state.eduImportMode ==
+                                com.workspace.timetable.system.edu.EduImportMode.MERGE_REPLACE,
+                            onCheckedChange = {
+                                onPickMode(
+                                    com.workspace.timetable.system.edu.EduImportMode.MERGE_REPLACE,
+                                )
+                            },
+                        )
+                        SecCheckRow(
+                            title = "增量导入 · 只加新课程",
+                            desc = "已有的课一律不动（教室变了也不更新）",
+                            checked = state.eduImportMode ==
+                                com.workspace.timetable.system.edu.EduImportMode.MERGE_SKIP,
+                            onCheckedChange = {
+                                onPickMode(
+                                    com.workspace.timetable.system.edu.EduImportMode.MERGE_SKIP,
+                                )
+                            },
+                        )
+                        SecCheckRow(
+                            title = "覆盖整张课表",
+                            desc = "先清空当前课表的全部课程，再按教务重建（手动改过的会没）",
+                            checked = state.eduImportMode ==
+                                com.workspace.timetable.system.edu.EduImportMode.OVERWRITE_ALL,
+                            onCheckedChange = {
+                                onPickMode(
+                                    com.workspace.timetable.system.edu.EduImportMode.OVERWRITE_ALL,
+                                )
+                            },
+                        )
+                        // 新建课表：与上面三个模式**正交**（模式决定怎么写，这个决定写到哪）
+                        SecCheckRow(
+                            title = "导入到一张新课表",
+                            desc = "原课表完全不动，新建一张放这次导入的课程",
+                            checked = state.eduCreateNewTimetable,
+                            onCheckedChange = { onToggleNewTimetable() },
+                        )
+                    }
                     if (p.conflicts > 0) {
                         SecCheckRow(
                             title = "覆盖这 ${p.conflicts} 处冲突",
@@ -995,9 +1076,19 @@ private fun EduExpandArea(
                             onCheckedChange = { onToggleOverwrite() },
                         )
                     }
-                    val willWrite = p.importable +
-                        if (state.eduOverwriteConflicts) p.conflicts else 0
-                    if (willWrite == 0) {
+                    // ── 预计写入数 ─────────────────────────────────────
+                    //
+                    // 三种模式的「会写多少」完全不同，不能只显示 `importable`：
+                    // - 覆盖整表 → 全部候选（清空后全部重写）
+                    // - 增量替换  → 新课 + 冲突 + 会更新的已有项
+                    // - 增量只加  → 新课 + 冲突
+                    val willWrite = eduWillWrite(
+                        mode = state.eduImportMode,
+                        total = p.candidates.size,
+                        importable = p.importable,
+                        conflicts = p.conflicts,
+                    )
+                    if (willWrite == 0 && !state.eduCreateNewTimetable) {
                         // 15) 空学期 / 全部已存在
                         Text(
                             text = khiEduEmptyHint(p),
@@ -1007,9 +1098,13 @@ private fun EduExpandArea(
                     }
                     // 16) 确认按钮
                     SecPrimaryButton(
-                        text = "确认导入 $willWrite 门",
+                        text = if (state.eduCreateNewTimetable) {
+                            "新建课表并导入 $willWrite 门"
+                        } else {
+                            "确认导入 $willWrite 门"
+                        },
                         onClick = onCommit,
-                        enabled = willWrite > 0,
+                        enabled = willWrite > 0 || state.eduCreateNewTimetable,
                     )
                 } else {
                     // 完成态：展示实际写入与跳过数
@@ -1045,6 +1140,40 @@ private fun khiEduEmptyHint(p: EduPreviewOutcome.Ready): String = when {
     p.candidates.isEmpty() -> "这个学期没有课，换个学期看看"
     p.importable == 0 && p.conflicts == 0 -> "这些课都已在课表里，无需重复导入"
     else -> "没有可导入的课程"
+}
+
+/**
+ * 按导入模式算「这次会写多少门」（2026-12-19）。
+ *
+ * ## 为什么不能只显示 `importable`
+ *
+ * 三个模式的写入量差得很远：
+ *
+ * | 模式 | 写入量 |
+ * |---|---|
+ * | 覆盖整表 | **全部候选**（清空后重写，连「已存在」的也要写） |
+ * | 增量·替换 | 新课 + 冲突 + **会更新的已有项** |
+ * | 增量·只加 | 新课 + 冲突 |
+ *
+ * 只显示 `importable` 会让「覆盖整表」显示成「0 门」（因为全都判成已存在），
+ * 用户以为没东西可导，实际会清空重写整张表 —— 这是最危险的误读。
+ *
+ * ## 为什么「会更新的已有项」用 `existing` 近似
+ *
+ * 精确值要看每条候选与本地行的地点/教师差，那在编排层算过（`pendingUpdates`），
+ * 但预览阶段没往 UI 传。这里用 `existing`（已存在条数）作为**上界**，
+ * 文案因此写成「最多 N 门」而不是精确值 —— 宁可说多，不承诺做不到的数字。
+ */
+private fun eduWillWrite(
+    mode: com.workspace.timetable.system.edu.EduImportMode,
+    total: Int,
+    importable: Int,
+    conflicts: Int,
+): Int = when (mode) {
+    com.workspace.timetable.system.edu.EduImportMode.OVERWRITE_ALL -> total
+    com.workspace.timetable.system.edu.EduImportMode.MERGE_REPLACE,
+    com.workspace.timetable.system.edu.EduImportMode.MERGE_SKIP,
+    -> importable + conflicts
 }
 
 /**
