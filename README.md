@@ -1,4 +1,4 @@
-# WorkSpace
+﻿# WorkSpace
 
 > **当前版本：`v0.0.1-alpha`（versionCode `26121401`）· 可运行 alpha**
 > 交付物：源码 `android/` + 可安装包 [`输出/WorkSpace-v0.0.1-alpha-26121401-debug.apk`](输出/WorkSpace-v0.0.1-alpha-26121401-debug.apk)（13.74 MB，2026-12-15 21:13 重建，含 D22~D32 全部修复）
@@ -139,9 +139,9 @@ ASCII 副本再跑。当 `subst` 不可用时（例如受限沙箱、或 `subst`
 
 | 项 | 值 |
 |---|---|
-| 测试类 | **42 个** |
-| 用例数 | **277 个** |
-| 通过情况 | **368 / 368，0 失败**（`failures=0 errors=0 skipped=0`） |
+| 测试类 | **43 个** |
+| 用例数 | **369 个** |
+| 通过情况 | **369 / 369，0 失败**（`failures=0 errors=0 skipped=0`） |
 | 验证时刻 | 2026-12-18 |
 | 凭证 | `TEST-com.workspace.timetable.*.xml` × 29（`android/app/build/test-results/testDebugUnitTest/`） |
 
@@ -295,7 +295,7 @@ sdk.dir=/path/to/Android/Sdk
 > 脚本在做两件事：①把工程目录临时 `subst` 成纯 ASCII 盘符再跑；②在执行数为 0 时退 `2`，
 > 不让「没跑」被当成「通过」（退出码：`0` 通过 / `1` 有失败 / `2` 零执行 / `3` 环境不成立）。
 >
-> **当前基线：42 个测试类 / 368 个用例，368/368 通过，0 失败**
+> **当前基线：43 个测试类 / 369 个用例，369/369 通过，0 失败**
 > 〔2026-12-18 实测，凭证 `TEST-com.workspace.timetable.*.xml` × 29〕。
 >
 > ```powershell
