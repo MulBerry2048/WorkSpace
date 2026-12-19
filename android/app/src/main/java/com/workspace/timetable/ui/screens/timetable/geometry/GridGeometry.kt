@@ -163,6 +163,43 @@ object GridGeometry {
         visibleColumns.indexOf(dayOfWeek).takeIf { it >= 0 }
 
     /**
+     * 该给这一周画「今日竖条」吗（2026-12-19 修 bug 后抽出来，供单测钉住）。
+     *
+     * ## 为什么必须带周次条件
+     *
+     * 真机复现：今天是第 16 周周六，滑到第 17 周（12/29–1/4）后，
+     * **周六那列仍被涂成整条淡蓝**——而那周的周六是 1/2，不是今天。
+     * 同一帧里日期格「六 2」**没有高亮**，竖条却亮着，
+     * 这就是「两处用了不同的周次条件」的典型症状。
+     *
+     * 竖条的含义是「**哪一列是今天**」，只有看本周时才成立。
+     * 在别的周画它，等于宣称「这周的周六就是今天」，是事实错误。
+     *
+     * ## 与红线（`colorNow`）的区别，别混用
+     *
+     * | 装饰 | 含义 | 周次条件 |
+     * |---|---|---|
+     * | 今日竖条 | 哪一列是今天 | **仅本周** |
+     * | 当前时间红线 | 现在几点、落在第几节 | **所有周**（用户第 6 轮明确要求） |
+     *
+     * @param visibleColumns 可见列（1..7 的子集，受「关掉周末」影响）
+     * @param dayOfWeek 今天是星期几（1=周一…7=周日）
+     * @param stripWeek 这一层内容表示第几周
+     * @param systemWeek 今天属于第几周
+     * @return 要画的列号；不该画时返回 null
+     */
+    fun todayStripColumn(
+        visibleColumns: List<Int>,
+        dayOfWeek: Int,
+        stripWeek: Int,
+        systemWeek: Int,
+    ): Int? {
+        // 非本周一律不画。放最前面：这是主判据，其余都是次要条件。
+        if (stripWeek != systemWeek) return null
+        return columnIndexOfDay(visibleColumns, dayOfWeek)
+    }
+
+    /**
      * 网格内容高 = R × P；拖拽进行中再 + 120dp 底垫（10 §2.4、§9 第 20 条：底垫不得常开）。
      */
     fun gridContentHeightDp(

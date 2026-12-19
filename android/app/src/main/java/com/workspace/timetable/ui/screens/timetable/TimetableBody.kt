@@ -847,9 +847,36 @@ private fun GridBody(
                         .graphicsLayer { translationX = shiftPx },
                 ) {
                     // 今日竖条（10 §2.8 第 4 层）：整条从表头下沿直通网格底
-                    val todayColumn = GridGeometry.columnIndexOfDay(
-                        columns,
-                        state.systemWeekday,
+                    //
+                    // ── 2026-12-19 修：滑到别的周还在画今日竖条 ──────────
+                    //
+                    // 真机复现：今天是第 16 周周六，滑到第 17 周（12/29–1/4）时，
+                    // **周六那列仍被涂成整条淡蓝**（`primarySoft`）——
+                    // 而那周的周六是 1/2，根本不是今天。
+                    //
+                    // 同一帧里日期格的「六 2」**没有高亮**，竖条却亮着：
+                    // 这就是 bug 的判据 —— 两处用了不同的周次条件。
+                    //
+                    // 根因：竖条画在内容层里，内容层每帧只表示**一周**，
+                    // 但这里只查了「今天星期几在可见列的位置」，
+                    // 完全没判断这一周是不是本周。于是任何一周都会在
+                    // 「今天那个星期几」的列上画一条竖条，告诉用户「今天在这一列」。
+                    //
+                    // 这与红线是两件事，别把两者的结论混用：
+                    // - 红线（第 1046 行）用户明确要求**所有周可见**，它是「现在几点」的参照；
+                    // - 今日竖条是「**哪一列是今天**」，只有看本周时才成立。
+                    //   在别的周画它，等于说「这周的周六就是今天」，是事实错误。
+                    // 条件取 `syncBaseWeek == systemWeek`：内容层只有**一份**，
+                    // 它表示的就是基准周（`syncBaseWeek`），不是 `syncBaseWeek + delta`
+                    // —— 日期格那边才有 5 个 delta 副本（第 397 行），内容层没有。
+                    //
+                    // 判据走 `GridGeometry.todayStripColumn`，与单测是同一条路径
+                    // （这个 bug 原来只能靠真机肉眼发现，抽出来才能被测试钉住）。
+                    val todayColumn = GridGeometry.todayStripColumn(
+                        visibleColumns = columns,
+                        dayOfWeek = state.systemWeekday,
+                        stripWeek = state.syncBaseWeek,
+                        systemWeek = state.systemWeek,
                     )
                     if (todayColumn != null) {
                         TodayColumnStrip(
