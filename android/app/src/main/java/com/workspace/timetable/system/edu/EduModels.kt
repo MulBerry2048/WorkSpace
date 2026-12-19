@@ -160,6 +160,22 @@ data class EduPreview(
     val candidates: List<EduCandidate>,
     val semesterWeeks: Int,
     val semester: String,
+    /**
+     * 目标课表里**已有多少门课**（未软删），即「用户之前导过 / 手动建过课表」的判据。
+     *
+     * ## 为什么不能用 `existing > 0` 代替（2026-12-19 真机踩到）
+     *
+     * 首次真机验证时，库里明明有 22 门种子课，但教务这批 17 门与它们
+     * **判重键一条都对不上**，所以 `existing == 0` —— UI 据此隐藏了「导入方式」，
+     * 用户看到的仍是「没有旧课表」的界面，与他实际状态（已有完整课表）不符。
+     *
+     * `existing` 回答的是「这批候选里有几条与本地重复」，
+     * 而模式选择要问的是「**课表里有没有课**」。两个问题不同：
+     * 前者依赖候选内容，后者只依赖本地状态。
+     *
+     * 默认 0 保持向后兼容（旧测试的构造调用不用改）。
+     */
+    val localCourseCount: Int = 0,
 ) {
     val importable: Int get() = candidates.count { it.status == EduCandidateStatus.New }
     val existing: Int get() = candidates.count { it.status == EduCandidateStatus.Existing }

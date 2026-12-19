@@ -415,7 +415,14 @@ class EduImportRepository(
             )
         }
 
-        val preview = EduPreview(candidates, capWeeks, semester)
+        val preview = EduPreview(
+            candidates = candidates,
+            semesterWeeks = capWeeks,
+            semester = semester,
+            // 「课表里有没有课」= 未软删的行数。判重已经把软删行过滤掉了，
+            // 这里同样只数活着的行 —— 用户全删光了就该按「首次导入」处理。
+            localCourseCount = local.count { !it.deleted },
+        )
         holder.preview = preview
         return PreviewResult.Ok(preview)
     }
@@ -445,6 +452,17 @@ class EduImportRepository(
      * 按旧分类「已有」的那些候选本应全部写成新课 —— 但 preview 里它们被标成
      * `Existing`，照它写就会漏掉。所以覆盖模式**直接把全部候选写进去**。
      *
+     * ## 为什么 targetScheduleId != null（新建课表）也不依赖 preview 的分类
+     *
+     * 同一个道理，而且更严重。preview 的判重是对**原课表**算的：
+     * 假如原课表已有 17 门（用户导过一次），这 17 条候选全被判成 `Existing`；
+     * 而新建的那张课表**是空的**，它们本该全部写入。
+     * 照 preview 的分类过滤，新课表会得到 0 门课 —— 界面还报
+     * 「已导入 0 门，17 门已存在已跳过」，看起来像正常结果。
+     *
+     * 2026-12-19 真机复现：新建课表 992 建出来了，但 `course where scheduleId=992`
+     * 是 0 行。所以新建课表时**一律按全量写**，与覆盖整表同一处理。
+     *
      * @param mode 导入模式
      * @param targetScheduleId `null` = 写回传入的 [scheduleId]；
      *   非 null = 写到这张（新建课表流程预先建好的 schedule）
@@ -462,11 +480,22 @@ class EduImportRepository(
         val preview = holder.preview ?: return CommitResult.Failed(EduFailure.ParseFailed)
         val dest = targetScheduleId ?: scheduleId
         holder.overwriteConflicts = overwriteConflicts
+        // 写到「另一张表」= 原表的判重结果全都不适用，按全量处理
+        val writingIntoFreshTable = targetScheduleId != null
 
         try {
-            // ── 覆盖整表：清空 + 全量写 ───────────────────────────────
-            if (mode == EduImportMode.OVERWRITE_ALL) {
-                store.clearCourses(dest)
+            // ── 覆盖整表 / 写进新表：全量写 ───────────────────────────
+            if (mode == EduImportMode.OVERWRITE_ALL || writingIntoFreshTable) {
+                // 只有「覆盖**原**课表」才需要清空。
+                //
+                // 写进新表时不必清：那张表刚由 `createNewSchedule` 建出来，
+                // 本来就是空的。清了也无害（清的是新表、不是原表），
+                // 但会多一次全表扫描，而且容易让人误读成「它在动原课表」——
+                // 单测 `createNewTimetableNeverTouchesOriginalCourses`
+                // 就是在守这条：新建课表时 `clearCourses` 一次都不该被调。
+                if (mode == EduImportMode.OVERWRITE_ALL && !writingIntoFreshTable) {
+                    store.clearCourses(dest)
+                }
                 val rows = preview.candidates.map { it.toNewCourseRow() }
                 if (rows.isNotEmpty()) store.insertAll(dest, rows)
                 return CommitResult.Ok(

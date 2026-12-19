@@ -387,6 +387,65 @@ class EduImportModesTest {
         assertEquals(20, store.newScheduleWeeks, "不能写死 19 —— 会裁掉第 20 周的课")
     }
 
+    /**
+     * ## 真机复现的那个 bug（2026-12-19）
+     *
+     * 场景：用户已经导过一次（原课表 17 门全是教务的课），再选「导入到一张新课表」。
+     *
+     * 现象：新课表建出来了（`schedule 992`），但 `course where scheduleId=992` 是 **0 行**，
+     * 界面报「已导入 0 门，17 门已存在已跳过」。
+     *
+     * 根因：`preview` 的判重是对**原课表**算的，17 条候选全被判成 `Existing`；
+     * 而 `commit` 的增量分支过滤掉 `Existing`，于是新表什么都没写。
+     * **新表是空的，对它的判重结论必然全是「新课」。**
+     *
+     * 修法：`targetScheduleId != null` 时一律按全量写，不看 preview 的分类。
+     */
+    @Test
+    @DisplayName("新建课表：原课表已全部存在时，新表仍必须写入全部候选（真机 bug 回归）")
+    fun createNewTimetableWritesAllEvenWhenOriginalHasThem() = runTest {
+        // 原课表已有这两门（与候选同键）→ preview 会把它们判成 Existing
+        val store = FakeStore(initial = listOf(local(id = 7L), local(id = 8L, name = "大学英语", day = 2)))
+        val sut = repo(FakeAdapter(listOf(c("高等数学"), c("大学英语", day = 2))), store)
+
+        val login = sut.login("s", "u", "p", "x", 0) as EduImportRepository.LoginResult.Ok
+        val p = (sut.preview(login.sessionId, "s1", 1L, 0) as
+            EduImportRepository.PreviewResult.Ok).preview
+        assertEquals(2, p.existing, "预演阶段两条都被判成已存在 —— 这正是 bug 的前提")
+
+        val r = sut.commit(
+            sessionId = login.sessionId,
+            scheduleId = 1L,
+            mode = EduImportMode.MERGE_REPLACE,
+            nowMs = 0,
+            targetScheduleId = 888L,
+        ) as EduImportRepository.CommitResult.Ok
+
+        assertEquals(
+            2,
+            r.written,
+            "新表是空的，2 门都必须写进去。若照 preview 的 Existing 过滤，这里会是 0"
+                + "（真机就是这样：新课表建出来了但一门课都没有）",
+        )
+        assertEquals(2, store.insertedRows.size)
+        assertEquals(888L, r.scheduleId)
+    }
+
+    @Test
+    @DisplayName("新建课表：不清空、不软删原课表（无论模式是什么）")
+    fun createNewTimetableNeverTouchesOriginalCourses() = runTest {
+        EduImportMode.entries.forEach { mode ->
+            val store = FakeStore(initial = listOf(local(id = 7L)))
+            val sut = repo(FakeAdapter(listOf(c("高等数学"))), store)
+            val login = sut.login("s", "u", "p", "x", 0) as EduImportRepository.LoginResult.Ok
+            sut.preview(login.sessionId, "s1", 1L, 0)
+            sut.commit(login.sessionId, 1L, mode, 0, targetScheduleId = 888L)
+
+            assertEquals(0, store.clearCount, "$mode + 新建课表：不许清空原课表")
+            assertTrue(store.softDeletedIds.isEmpty(), "$mode + 新建课表：不许软删原课表的课")
+        }
+    }
+
     // ══ 判重差异计算（纯逻辑） ════════════════════════════════════
 
     @Test
@@ -439,5 +498,67 @@ class EduImportModesTest {
         assertEquals(listOf(EduCandidateStatus.Existing), r.statuses)
         assertEquals(1, r.updates.size, "差异要单独报告，供 MERGE_REPLACE 使用")
         assertEquals(7L, r.updates.single().localCourseId)
+    }
+
+    // ══ localCourseCount：模式选择的显示判据 ══════════════════════
+
+    /**
+     * ## 真机 bug（2026-12-19）
+     *
+     * 库里明明有 22 门种子课，但因为教务这 17 门与它们**判重键一条都对不上**，
+     * `existing == 0` → UI 据此判定「首次导入」→ 隐藏了整组「导入方式」选项。
+     *
+     * 用户看着一张有课的课表，却选不了「覆盖 / 新建 / 增量」。
+     *
+     * 判据必须是**本地课程数**，不是「这批候选命中几条」。
+     */
+    @Test
+    @DisplayName("localCourseCount：本地有课但对不上判重键 → 仍报告有课（真机 bug 回归）")
+    fun localCourseCountCountsLocalRowsNotMatches() = runTest {
+        // 本地有一门完全不相干的课（种子数据的情形）
+        val store = FakeStore(initial = listOf(local(id = 7L, name = "种子课程", day = 5)))
+        val sut = repo(FakeAdapter(listOf(c("高等数学"))), store)
+
+        val login = sut.login("s", "u", "p", "x", 0) as EduImportRepository.LoginResult.Ok
+        val p = (sut.preview(login.sessionId, "s1", 1L, 0) as
+            EduImportRepository.PreviewResult.Ok).preview
+
+        assertEquals(0, p.existing, "候选与本地对不上，判重命中数确实是 0")
+        assertEquals(
+            1,
+            p.localCourseCount,
+            "但本地确实有 1 门课 —— 模式选择必须出现。若用 existing 判，这里会错判成「首次导入」",
+        )
+    }
+
+    @Test
+    @DisplayName("localCourseCount：软删的课不算（用户删光了就该按首次导入处理）")
+    fun localCourseCountIgnoresSoftDeleted() = runTest {
+        val store = FakeStore(
+            initial = listOf(
+                local(id = 7L, name = "已删的课", day = 5).copy(deleted = true),
+                local(id = 8L, name = "在用的课", day = 6),
+            ),
+        )
+        val sut = repo(FakeAdapter(listOf(c("高等数学"))), store)
+
+        val login = sut.login("s", "u", "p", "x", 0) as EduImportRepository.LoginResult.Ok
+        val p = (sut.preview(login.sessionId, "s1", 1L, 0) as
+            EduImportRepository.PreviewResult.Ok).preview
+
+        assertEquals(1, p.localCourseCount, "软删行不参与计数")
+    }
+
+    @Test
+    @DisplayName("localCourseCount：空课表 → 0（首次导入，模式选择不该出现）")
+    fun localCourseCountZeroOnEmptyTable() = runTest {
+        val store = FakeStore()
+        val sut = repo(FakeAdapter(listOf(c("高等数学"))), store)
+
+        val login = sut.login("s", "u", "p", "x", 0) as EduImportRepository.LoginResult.Ok
+        val p = (sut.preview(login.sessionId, "s1", 1L, 0) as
+            EduImportRepository.PreviewResult.Ok).preview
+
+        assertEquals(0, p.localCourseCount)
     }
 }

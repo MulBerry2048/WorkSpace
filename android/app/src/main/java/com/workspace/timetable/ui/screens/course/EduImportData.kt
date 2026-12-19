@@ -99,6 +99,15 @@ sealed interface EduPreviewOutcome {
         /** 学期周数（「共 M 周」）。 */
         val semesterWeeks: Int,
         val semester: String,
+        /**
+         * 目标课表已有的课程数（未软删）。
+         *
+         * 决定「导入方式」那组选项是否出现：课表里已有课才需要问
+         * 「覆盖 / 新建 / 增量」。**不能用 [existing]** —— 后者是
+         * 「这批候选有几条与本地重复」，首次导入真实课表时它常常是 0
+         * （种子课与教务课名完全不同），导致模式选择被错误隐藏。
+         */
+        val localCourseCount: Int = 0,
     ) : EduPreviewOutcome
 
     data class Failed(val failure: EduFailure) : EduPreviewOutcome

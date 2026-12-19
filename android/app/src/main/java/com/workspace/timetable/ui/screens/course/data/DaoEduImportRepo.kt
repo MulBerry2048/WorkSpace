@@ -106,6 +106,7 @@ class DaoEduImportRepo(
                     conflicts = p.conflicts,
                     semesterWeeks = p.semesterWeeks,
                     semester = p.semester,
+                    localCourseCount = p.localCourseCount,
                 )
             }
         }
@@ -146,7 +147,14 @@ class DaoEduImportRepo(
                     ImportResult(
                         successCount = r.written + r.updated,
                         failures = emptyList(),
-                        titleOverride = importTitle(r.written, r.updated, r.skipped, createNewTimetable),
+                        titleOverride = importTitle(
+                            written = r.written,
+                            updated = r.updated,
+                            skipped = r.skipped,
+                            newTable = createNewTimetable,
+                            overwriteAll = mode ==
+                                com.workspace.timetable.system.edu.EduImportMode.OVERWRITE_ALL,
+                        ),
                     ),
                 )
             }
@@ -162,15 +170,24 @@ class DaoEduImportRepo(
      * 但它确实改动了课表。若只报「已导入 3 门」，用户会以为另外那些教室没更新，
      * 又去手动改一遍 —— 而它们其实已经改好了。
      *
-     * 三种数各说各的，用户才能判断「我这次操作到底动了什么」。
+     * ## 为什么覆盖整表要明说「已清空原课表」
+     *
+     * 2026-12-19 真机：覆盖整表把 39 门清成 17 门，界面只报「已导入 17 门课程」。
+     * 那 22 门被删掉的课一个字都没提 —— 用户如果没留意，会以为课还在。
+     * 破坏性操作必须自报家门。
      */
     private fun importTitle(
         written: Int,
         updated: Int,
         skipped: Int,
         newTable: Boolean,
+        overwriteAll: Boolean,
     ): String {
-        val prefix = if (newTable) "已新建课表并导入" else "已导入"
+        val prefix = when {
+            newTable -> "已新建课表并导入"
+            overwriteAll -> "已清空原课表并重新导入"
+            else -> "已导入"
+        }
         // 只有新增时保持旧文案（少一层括号噪音），有更新或跳过时才展开
         if (updated == 0 && skipped == 0) return "$prefix $written 门课程"
 
